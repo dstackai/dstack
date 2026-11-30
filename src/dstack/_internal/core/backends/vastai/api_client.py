@@ -37,6 +37,9 @@ class VastAIAPIClient:
             timeout=30,
         )
 
+    def close(self) -> None:
+        self.s.close()
+
     def create_instance(
         self,
         instance_name: str,
