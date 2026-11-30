@@ -6,7 +6,6 @@ from tempfile import TemporaryDirectory
 from typing import Dict, Optional
 
 import httpx2
-from httpx2 import AsyncHTTPTransport
 
 from dstack._internal.core.services.ssh.tunnel import (
     SSH_DEFAULT_OPTIONS,
@@ -19,7 +18,7 @@ from dstack._internal.proxy.lib.errors import UnexpectedProxyError
 from dstack._internal.proxy.lib.models import Project, Replica, Service
 from dstack._internal.proxy.lib.repo import BaseProxyRepo
 from dstack._internal.utils.common import get_or_error, run_async
-from dstack._internal.utils.http import AsyncHTTPClient
+from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import FileContent
 
@@ -101,7 +100,7 @@ class ServiceConnection:
             background=not (self._auto_reconnect or replica.ssh_head_proxy is not None),
         )
         self._client = ServiceClient(
-            transport=AsyncHTTPTransport(uds=str(self._app_socket_path)),
+            transport=make_async_uds_transport(str(self._app_socket_path)),
             # The hostname in base_url is there for troubleshooting, as it may appear in
             # logs and in the Host header. The actual destination is the Unix socket.
             base_url=f"http://{replica.id}-{service.run_name}/",

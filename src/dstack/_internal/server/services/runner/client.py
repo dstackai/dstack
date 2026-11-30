@@ -48,7 +48,7 @@ from dstack._internal.server.schemas.runner import (
     TaskTerminateRequest,
 )
 from dstack._internal.utils.common import get_or_error
-from dstack._internal.utils.http import HTTPClient
+from dstack._internal.utils.http import HTTPClient, make_uds_transport
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import PathLike
 
@@ -789,10 +789,13 @@ def _make_client(port: Optional[int], hostname: str, uds: Optional[PathLike]) ->
             base_url="http://localhost",
             timeout=REQUEST_TIMEOUT,
             follow_redirects=True,
-            transport=httpx2.HTTPTransport(uds=str(uds)),
+            transport=make_uds_transport(str(uds)),
         )
     return HTTPClient(
-        base_url=f"http://{hostname}:{port}", timeout=REQUEST_TIMEOUT, follow_redirects=True
+        base_url=f"http://{hostname}:{port}",
+        timeout=REQUEST_TIMEOUT,
+        follow_redirects=True,
+        verify=False,  # plain HTTP, no need to build an SSL context
     )
 
 

@@ -67,3 +67,12 @@ def _fail() -> ssl.SSLContext:
 
 def _get_ssl_context(client: Union[httpx2.Client, httpx2.AsyncClient]) -> ssl.SSLContext:
     return client._transport._pool._ssl_context  # type: ignore[attr-defined]
+
+
+class TestMakeUDSTransport:
+    def test_does_not_load_ca_certificates(self):
+        sync_ctx = http.make_uds_transport("/tmp/test.sock")._pool._ssl_context  # type: ignore[attr-defined]
+        async_ctx = http.make_async_uds_transport("/tmp/test.sock")._pool._ssl_context  # type: ignore[attr-defined]
+        for ctx in (sync_ctx, async_ctx):
+            assert ctx.verify_mode == ssl.CERT_NONE
+            assert ctx.cert_store_stats()["x509_ca"] == 0

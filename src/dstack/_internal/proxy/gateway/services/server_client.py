@@ -7,7 +7,7 @@ from typing import Container, Dict, Generator, List
 
 import httpx2
 
-from dstack._internal.utils.http import AsyncHTTPClient
+from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
 
 logger = logging.getLogger(__name__)
 BASE_URL = "http://dstack/"  # any hostname will work
@@ -38,7 +38,8 @@ class HTTPMultiClient(AsyncHTTPClient):
     """
 
     def __init__(self, sockets_dir: Path):
-        super().__init__(base_url=BASE_URL, timeout=TIMEOUT)
+        # Sends nothing itself, so it needs no SSL context.
+        super().__init__(base_url=BASE_URL, timeout=TIMEOUT, verify=False)
         self._sockets_dir = sockets_dir.expanduser()
         self._clients_cache: Dict[str, CachedClientInfo] = {}
 
@@ -89,7 +90,7 @@ class HTTPMultiClient(AsyncHTTPClient):
     @staticmethod
     def _make_client(socket: Path) -> CachedClientInfo:
         client = AsyncHTTPClient(
-            transport=httpx2.AsyncHTTPTransport(uds=str(socket.absolute())),
+            transport=make_async_uds_transport(str(socket.absolute())),
             base_url=BASE_URL,
             # Unused: the requests come from the outer client with its timeout.
             timeout=TIMEOUT,

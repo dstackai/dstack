@@ -15,7 +15,7 @@ from dstack._internal.core.errors import (
     ServerClientError,
     URLNotFoundError,
 )
-from dstack._internal.utils.http import HTTPClient
+from dstack._internal.utils.http import HTTPClient, make_uds_transport
 from dstack._internal.utils.logging import get_logger
 from dstack.api.server._auth import AuthAPIClient
 from dstack.api.server._backends import BackendsAPIClient
@@ -82,7 +82,7 @@ class APIClient:
             headers=headers,
             timeout=_TIMEOUT,
             follow_redirects=True,
-            transport=httpx2.HTTPTransport(uds=socket_path) if socket_path is not None else None,
+            transport=make_uds_transport(socket_path) if socket_path is not None else None,
         )
         self._logger = get_logger(__name__)
 

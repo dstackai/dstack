@@ -22,7 +22,7 @@ from dstack._internal.core.services.ssh.tunnel import (
 from dstack._internal.server import settings
 from dstack._internal.server.models import JobModel
 from dstack._internal.server.services.ssh import get_container_ssh_credentials
-from dstack._internal.utils.http import AsyncHTTPClient
+from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import make_tmp_symlink_to_dir
 
@@ -153,7 +153,7 @@ class JobServerConnection:
         shutil.rmtree(self._connection_dir, ignore_errors=True)
 
     async def _server_is_reachable(self) -> bool:
-        transport = httpx2.AsyncHTTPTransport(uds=str(self._probe_socket_path))
+        transport = make_async_uds_transport(str(self._probe_socket_path))
         try:
             async with AsyncHTTPClient(
                 transport=transport,

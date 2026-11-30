@@ -74,6 +74,19 @@ class AsyncHTTPClient(httpx2.AsyncClient):
         )
 
 
+def make_uds_transport(path: str) -> httpx2.HTTPTransport:
+    """
+    Returns a transport for plain HTTP over a Unix socket. It builds no SSL context: with the
+    default `verify=True`, httpx2 would load the CA certificates for every transport.
+    """
+    return httpx2.HTTPTransport(uds=path, verify=False)
+
+
+def make_async_uds_transport(path: str) -> httpx2.AsyncHTTPTransport:
+    """The async version of `make_uds_transport()`."""
+    return httpx2.AsyncHTTPTransport(uds=path, verify=False)
+
+
 def _get_headers(headers: Optional[Mapping[str, str]]) -> httpx2.Headers:
     result = httpx2.Headers({"User-Agent": USER_AGENT})
     if headers is not None:
