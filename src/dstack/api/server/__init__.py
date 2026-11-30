@@ -4,7 +4,7 @@ import pprint
 import ssl
 import time
 import urllib.parse
-from typing import Dict, Optional, Tuple, Type, Union
+from typing import Dict, Optional, Self, Tuple, Type, Union
 
 import httpx2
 
@@ -165,6 +165,18 @@ class APIClient:
     @property
     def token(self) -> Optional[str]:
         return self._token
+
+    def close(self) -> None:
+        """
+        Closes the connections to the server. The client must not be used after that.
+        """
+        self._client.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
 
     def get_token_hash(self) -> str:
         if self._token is None:

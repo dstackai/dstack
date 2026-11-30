@@ -152,3 +152,15 @@ class TestParseBaseURL:
     )
     def test_parses(self, base_url: str, expected: tuple):
         assert server_module._parse_base_url(base_url) == expected
+
+
+class TestAPIClientClose:
+    def test_closes_connections(self):
+        client = APIClient("https://server.test")
+        client.close()
+        assert client._client.is_closed
+
+    def test_closes_on_exiting_context(self):
+        with APIClient("https://server.test") as client:
+            pass
+        assert client._client.is_closed
