@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 import time_machine
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import Optional
 from urllib.parse import quote
 
-import httpx2 as httpx
+import httpx2
 from aiocache import cached
 from fastapi import status
 from pydantic import BaseModel
@@ -34,7 +34,7 @@ class _ProjectAccess:
 
 
 class GatewayProxyAuthProvider(BaseProxyAuthProvider):
-    def __init__(self, server_client: httpx.AsyncClient) -> None:
+    def __init__(self, server_client: httpx2.AsyncClient) -> None:
         self._server_client = server_client
 
     async def is_project_member(self, project_name: str, token: str) -> bool:
@@ -62,7 +62,7 @@ class GatewayProxyAuthProvider(BaseProxyAuthProvider):
         )
         if resp is None:
             return _ProjectAccess(project_id=None)
-        if resp.status_code == httpx.codes.NOT_FOUND:
+        if resp.status_code == httpx2.codes.NOT_FOUND:
             return _ProjectAccess(project_id=None, project_exists=False)
         project = _Project.model_validate_json(resp.content)
         return _ProjectAccess(
@@ -88,7 +88,7 @@ class GatewayProxyAuthProvider(BaseProxyAuthProvider):
 
     async def _request(
         self, path: str, token: str, allow_not_found: bool = False
-    ) -> Optional[httpx.Response]:
+    ) -> Optional[httpx2.Response]:
         """
         Returns `None` if the server denies access with the token.
         With `allow_not_found`, returns the server's 404 response instead of raising.
@@ -97,11 +97,11 @@ class GatewayProxyAuthProvider(BaseProxyAuthProvider):
             resp = await self._server_client.post(
                 path, headers={"Authorization": f"Bearer {token}"}
             )
-            if resp.status_code == httpx.codes.FORBIDDEN:
+            if resp.status_code == httpx2.codes.FORBIDDEN:
                 return None
-            if not (allow_not_found and resp.status_code == httpx.codes.NOT_FOUND):
+            if not (allow_not_found and resp.status_code == httpx2.codes.NOT_FOUND):
                 resp.raise_for_status()
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             raise UnexpectedProxyError(
                 f"Failed requesting dstack-server to check access: {e!r}"
             ) from e

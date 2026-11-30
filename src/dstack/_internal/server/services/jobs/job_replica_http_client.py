@@ -4,7 +4,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from httpx import AsyncClient, AsyncHTTPTransport
+from httpx2 import AsyncClient, AsyncHTTPTransport
 
 from dstack._internal.server.models import JobModel
 from dstack._internal.server.services.jobs.job_replica_tunnel import get_service_replica_tunnel

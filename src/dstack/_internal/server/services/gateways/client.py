@@ -2,7 +2,7 @@ import asyncio
 import uuid
 from typing import Optional
 
-import httpx
+import httpx2
 from pydantic import TypeAdapter
 
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
@@ -46,7 +46,7 @@ class GatewayClient:
         # We set large timeout because service registration can take time.
         # Consider making gateway API async to avoid long-running requests.
         self._client = AsyncClientWrapper(
-            transport=httpx.AsyncHTTPTransport(uds=uds) if uds else None, timeout=120
+            transport=httpx2.AsyncHTTPTransport(uds=uds) if uds else None, timeout=120
         )
 
     async def register_service(
@@ -321,7 +321,7 @@ def gateway_error(data: dict) -> GatewayError:
     return GatewayError(msg=data["detail"])
 
 
-class AsyncClientWrapper(httpx.AsyncClient):
+class AsyncClientWrapper(httpx2.AsyncClient):
     def __del__(self):
         try:
             asyncio.get_running_loop().create_task(self.aclose())

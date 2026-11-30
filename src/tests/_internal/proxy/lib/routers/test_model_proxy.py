@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any, AsyncIterator, Callable, Generator, Optional
 from unittest.mock import patch
 
-import httpx2 as httpx
+import httpx2
 import openai
 import pytest
 from fastapi import FastAPI
@@ -119,8 +119,8 @@ def make_app(
 
 def make_http_client(
     repo: BaseProxyRepo, auth: BaseProxyAuthProvider, meter: Optional[ProxyTestMeter] = None
-) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=make_app(repo, auth, meter)))
+) -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=make_app(repo, auth, meter)))
 
 
 def make_openai_client(
@@ -308,7 +308,7 @@ async def test_unauthorized_http(headers) -> None:
 
 CHAT_COMPLETIONS_URL = "http://test-host/proxy/models/test-proj/chat/completions"
 AUTH_HEADERS = {"Authorization": "Bearer token"}
-ServiceHandler = Callable[[httpx.Request], Any]
+ServiceHandler = Callable[[httpx2.Request], Any]
 
 
 @pytest.fixture
@@ -316,9 +316,9 @@ def mock_service() -> Generator[Callable[[ServiceHandler], None], None, None]:
     """Routes the requests that the proxy sends to the service to the given handler."""
     handlers: list[ServiceHandler] = []
 
-    async def get_service_replica_client(*args, **kwargs) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            transport=httpx.MockTransport(handlers[0]), base_url="http://test-service"
+    async def get_service_replica_client(*args, **kwargs) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
+            transport=httpx2.MockTransport(handlers[0]), base_url="http://test-service"
         )
 
     with patch(
@@ -391,9 +391,9 @@ class TestChatCompletionsPassthrough:
         )
         requests = []
 
-        def handle(request: httpx.Request) -> httpx.Response:
+        def handle(request: httpx2.Request) -> httpx2.Response:
             requests.append(request)
-            return httpx.Response(
+            return httpx2.Response(
                 200, content=response_body, headers={"content-type": "application/json"}
             )
 
@@ -425,7 +425,7 @@ class TestChatCompletionsPassthrough:
     async def test_passes_service_errors_through(self, mock_service) -> None:
         error = b'{"error": {"message": "Too many requests"}}'
         mock_service(
-            lambda request: httpx.Response(429, content=error, headers={"Retry-After": "7"})
+            lambda request: httpx2.Response(429, content=error, headers={"Retry-After": "7"})
         )
         auth = ProxyTestAuthProvider({"test-proj": {"token"}})
         meter = ProxyTestMeter()
@@ -444,7 +444,7 @@ class TestChatCompletionsPassthrough:
         # A service that ignores `stream`
         response_body = json.dumps({"id": "1", "choices": [], "usage": usage(9, 2)}).encode()
         mock_service(
-            lambda request: httpx.Response(
+            lambda request: httpx2.Response(
                 200, content=response_body, headers={"content-type": "application/json"}
             )
         )
@@ -460,7 +460,7 @@ class TestChatCompletionsPassthrough:
 
     async def test_does_not_meter_token_counts_that_are_not_real(self, mock_service) -> None:
         response_body = b'{"choices": [], "usage": {"prompt_tokens": 9223372036854775808}}'
-        mock_service(lambda request: httpx.Response(200, content=response_body))
+        mock_service(lambda request: httpx2.Response(200, content=response_body))
         auth = ProxyTestAuthProvider({"test-proj": {"token"}})
         meter = ProxyTestMeter()
         client = make_http_client(await make_repo(), auth, meter)
@@ -492,9 +492,9 @@ class TestChatCompletionsPassthrough:
     ) -> None:
         requests = []
 
-        def handle(request: httpx.Request) -> httpx.Response:
+        def handle(request: httpx2.Request) -> httpx2.Response:
             requests.append(request)
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 content=sse(
                     chunk("Hello", usage(9, 1)),
@@ -534,7 +534,7 @@ class TestChatCompletionsPassthrough:
     ) -> None:
         # Dynamo sends the last `usage` in the last chunk with choices
         mock_service(
-            lambda request: httpx.Response(
+            lambda request: httpx2.Response(
                 200, content=sse(chunk("Hello", usage(9, 1)), chunk(" there", usage(9, 2, 4)))
             )
         )
@@ -557,7 +557,7 @@ class TestChatCompletionsPassthrough:
         # SGLang sends its `sglext` in such a chunk
         sglext = {"cached_tokens_details": {"device": 4}}
         mock_service(
-            lambda request: httpx.Response(
+            lambda request: httpx2.Response(
                 200,
                 content=sse(
                     chunk("Hello", usage(9, 1)),
@@ -603,7 +603,7 @@ class TestChatCompletionsPassthrough:
             ),
             pytest.param(
                 b"",
-                httpx.ReadError("broken"),
+                httpx2.ReadError("broken"),
                 [],
                 "Error requesting model: ReadError('broken')",
                 id="read-error",
@@ -623,7 +623,7 @@ class TestChatCompletionsPassthrough:
             if error is not None:
                 raise error
 
-        mock_service(lambda request: httpx.Response(200, content=stream()))
+        mock_service(lambda request: httpx2.Response(200, content=stream()))
         auth = ProxyTestAuthProvider({"test-proj": {"token"}})
         meter = ProxyTestMeter()
         repo = await make_repo()
@@ -648,7 +648,7 @@ class TestChatCompletionsPassthrough:
                 pass
 
     @pytest.mark.parametrize(
-        "error", [None, httpx.ReadError("broken")], ids=["service-closes-stream", "read-error"]
+        "error", [None, httpx2.ReadError("broken")], ids=["service-closes-stream", "read-error"]
     )
     async def test_stream_without_done_is_complete_if_choices_are_finished(
         self, mock_service, error: Optional[Exception]
@@ -660,7 +660,7 @@ class TestChatCompletionsPassthrough:
             if error is not None:
                 raise error
 
-        mock_service(lambda request: httpx.Response(200, content=stream()))
+        mock_service(lambda request: httpx2.Response(200, content=stream()))
         auth = ProxyTestAuthProvider({"test-proj": {"token"}})
         client = make_http_client(await make_repo(), auth, ProxyTestMeter())
         request_body = {"model": "test-model", "messages": [], "stream": True}
@@ -679,7 +679,7 @@ class TestChatCompletionsPassthrough:
             finally:
                 is_stream_closed.set()
 
-        mock_service(lambda request: httpx.Response(200, content=stream()))
+        mock_service(lambda request: httpx2.Response(200, content=stream()))
         meter = ProxyTestMeter()
         request = ASGIRequest(
             make_app(await make_repo(), ProxyTestAuthProvider({"test-proj": {"token"}}), meter),
@@ -699,7 +699,7 @@ class TestChatCompletionsPassthrough:
         is_request_received = asyncio.Event()
         is_request_cancelled = asyncio.Event()
 
-        async def handle(request: httpx.Request) -> httpx.Response:
+        async def handle(request: httpx2.Request) -> httpx2.Response:
             is_request_received.set()
             try:
                 await asyncio.Event().wait()  # the model is generating
@@ -724,7 +724,7 @@ class TestChatCompletionsPassthrough:
 
 @pytest.mark.asyncio
 async def test_imported_model_is_served_to_importer_project_members_only(mock_service) -> None:
-    mock_service(lambda request: httpx.Response(200, json={"usage": usage(9, 2)}))
+    mock_service(lambda request: httpx2.Response(200, json={"usage": usage(9, 2)}))
     auth = ProxyTestAuthProvider(
         {"importer-proj": {"importer-token"}, "exporter-proj": {"exporter-token"}}
     )

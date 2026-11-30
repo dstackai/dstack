@@ -2,7 +2,7 @@ from typing import Any, Optional
 from unittest.mock import patch
 
 import pytest
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.models.backends.base import BackendType

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Container, Dict, Generator, List
 
-import httpx2 as httpx
+import httpx2
 
 logger = logging.getLogger(__name__)
 BASE_URL = "http://dstack/"  # any hostname will work
@@ -15,7 +15,7 @@ BASE_URL = "http://dstack/"  # any hostname will work
 class CachedClientInfo:
     """HTTP client and connection-failure history for one server, owned by HTTPMultiClient."""
 
-    client: httpx.AsyncClient
+    client: httpx2.AsyncClient
     socket: Path
     connect_errors: List[datetime.datetime] = field(default_factory=lambda: [])
 
@@ -26,12 +26,12 @@ class CachedClientInfo:
         return self.connect_errors[-1] - self.connect_errors[0] >= datetime.timedelta(minutes=2)
 
 
-class HTTPMultiClient(httpx.AsyncClient):
+class HTTPMultiClient(httpx2.AsyncClient):
     """Gateway HTTP client for uncached project-access checks against dstack-server.
 
     GatewayProxyAuthProvider uses this client and owns authorization decisions and
     their cache. Return the server's HTTP response, including error statuses. Raise
-    httpx.RequestError when no connected server can complete the request.
+    httpx2.RequestError when no connected server can complete the request.
     """
 
     def __init__(self, sockets_dir: Path):
@@ -39,8 +39,8 @@ class HTTPMultiClient(httpx.AsyncClient):
         self._sockets_dir = sockets_dir.expanduser()
         self._clients_cache: Dict[str, CachedClientInfo] = {}
 
-    async def send(self, request: httpx.Request, *args, **kwargs) -> httpx.Response:
-        errors: List[httpx.RequestError] = []
+    async def send(self, request: httpx2.Request, *args, **kwargs) -> httpx2.Response:
+        errors: List[httpx2.RequestError] = []
         clients_count = 0
 
         # Try another replica after request errors; HTTP error responses are returned.
@@ -49,7 +49,7 @@ class HTTPMultiClient(httpx.AsyncClient):
                 resp = await client.client.send(request, *args, **kwargs)
                 client.connect_errors = []
                 return resp
-            except httpx.ConnectError:
+            except httpx2.ConnectError:
                 client.connect_errors.append(datetime.datetime.now())
                 if client.seems_disconnected():
                     logging.debug(
@@ -57,7 +57,7 @@ class HTTPMultiClient(httpx.AsyncClient):
                         client.socket,
                     )
                     client.socket.unlink()
-            except httpx.RequestError as e:
+            except httpx2.RequestError as e:
                 errors.append(e)
                 logger.warning("Request failed with socket %s: %r", client.socket, e)
 
@@ -68,7 +68,7 @@ class HTTPMultiClient(httpx.AsyncClient):
             msg += f"all {clients_count} socket(s) in {self._sockets_dir} are disconnected"
         else:
             msg += f"{len(errors)} socket(s) failed. Last error: {errors[-1]!r}"
-        raise httpx.RequestError(msg, request=request)
+        raise httpx2.RequestError(msg, request=request)
 
     def _iter_clients_rand(self) -> Generator[CachedClientInfo, None, None]:
         sockets = list(self._sockets_dir.glob("*.sock"))
@@ -85,8 +85,8 @@ class HTTPMultiClient(httpx.AsyncClient):
 
     @staticmethod
     def _make_client(socket: Path) -> CachedClientInfo:
-        client = httpx.AsyncClient(
-            transport=httpx.AsyncHTTPTransport(uds=str(socket.absolute())),
+        client = httpx2.AsyncClient(
+            transport=httpx2.AsyncHTTPTransport(uds=str(socket.absolute())),
             base_url=BASE_URL,
         )
         return CachedClientInfo(

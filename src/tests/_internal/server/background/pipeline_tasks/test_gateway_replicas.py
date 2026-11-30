@@ -6,7 +6,7 @@ from typing import Optional
 from unittest.mock import ANY, AsyncMock, MagicMock, Mock, patch
 
 import pytest
-from httpx import HTTPStatusError, Request, Response
+from httpx2 import HTTPStatusError, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
