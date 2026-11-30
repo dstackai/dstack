@@ -1,7 +1,7 @@
 import httpx2
 import pytest
 
-from dstack._internal.core.errors import ClientError, URLNotFoundError
+from dstack._internal.core.errors import ClientError, ResourceNotExistsError, URLNotFoundError
 from dstack.api import server as server_module
 from dstack.api.server import APIClient
 from tests.http_mock import HTTPMock
@@ -93,6 +93,41 @@ class TestAPIClient:
         client = APIClient("localhost:3000")
 
         with pytest.raises(ClientError, match="UnsupportedProtocol"):
+            client._request("/api/users/get_my_user")
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            {"text": "<html>400 Bad Request</html>"},
+            {"json": {"detail": "Bad request"}},
+            {"json": {"detail": [{"code": "unknown_code", "msg": "x"}]}},
+        ],
+    )
+    def test_raises_client_error_for_unexpected_400_bodies(
+        self, http_mock: HTTPMock, response: dict
+    ):
+        http_mock.post("https://server.test/api/users/get_my_user", status_code=400, **response)
+        client = APIClient("https://server.test")
+
+        with pytest.raises(ClientError, match="status code 400"):
+            client._request("/api/users/get_my_user")
+
+    def test_raises_server_client_error_for_400_with_error_code(self, http_mock: HTTPMock):
+        http_mock.post(
+            "https://server.test/api/users/get_my_user",
+            status_code=400,
+            json={"detail": [{"code": "resource_not_exists", "msg": "Run not found"}]},
+        )
+        client = APIClient("https://server.test")
+
+        with pytest.raises(ResourceNotExistsError, match="Run not found"):
+            client._request("/api/users/get_my_user")
+
+    def test_raises_client_error_for_non_json_422(self, http_mock: HTTPMock):
+        http_mock.post("https://server.test/api/users/get_my_user", status_code=422, text="bad")
+        client = APIClient("https://server.test")
+
+        with pytest.raises(ClientError, match="Server validation error: \nbad"):
             client._request("/api/users/get_my_user")
 
     def test_maps_error_statuses(self, http_mock: HTTPMock):

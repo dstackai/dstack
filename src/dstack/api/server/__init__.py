@@ -4,7 +4,7 @@ import pprint
 import ssl
 import time
 import urllib.parse
-from typing import Dict, List, Optional, Tuple, Type, Union
+from typing import Dict, Optional, Tuple, Type, Union
 
 import httpx2
 
@@ -222,14 +222,15 @@ class APIClient:
             )
 
         if raise_for_status:
-            if resp.status_code == 400:  # raise ServerClientError
-                detail: List[Dict] = resp.json()["detail"]
-                if len(detail) == 1 and detail[0]["code"] in _server_client_errors:
-                    kwargs = detail[0]
-                    code = kwargs.pop("code")
-                    raise _server_client_errors[code](**kwargs)
+            if resp.status_code == 400:
+                error = _get_server_client_error(resp)
+                if error is not None:
+                    raise error
             if resp.status_code == 422:
-                formatted_error = pprint.pformat(resp.json())
+                try:
+                    formatted_error = pprint.pformat(resp.json())
+                except ValueError:
+                    formatted_error = resp.text
                 raise ClientError(f"Server validation error: \n{formatted_error}")
             if resp.status_code == 403:
                 raise ClientError(
@@ -252,6 +253,25 @@ _server_client_errors: Dict[str, Type[ServerClientError]] = {
     cls.code: cls for cls in ServerClientError.__subclasses__()
 }
 _server_client_errors[ServerClientError.code] = ServerClientError
+
+
+def _get_server_client_error(resp: httpx2.Response) -> Optional[ServerClientError]:
+    """
+    Returns the error from a 400 response in the server's `{"detail": [{"code": ...}]}` format,
+    or `None` for other bodies, e.g. from a proxy in front of the server.
+    """
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if not isinstance(detail, list) or len(detail) != 1 or not isinstance(detail[0], dict):
+        return None
+    kwargs = dict(detail[0])
+    error_cls = _server_client_errors.get(kwargs.pop("code", None))
+    if error_cls is None:
+        return None
+    return error_cls(**kwargs)
 
 
 def _parse_base_url(base_url: str) -> Tuple[str, Optional[str]]:
