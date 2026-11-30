@@ -49,6 +49,9 @@ class MassedComputeCompute(
         self.catalog = gpuhunt.Catalog(balance_resources=False, auto_reload=False)
         self.catalog.add_provider(MassedComputeProvider(config.creds.api_key))
 
+    def close(self) -> None:
+        self.api_client.close()
+
     def get_all_offers_with_availability(
         self, unallocated_resources: bool
     ) -> list[InstanceOfferWithAvailability]:

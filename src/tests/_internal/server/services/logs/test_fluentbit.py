@@ -46,7 +46,7 @@ class TestHTTPFluentBitWriter:
 
     @pytest.fixture
     def mock_httpx_client(self):
-        with patch("dstack._internal.server.services.logs.fluentbit.httpx2.Client") as mock:
+        with patch("dstack._internal.server.services.logs.fluentbit.HTTPClient") as mock:
             yield mock.return_value
 
     def test_init_creates_client(self, mock_httpx_client):

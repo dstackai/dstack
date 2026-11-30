@@ -6,6 +6,7 @@ from typing import AsyncIterator, Optional
 
 import aiorwlock
 
+from dstack._internal.core.errors import GatewayError
 from dstack._internal.core.services.ssh.tunnel import (
     SSH_DEFAULT_OPTIONS,
     IPSocket,
@@ -72,9 +73,12 @@ class GatewayConnection:
         )
         self.tunnel_id = uuid.uuid4()
         self._client = GatewayClient(uds=str(self.gateway_socket_path))
+        self._closed = False
 
     async def check_or_restart(self) -> bool:
         async with self._lock.writer_lock:
+            if self._closed:
+                return False
             if not await self.tunnel.acheck():
                 logger.info("Connection to gateway %s is down, restarting", self.ip_address)
                 await self._open_tunnel()
@@ -83,6 +87,8 @@ class GatewayConnection:
 
     async def open(self, close_existing_tunnel: bool = False) -> None:
         async with self._lock.writer_lock:
+            if self._closed:
+                raise GatewayError(f"Connection to gateway {self.ip_address} is closed")
             if close_existing_tunnel:
                 # Close remaining tunnel if previous server process died w/o graceful shutdown
                 if await self.tunnel.acheck():
@@ -110,6 +116,8 @@ class GatewayConnection:
 
     async def close(self) -> None:
         async with self._lock.writer_lock:
+            self._closed = True
+            await self._client.aclose()
             await self.tunnel.aclose()
             shutil.rmtree(self.connection_dir, ignore_errors=True)
 
@@ -118,6 +126,8 @@ class GatewayConnection:
             return
 
         async with self._lock.writer_lock:
+            if self._closed:
+                return
             stats = {}
             for service in await self._client.collect_stats():
                 logger.debug(
@@ -133,4 +143,6 @@ class GatewayConnection:
     @contextlib.asynccontextmanager
     async def client(self) -> AsyncIterator[GatewayClient]:
         async with self._lock.reader_lock:
+            if self._closed:
+                raise GatewayError(f"Connection to gateway {self.ip_address} is closed")
             yield self._client

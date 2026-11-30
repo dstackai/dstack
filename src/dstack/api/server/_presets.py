@@ -1,5 +1,7 @@
 from typing import Iterator, Tuple
 
+import httpx2
+
 from dstack._internal.core.errors import ClientError
 from dstack._internal.core.models.common import validate_extra_ignore
 from dstack._internal.core.models.presets import PresetSpec
@@ -42,7 +44,16 @@ class PresetsAPIClient(APIClientGroup):
             body=body.model_dump_json(),
             stream=True,
         )
-        return _iter_archives(resp.iter_content(chunk_size=_STREAM_CHUNK_SIZE))
+        return _iter_archives(_iter_chunks(resp))
+
+
+def _iter_chunks(resp: httpx2.Response) -> Iterator[bytes]:
+    try:
+        yield from resp.iter_bytes(chunk_size=_STREAM_CHUNK_SIZE)
+    except httpx2.RequestError as e:
+        raise ClientError(f"Failed to read preset files: {e!r}") from e
+    finally:
+        resp.close()
 
 
 def _iter_archives(chunks: Iterator[bytes]) -> Iterator[Tuple[str, bytes]]:

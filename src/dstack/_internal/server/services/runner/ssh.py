@@ -2,7 +2,7 @@ import functools
 from collections.abc import Mapping
 from typing import Callable, Concatenate, Optional, ParamSpec, TypeVar
 
-import requests
+import httpx2
 
 from dstack._internal.core.errors import SSHError
 from dstack._internal.core.models.runs import JobProvisioningData, JobRuntimeData
@@ -75,7 +75,7 @@ def runner_ssh_tunnel(
                 raise PeerConnectionError(f"failed to open an SSH connection: {e}") from e
             try:
                 return func(conn.forwarded_paths(), *args, **kwargs)
-            except requests.RequestException as e:
+            except httpx2.HTTPError as e:
                 raise PeerConnectionError(f"the request did not get through: {e}") from e
             finally:
                 conn.close()
@@ -86,7 +86,7 @@ def runner_ssh_tunnel(
         # b) stale control socket file left by killed master.
         # (Because we cannot rely solely on connection errors from `func` – it may swallow the errors.)
         # but we still want a fast retry in case master dies mid-request.
-        error: Optional[requests.ConnectionError] = None
+        error: Optional[httpx2.TransportError] = None
         for _ in range(2):
             conn = instance_connection_pool.get_or_open(
                 ssh_private_key=ssh_private_key,
@@ -97,12 +97,20 @@ def runner_ssh_tunnel(
                 raise PeerConnectionError("failed to open an SSH connection")
             try:
                 return func(conn.forwarded_paths(), *args, **kwargs)
-            except requests.ConnectionError as e:
+            except _CONNECTION_ERRORS as e:
                 instance_connection_pool.drop(conn.key)  # dead ssh connection, re-open
                 error = e
-            except requests.RequestException as e:
+            except httpx2.HTTPError as e:
                 # Reached the peer, e.g. a read timeout — do not re-open the ssh connection
                 raise PeerConnectionError(f"the request did not get through: {e}") from e
         raise PeerConnectionError(f"the request did not get through: {error}") from error
 
     return wrapper
+
+
+_CONNECTION_ERRORS = (httpx2.NetworkError, httpx2.ConnectTimeout, httpx2.RemoteProtocolError)
+"""
+The errors that mean the connection to the peer could not be established, or was reset or
+closed by the peer, which may be due to a dead SSH connection. Timeouts other than connect
+timeouts mean the peer was reached.
+"""

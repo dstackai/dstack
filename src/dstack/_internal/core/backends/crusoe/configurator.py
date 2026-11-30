@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 
 from dstack._internal.core.backends.base.configurator import (
     BackendRecord,
@@ -28,27 +29,8 @@ class CrusoeConfigurator(
     BACKEND_CLASS = CrusoeBackend
 
     def validate_config(self, config: CrusoeBackendConfigWithCreds, default_creds_enabled: bool):
-        try:
-            client = CrusoeClient(config.creds, config.project_id)
-            client.list_quotas()
-        except Exception as e:
-            raise_invalid_credentials_error(
-                fields=[["creds"]],
-                details=str(e),
-            )
-        if config.regions:
-            try:
-                available = set(client.list_locations())
-            except Exception:
-                return
-            invalid = set(config.regions) - available
-            if invalid:
-                raise_invalid_credentials_error(
-                    fields=[["regions"]],
-                    details=(
-                        f"Unknown regions: {sorted(invalid)}. Valid regions: {sorted(available)}"
-                    ),
-                )
+        with closing(CrusoeClient(config.creds, config.project_id)) as client:
+            self._validate_config(client, config)
 
     def create_backend(
         self, project_name: str, config: CrusoeBackendConfigWithCreds
@@ -80,3 +62,25 @@ class CrusoeConfigurator(
                 "creds": validate_json_extra_ignore(CrusoeCreds, record.auth),
             },
         )
+
+    def _validate_config(self, client: CrusoeClient, config: CrusoeBackendConfigWithCreds):
+        try:
+            client.list_quotas()
+        except Exception as e:
+            raise_invalid_credentials_error(
+                fields=[["creds"]],
+                details=str(e),
+            )
+        if config.regions:
+            try:
+                available = set(client.list_locations())
+            except Exception:
+                return
+            invalid = set(config.regions) - available
+            if invalid:
+                raise_invalid_credentials_error(
+                    fields=[["regions"]],
+                    details=(
+                        f"Unknown regions: {sorted(invalid)}. Valid regions: {sorted(available)}"
+                    ),
+                )

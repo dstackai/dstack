@@ -19,6 +19,7 @@ from dstack._internal.server.services.logs.base import (
     unix_time_ms_to_datetime,
 )
 from dstack._internal.utils.common import batched, parse_datetime
+from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -163,7 +164,7 @@ else:
 
         def __init__(self, host: str, port: int, tag_prefix: str) -> None:
             self._endpoint = f"http://{host}:{port}"
-            self._client = httpx2.Client(timeout=30.0)
+            self._client = HTTPClient(timeout=30.0)
             self._tag_prefix = tag_prefix
 
         def write(self, tag: str, records: List[dict]) -> None:

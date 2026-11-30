@@ -2,9 +2,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import httpx2
 import pydantic
 import pytest
-import requests
 
 from dstack._internal.core.consts import DSTACK_SHIM_HTTP_PORT
 from dstack._internal.core.errors import SSHError
@@ -22,14 +22,12 @@ from dstack._internal.server.testing.common import get_job_provisioning_data
 FORWARDED_PATHS = {DSTACK_SHIM_HTTP_PORT: Path("/tmp/shim.sock")}
 
 
-def _shim_response(status_code: int, content: bytes) -> requests.Response:
-    response = requests.Response()
-    response.status_code = status_code
-    response._content = content
-    response.request = requests.Request(
-        method="GET", url="http://localhost/api/tasks/id"
-    ).prepare()
-    return response
+def _shim_response(status_code: int, content: bytes) -> httpx2.Response:
+    return httpx2.Response(
+        status_code,
+        content=content,
+        request=httpx2.Request("GET", "http://localhost/api/tasks/id"),
+    )
 
 
 def _make_error(error_cls: type[ShimResponseError]) -> ShimResponseError:
@@ -87,9 +85,9 @@ class TestEphemeralConnection(BaseRunnerSSHTunnelTest):
     @pytest.mark.parametrize(
         "exc",
         [
-            requests.ConnectionError("refused"),
-            requests.ReadTimeout("too slow"),
-            requests.exceptions.ChunkedEncodingError("truncated"),
+            httpx2.ConnectError("refused"),
+            httpx2.ReadTimeout("too slow"),
+            httpx2.RemoteProtocolError("truncated"),
         ],
     )
     def test_connection_errors_raise(self, conn, exc):
@@ -128,9 +126,16 @@ class TestPooledConnection(BaseRunnerSSHTunnelTest):
         assert self.call(lambda addresses: "result", dockerized=True) == "result"
         assert pool.drop.call_count == 0
 
-    def test_connection_error_drops_and_retries_once(self, pool):
-        error = requests.ConnectionError("refused")
-
+    @pytest.mark.parametrize(
+        "error",
+        [
+            httpx2.ConnectError("refused"),
+            httpx2.ConnectTimeout("connect timed out"),
+            httpx2.ReadError("connection reset"),
+            httpx2.RemoteProtocolError("server disconnected"),
+        ],
+    )
+    def test_connection_error_drops_and_retries_once(self, pool, error):
         def func(addresses: Mapping[int, LocalAddress]):
             raise error
 
@@ -142,7 +147,7 @@ class TestPooledConnection(BaseRunnerSSHTunnelTest):
 
     def test_other_connection_errors_do_not_retry(self, pool):
         def func(addresses: Mapping[int, LocalAddress]):
-            raise requests.ReadTimeout("too slow")
+            raise httpx2.ReadTimeout("too slow")
 
         with pytest.raises(PeerConnectionError, match="did not get through"):
             self.call(func, dockerized=True)

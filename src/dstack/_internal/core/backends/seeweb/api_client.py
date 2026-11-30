@@ -2,13 +2,14 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-import requests
+import httpx2
 
 from dstack._internal.core.errors import (
     BackendError,
     BackendInvalidCredentialsError,
     NoCapacityError,
 )
+from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -26,27 +27,30 @@ class SeewebPlanAvailability:
 class SeewebApiClient:
     """Minimal client for the Seeweb ECS REST API (https://api.seeweb.it/ecs/v2).
 
-    Uses ``requests`` directly instead of the ``ecsapi`` SDK to avoid an extra dependency
+    Calls the REST API directly instead of using the ``ecsapi`` SDK to avoid an extra dependency
     for the handful of endpoints dstack needs.
     """
 
     def __init__(self, api_token: str):
         self.api_token = api_token
+        self._client = HTTPClient(follow_redirects=True, timeout=TIMEOUT)
+
+    def close(self) -> None:
+        self._client.close()
 
     def _request(
         self, method: str, path: str, json: Optional[Dict[str, Any]] = None
-    ) -> requests.Response:
+    ) -> httpx2.Response:
         try:
-            response = requests.request(
+            response = self._client.request(
                 method=method,
                 url=API_URL + path,
                 headers={"X-APITOKEN": self.api_token},
                 json=json,
-                timeout=TIMEOUT,
             )
-        except requests.RequestException as e:
+        except httpx2.HTTPError as e:
             raise BackendError(f"Seeweb API request failed: {e}") from e
-        if response.status_code in (requests.codes.unauthorized, requests.codes.forbidden):
+        if response.status_code in (httpx2.codes.unauthorized, httpx2.codes.forbidden):
             raise BackendInvalidCredentialsError(_response_message(response))
         return response
 
@@ -145,7 +149,7 @@ class SeewebApiClient:
 
     def get_action(self, action_id: int) -> Optional[Dict[str, Any]]:
         response = self._request("GET", f"/actions/{action_id}")
-        if response.status_code == requests.codes.not_found:
+        if response.status_code == httpx2.codes.not_found:
             return None
         data = _response_data(response)
         action = data.get("action")
@@ -153,7 +157,7 @@ class SeewebApiClient:
 
     def get_server(self, name: str) -> Optional[Dict[str, Any]]:
         response = self._request("GET", f"/servers/{name}")
-        if response.status_code == requests.codes.not_found:
+        if response.status_code == httpx2.codes.not_found:
             return None
         data = _response_data(response)
         server = data.get("server")
@@ -162,25 +166,23 @@ class SeewebApiClient:
     def delete_server(self, name: str) -> None:
         """Delete a server, treating a missing server as success (idempotent)."""
         response = self._request("DELETE", f"/servers/{name}")
-        if response.status_code == requests.codes.not_found:
+        if response.status_code == httpx2.codes.not_found:
             logger.debug("Seeweb server %s already deleted", name)
             return
         _response_data(response)
 
 
-def _response_data(
-    response: requests.Response, *, capacity_errors: bool = False
-) -> Dict[str, Any]:
+def _response_data(response: httpx2.Response, *, capacity_errors: bool = False) -> Dict[str, Any]:
     try:
         data = response.json()
-    except requests.JSONDecodeError as e:
-        if not response.ok:
+    except ValueError as e:
+        if response.is_error:
             raise BackendError(_response_message(response)) from e
         raise BackendError("Seeweb API returned a non-JSON response") from e
     if not isinstance(data, dict):
         raise BackendError("Seeweb API returned an invalid response")
     status = str(data.get("status", "ok")).lower()
-    if not response.ok or status not in {"ok", "success"}:
+    if response.is_error or status not in {"ok", "success"}:
         message = _response_message(response, data)
         if capacity_errors and _is_capacity_error(message):
             raise NoCapacityError(message)
@@ -188,16 +190,16 @@ def _response_data(
     return data
 
 
-def _raise_api_error(response: requests.Response) -> None:
+def _raise_api_error(response: httpx2.Response) -> None:
     _response_data(response)
 
 
-def _response_message(response: requests.Response, data: Optional[Dict[str, Any]] = None) -> str:
+def _response_message(response: httpx2.Response, data: Optional[Dict[str, Any]] = None) -> str:
     if data is None:
         try:
             parsed = response.json()
             data = parsed if isinstance(parsed, dict) else None
-        except requests.JSONDecodeError:
+        except ValueError:
             data = None
     if data is not None:
         for field in ("message", "error", "detail"):

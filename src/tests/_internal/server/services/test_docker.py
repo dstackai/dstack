@@ -396,3 +396,18 @@ class TestGetImageConfigAndCpuArchitectures:
 
         with pytest.raises(DockerRegistryError, match="No supported OS/architectures found"):
             self._get_image_config(_image_manifest("sha256:config"), sample_image_config_object)
+
+    @pytest.mark.parametrize(
+        "error",
+        [json.JSONDecodeError("Expecting value", "<html>", 0), KeyError("mediaType")],
+        ids=["non-json", "missing-field"],
+    )
+    def test_reports_unexpected_manifests_as_registry_errors(self, error: Exception):
+        registry_client = MagicMock()
+        registry_client.__enter__.return_value = registry_client
+        registry_client.get_manifest.side_effect = error
+        with (
+            patch.object(docker_services, "DXF", return_value=registry_client),
+            pytest.raises(DockerRegistryError, match="Unexpected image manifest"),
+        ):
+            get_image_config_and_cpu_architectures("debian", None)

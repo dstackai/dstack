@@ -59,7 +59,7 @@ def mock_replica_client_path_reporter() -> Generator[None, None, None]:
 
     app = FastAPI()
     app.get("{path:path}")(lambda path: PlainTextResponse(path))
-    client = ServiceClient(base_url="http://test/", transport=httpx2.ASGITransport(app))
+    client = ServiceClient(base_url="http://test/", timeout=5, transport=httpx2.ASGITransport(app))
     with patch(
         "dstack._internal.proxy.lib.services.service_connection.ServiceConnectionPool.get_or_add"
     ) as add_connection_mock:

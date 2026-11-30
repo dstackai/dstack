@@ -56,6 +56,9 @@ class VastAICompute(
         self.config = config
         self.api_client = VastAIAPIClient(config.creds.api_key)
 
+    def close(self) -> None:
+        self.api_client.close()
+
     def _make_catalog(self, options: VastAIProfileOptions) -> gpuhunt.Catalog:
         filters = {
             "direct_port_count": {"gte": 1},

@@ -51,5 +51,5 @@ class TestGetAPIClient:
             client, project_name = get_api_client()
 
         assert client.base_url == "https://server.example.com"
-        assert client._s.headers["Authorization"] == "Bearer environment-token"
+        assert client._client.headers["Authorization"] == "Bearer environment-token"
         assert project_name == "configured-project"

@@ -1,8 +1,6 @@
-import asyncio
 import uuid
 from typing import Optional
 
-import httpx2
 from pydantic import TypeAdapter
 
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
@@ -28,6 +26,7 @@ from dstack._internal.proxy.gateway.schemas.registry import (
 from dstack._internal.proxy.gateway.schemas.services import ServiceListItem, ServiceListResponse
 from dstack._internal.proxy.gateway.schemas.state import StateSummaryResponse
 from dstack._internal.proxy.gateway.schemas.stats import ServiceStats
+from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
 
 
 class GatewayClient:
@@ -45,9 +44,14 @@ class GatewayClient:
         self.base_url = "http://gateway" if uds else f"http://localhost:{port}"
         # We set large timeout because service registration can take time.
         # Consider making gateway API async to avoid long-running requests.
-        self._client = AsyncClientWrapper(
-            transport=httpx2.AsyncHTTPTransport(uds=uds) if uds else None, timeout=120
+        self._client = AsyncHTTPClient(
+            transport=make_async_uds_transport(uds) if uds else None,
+            timeout=120,
+            verify=False,  # plain HTTP, no need to build an SSL context
         )
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
 
     async def register_service(
         self,
@@ -319,11 +323,3 @@ def get_gateway_endpoint_domain(service_domain: str) -> str:
 
 def gateway_error(data: dict) -> GatewayError:
     return GatewayError(msg=data["detail"])
-
-
-class AsyncClientWrapper(httpx2.AsyncClient):
-    def __del__(self):
-        try:
-            asyncio.get_running_loop().create_task(self.aclose())
-        except Exception:
-            pass

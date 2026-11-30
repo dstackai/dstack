@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 
 from gpuhunt.providers.daytona import GPU_REGION
 
@@ -22,27 +23,27 @@ class DaytonaConfigurator(Configurator[DaytonaBackendConfig, DaytonaBackendConfi
     BACKEND_CLASS = DaytonaBackend
 
     def validate_config(self, config: DaytonaBackendConfigWithCreds, default_creds_enabled: bool):
-        client = DaytonaAPIClient(api_key=config.creds.api_key)
-        api_key = client.get_current_api_key()
-        required_permissions = {"write:sandboxes", "delete:sandboxes", "read:limits"}
-        missing_permissions = sorted(required_permissions - set(api_key["permissions"]))
-        if missing_permissions:
-            raise BackendInvalidCredentialsError(
-                msg=f"Daytona API key is missing permissions: {', '.join(missing_permissions)}",
-                fields=[["creds", "api_key"]],
-            )
-        if not config.regions:
-            return
-        regions = {GPU_REGION, *(region["id"] for region in client.get_shared_regions())}
-        invalid_regions = sorted(set(config.regions) - regions)
-        if invalid_regions:
-            raise ServerClientError(
-                msg=(
-                    f"Unsupported Daytona regions: {invalid_regions}. "
-                    f"Supported regions: {sorted(regions)}."
-                ),
-                fields=[["regions"]],
-            )
+        with closing(DaytonaAPIClient(api_key=config.creds.api_key)) as client:
+            api_key = client.get_current_api_key()
+            required_permissions = {"write:sandboxes", "delete:sandboxes", "read:limits"}
+            missing_permissions = sorted(required_permissions - set(api_key["permissions"]))
+            if missing_permissions:
+                raise BackendInvalidCredentialsError(
+                    msg=f"Daytona API key is missing permissions: {', '.join(missing_permissions)}",
+                    fields=[["creds", "api_key"]],
+                )
+            if not config.regions:
+                return
+            regions = {GPU_REGION, *(region["id"] for region in client.get_shared_regions())}
+            invalid_regions = sorted(set(config.regions) - regions)
+            if invalid_regions:
+                raise ServerClientError(
+                    msg=(
+                        f"Unsupported Daytona regions: {invalid_regions}. "
+                        f"Supported regions: {sorted(regions)}."
+                    ),
+                    fields=[["regions"]],
+                )
 
     def create_backend(
         self, project_name: str, config: DaytonaBackendConfigWithCreds
