@@ -1,5 +1,6 @@
 import logging
 import ssl
+import sys
 from pathlib import Path
 
 import certifi
@@ -101,6 +102,12 @@ class TestGetDefaultSSLContext:
             (tmp_path / "1a2b3c4d.0").touch()
         self._set_openssl_capath(monkeypatch, tmp_path)
         assert get_default_ssl_context() is not get_default_ssl_context()
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="httpx2 builds a stdlib context on Linux")
+    def test_keeps_system_store_of_real_httpx2_context(self):
+        # Assumes a host with system CA certificates, as CI runners have. Fails if httpx2 stops
+        # loading them when it creates the context, which the detection relies on.
+        assert not tls._should_use_certifi()
 
     @staticmethod
     def _set_openssl_capath(monkeypatch: pytest.MonkeyPatch, capath: Path) -> None:
