@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 
 from dstack._internal.core.backends.base.configurator import (
     BackendRecord,
@@ -27,7 +28,9 @@ class MassedComputeConfigurator(
     def validate_config(
         self, config: MassedComputeBackendConfigWithCreds, default_creds_enabled: bool
     ) -> None:
-        if not MassedComputeAPIClient(config.creds.api_key).validate_api_key():
+        with closing(MassedComputeAPIClient(config.creds.api_key)) as client:
+            is_valid = client.validate_api_key()
+        if not is_valid:
             raise_invalid_credentials_error(fields=[["creds", "api_key"]])
 
     def create_backend(

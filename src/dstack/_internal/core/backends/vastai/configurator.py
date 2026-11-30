@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 
 from dstack._internal.core.backends.base.configurator import (
     BackendRecord,
@@ -68,6 +69,7 @@ class VastAIConfigurator(
         )
 
     def _validate_vastai_creds(self, api_key: str):
-        client = api_client.VastAIAPIClient(api_key=api_key)
-        if not client.auth_test():
+        with closing(api_client.VastAIAPIClient(api_key=api_key)) as client:
+            is_valid = client.auth_test()
+        if not is_valid:
             raise_invalid_credentials_error(fields=[["creds", "api_key"]])
