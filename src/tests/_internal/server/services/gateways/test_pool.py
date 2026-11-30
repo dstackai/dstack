@@ -32,3 +32,26 @@ class TestGatewayConnectionsPoolGetOrAdd:
 
         with pytest.raises(RuntimeError, match="ssh failed"):
             await pool.get_or_add("gateway.test", "key")
+
+    @pytest.mark.asyncio
+    async def test_failed_open_keeps_connection_that_replaced_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        pool = GatewayConnectionsPool()
+        failed = AsyncMock()
+        replacement = AsyncMock()
+        connections = iter([failed, replacement])
+        monkeypatch.setattr(pool_module, "GatewayConnection", lambda *args: next(connections))
+
+        async def remove_and_replace(**kwargs):
+            await pool.remove("gateway.test")
+            await pool.get_or_add("gateway.test", "key")
+            raise RuntimeError("ssh failed")
+
+        failed.open.side_effect = remove_and_replace
+
+        with pytest.raises(RuntimeError, match="ssh failed"):
+            await pool.get_or_add("gateway.test", "key")
+
+        replacement.close.assert_not_awaited()
+        assert await pool.all() == [replacement]
