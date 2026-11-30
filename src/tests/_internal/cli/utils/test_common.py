@@ -203,3 +203,7 @@ class TestResolveURL:
 
         with pytest.raises(ValueError, match="Failed to resolve url http://server.test"):
             resolve_url("server.test")
+
+    def test_raises_value_error_on_invalid_url(self):
+        with pytest.raises(ValueError, match="Failed to resolve url"):
+            resolve_url("http://server.test:abc")
