@@ -1,4 +1,3 @@
-import asyncio
 import uuid
 from typing import Optional
 
@@ -46,9 +45,12 @@ class GatewayClient:
         self.base_url = "http://gateway" if uds else f"http://localhost:{port}"
         # We set large timeout because service registration can take time.
         # Consider making gateway API async to avoid long-running requests.
-        self._client = AsyncClientWrapper(
+        self._client = AsyncHTTPClient(
             transport=httpx2.AsyncHTTPTransport(uds=uds) if uds else None, timeout=120
         )
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
 
     async def register_service(
         self,
@@ -320,11 +322,3 @@ def get_gateway_endpoint_domain(service_domain: str) -> str:
 
 def gateway_error(data: dict) -> GatewayError:
     return GatewayError(msg=data["detail"])
-
-
-class AsyncClientWrapper(AsyncHTTPClient):
-    def __del__(self):
-        try:
-            asyncio.get_running_loop().create_task(self.aclose())
-        except Exception:
-            pass

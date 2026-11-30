@@ -110,6 +110,7 @@ class GatewayConnection:
 
     async def close(self) -> None:
         async with self._lock.writer_lock:
+            await self._client.aclose()
             await self.tunnel.aclose()
             shutil.rmtree(self.connection_dir, ignore_errors=True)
 
