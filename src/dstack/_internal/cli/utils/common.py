@@ -176,7 +176,7 @@ def resolve_url(url: str, timeout: float = 5.0) -> str:
     try:
         with HTTPClient(timeout=timeout, follow_redirects=True) as client:
             response = client.get(url)
-    except (httpx2.ConnectError, httpx2.ConnectTimeout) as e:
+    except httpx2.HTTPError as e:
         raise ValueError(f"Failed to resolve url {url}") from e
     return str(response.url)
 
