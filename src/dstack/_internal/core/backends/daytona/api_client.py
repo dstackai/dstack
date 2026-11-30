@@ -24,7 +24,7 @@ class DaytonaNotFoundError(DaytonaAPIError):
 class DaytonaAPIClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
-        self._client = HTTPClient()
+        self._client = HTTPClient(timeout=REQUEST_TIMEOUT_SECONDS)
 
     def close(self) -> None:
         self._client.close()
@@ -197,7 +197,6 @@ class DaytonaAPIClient:
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 json=json,
                 params=params,
-                timeout=REQUEST_TIMEOUT_SECONDS,
                 follow_redirects=False,
             )
         except httpx2.TimeoutException as e:

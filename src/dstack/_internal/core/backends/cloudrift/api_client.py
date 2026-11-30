@@ -21,7 +21,7 @@ class RiftClient:
     def __init__(self, api_key: Optional[str] = None):
         self.public_api_root = os.path.join(CLOUDRIFT_SERVER_ADDRESS, "api/v1")
         self.api_key = api_key
-        self._client = HTTPClient(follow_redirects=True)
+        self._client = HTTPClient(follow_redirects=True, timeout=15)
 
     def close(self) -> None:
         self._client.close()
@@ -204,7 +204,6 @@ class RiftClient:
                 full_url,
                 headers=headers,
                 json={"version": version, "data": data},
-                timeout=15,
                 **kwargs,
             )
 

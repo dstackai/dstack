@@ -12,7 +12,7 @@ API_URL = "https://api.vultr.com/v2"
 class VultrApiClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
-        self._client = HTTPClient(follow_redirects=True)
+        self._client = HTTPClient(follow_redirects=True, timeout=30)
 
     def close(self) -> None:
         self._client.close()
@@ -101,7 +101,6 @@ class VultrApiClient:
                 url=API_URL + path,
                 json=data,
                 headers={"Authorization": f"Bearer {self.api_key}"},
-                timeout=30,
             )
             response.raise_for_status()
             return response

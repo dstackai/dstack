@@ -255,7 +255,6 @@ class RunnerClient:
         resp = self._client.get(
             "/api/metrics",
             params={"job_submission_id": str(job_submission_id)},
-            timeout=REQUEST_TIMEOUT,
         )
         if resp.status_code == 404:
             return None
@@ -304,7 +303,6 @@ class RunnerClient:
             "/api/submit",
             content=body.json_for_runner(),
             headers={"Content-Type": "application/json"},
-            timeout=REQUEST_TIMEOUT,
         )
         self._raise_for_status(resp)
 
@@ -323,7 +321,7 @@ class RunnerClient:
         self._raise_for_status(resp)
 
     def run_job(self) -> Optional[JobInfoResponse]:
-        resp = self._client.post("/api/run", timeout=REQUEST_TIMEOUT)
+        resp = self._client.post("/api/run")
         self._raise_for_status(resp)
         if not _is_json_response(resp):
             # Old runner or runner failed to get job info
@@ -334,7 +332,6 @@ class RunnerClient:
         resp = self._client.get(
             "/api/pull",
             params={"job_submission_id": str(job_submission_id), "timestamp": timestamp},
-            timeout=REQUEST_TIMEOUT,
         )
         self._raise_for_job_submission_status(resp)
         return self._response(PullResponse, resp)
@@ -343,7 +340,6 @@ class RunnerClient:
         resp = self._client.post(
             "/api/stop",
             params={"job_submission_id": str(job_submission_id)},
-            timeout=REQUEST_TIMEOUT,
         )
         self._raise_for_job_submission_status(resp)
 
@@ -364,7 +360,7 @@ class RunnerClient:
         self._raise_for_status(response)
 
     def _healthcheck(self) -> HealthcheckResponse:
-        resp = self._client.get("/api/healthcheck", timeout=REQUEST_TIMEOUT)
+        resp = self._client.get("/api/healthcheck")
         self._raise_for_status(resp)
         return self._response(HealthcheckResponse, resp)
 
@@ -741,7 +737,7 @@ class ShimClient:
             json = body.model_dump()
         else:
             json = None
-        resp = self._client.request(method, path, json=json, timeout=REQUEST_TIMEOUT)
+        resp = self._client.request(method, path, json=json)
         if raise_for_status:
             self._raise_for_status(resp)
         return resp
@@ -791,10 +787,13 @@ def _make_client(port: Optional[int], hostname: str, uds: Optional[PathLike]) ->
     if uds is not None:
         return HTTPClient(
             base_url="http://localhost",
+            timeout=REQUEST_TIMEOUT,
             follow_redirects=True,
             transport=httpx2.HTTPTransport(uds=str(uds)),
         )
-    return HTTPClient(base_url=f"http://{hostname}:{port}", follow_redirects=True)
+    return HTTPClient(
+        base_url=f"http://{hostname}:{port}", timeout=REQUEST_TIMEOUT, follow_redirects=True
+    )
 
 
 def healthcheck_response_to_instance_check(

@@ -14,7 +14,7 @@ class DigitalOceanAPIClient:
     def __init__(self, api_key: str, api_url: str):
         self.api_key = api_key
         self.base_url = api_url
-        self._client = HTTPClient(follow_redirects=True)
+        self._client = HTTPClient(follow_redirects=True, timeout=30)
 
     def close(self) -> None:
         self._client.close()
@@ -91,7 +91,7 @@ class DigitalOceanAPIClient:
         response.raise_for_status()
 
     def _make_request(
-        self, method: str, endpoint: str, json: Optional[Dict[str, Any]] = None, timeout: int = 30
+        self, method: str, endpoint: str, json: Optional[Dict[str, Any]] = None
     ) -> httpx2.Response:
         url = f"{self.base_url}{endpoint}"
         headers = {
@@ -103,6 +103,5 @@ class DigitalOceanAPIClient:
             url=url,
             headers=headers,
             json=json,
-            timeout=timeout,
         )
         return response

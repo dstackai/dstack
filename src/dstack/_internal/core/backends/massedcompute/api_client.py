@@ -48,7 +48,7 @@ class _TerminateRequest(TypedDict, closed=True):
 class MassedComputeAPIClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
-        self._client = HTTPClient(follow_redirects=True)
+        self._client = HTTPClient(follow_redirects=True, timeout=30)
 
     def close(self) -> None:
         self._client.close()
@@ -110,7 +110,6 @@ class MassedComputeAPIClient:
                 method,
                 API_URL + path,
                 json=payload,
-                timeout=30,
                 follow_redirects=False,  # A redirect can replay a launch POST.
                 headers={"Authorization": f"Bearer {self.api_key}"},
             )

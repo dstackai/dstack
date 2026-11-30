@@ -218,6 +218,7 @@ class RunpodApiClient:
         self._client = HTTPClient(
             headers={"Authorization": f"Bearer {api_key}"},
             follow_redirects=True,
+            timeout=REQUEST_TIMEOUT,
         )
 
     def close(self) -> None:
@@ -415,7 +416,6 @@ class RunpodApiClient:
         response = self._client.request(
             method=method,
             url=url,
-            timeout=REQUEST_TIMEOUT,
             json=json,
             params=params,
         )

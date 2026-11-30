@@ -28,7 +28,7 @@ class LiumAPIError(ComputeError):
 class LiumAPIClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
-        self._client = HTTPClient(follow_redirects=True)
+        self._client = HTTPClient(follow_redirects=True, timeout=REQUEST_TIMEOUT_SECONDS)
 
     def close(self) -> None:
         self._client.close()
@@ -129,7 +129,6 @@ class LiumAPIClient:
                 headers={"X-API-Key": self.api_key, **(headers or {})},
                 json=json,
                 params=params,
-                timeout=REQUEST_TIMEOUT_SECONDS,
                 follow_redirects=False,
             )
         except httpx2.TimeoutException:

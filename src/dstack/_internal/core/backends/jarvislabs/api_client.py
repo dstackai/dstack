@@ -21,7 +21,7 @@ class JarvisLabsNotFoundError(BackendError):
 class JarvisLabsAPIClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
-        self._client = HTTPClient(follow_redirects=True)
+        self._client = HTTPClient(follow_redirects=True, timeout=TIMEOUT)
 
     def close(self) -> None:
         self._client.close()
@@ -215,7 +215,6 @@ class JarvisLabsAPIClient:
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 json=json,
                 params=params,
-                timeout=TIMEOUT,
             )
         except httpx2.HTTPError as e:
             raise BackendError(f"JarvisLabs request failed: {e}") from e

@@ -9,8 +9,7 @@ from dstack._internal.utils.tls import get_default_ssl_context
 
 USER_AGENT = f"dstack/{version.__version__}"
 
-# The httpx2 defaults.
-_DEFAULT_TIMEOUT = httpx2.Timeout(5.0)
+# The httpx2 default.
 _DEFAULT_LIMITS = httpx2.Limits(max_connections=100, max_keepalive_connections=20)
 
 
@@ -18,9 +17,11 @@ class HTTPClient(httpx2.Client):
     """
     The base class for dstack's sync HTTP clients: an `httpx2.Client` with dstack defaults.
 
+    `timeout` is required: a number sets the connect, read, write, and pool timeouts, each of
+    which limits one wait (e.g. for the next response bytes), not the whole request.
     `verify=True` trusts the system CA certificates, or the certifi bundle on systems without
     them (see `get_default_ssl_context()`). Requests send `User-Agent: dstack/<version>` unless
-    `headers` set another one. Other defaults are httpx2's: a 5s timeout and no redirects.
+    `headers` set another one. Redirects are not followed by default, as in httpx2.
     """
 
     def __init__(
@@ -28,7 +29,7 @@ class HTTPClient(httpx2.Client):
         *,
         base_url: str = "",
         headers: Optional[Mapping[str, str]] = None,
-        timeout: Union[httpx2.Timeout, float, None] = _DEFAULT_TIMEOUT,
+        timeout: Union[httpx2.Timeout, float, None],
         verify: Union[ssl.SSLContext, bool] = True,
         follow_redirects: bool = False,
         limits: httpx2.Limits = _DEFAULT_LIMITS,
@@ -56,7 +57,7 @@ class AsyncHTTPClient(httpx2.AsyncClient):
         *,
         base_url: str = "",
         headers: Optional[Mapping[str, str]] = None,
-        timeout: Union[httpx2.Timeout, float, None] = _DEFAULT_TIMEOUT,
+        timeout: Union[httpx2.Timeout, float, None],
         verify: Union[ssl.SSLContext, bool] = True,
         follow_redirects: bool = False,
         limits: httpx2.Limits = _DEFAULT_LIMITS,

@@ -10,7 +10,7 @@ API_URL = "https://cloud.lambdalabs.com/api/v1"
 class LambdaAPIClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
-        self._client = HTTPClient(follow_redirects=True)
+        self._client = HTTPClient(follow_redirects=True, timeout=120)
 
     def close(self) -> None:
         self._client.close()
@@ -85,7 +85,6 @@ class LambdaAPIClient:
             url=API_URL + path,
             json=data,
             headers={"Authorization": f"Bearer {self.api_key}"},
-            timeout=120,
         )
 
     def _url(self, path: str) -> str:

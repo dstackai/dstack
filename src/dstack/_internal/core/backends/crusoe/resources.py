@@ -25,7 +25,7 @@ class CrusoeClient:
         self.access_key = creds.access_key
         self.secret_key = creds.secret_key
         self.project_id = project_id
-        self._client = HTTPClient(follow_redirects=True)
+        self._client = HTTPClient(follow_redirects=True, timeout=REQUEST_TIMEOUT)
 
     def close(self) -> None:
         self._client.close()
@@ -60,9 +60,7 @@ class CrusoeClient:
             headers["Content-Type"] = "application/json"
 
         url = f"{API_URL}{API_VERSION}{path}"
-        resp = self._client.request(
-            method, url, headers=headers, params=params, json=body, timeout=REQUEST_TIMEOUT
-        )
+        resp = self._client.request(method, url, headers=headers, params=params, json=body)
         if resp.status_code >= 400:
             _raise_api_error(resp)
         return resp

@@ -33,7 +33,7 @@ class SeewebApiClient:
 
     def __init__(self, api_token: str):
         self.api_token = api_token
-        self._client = HTTPClient(follow_redirects=True)
+        self._client = HTTPClient(follow_redirects=True, timeout=TIMEOUT)
 
     def close(self) -> None:
         self._client.close()
@@ -47,7 +47,6 @@ class SeewebApiClient:
                 url=API_URL + path,
                 headers={"X-APITOKEN": self.api_token},
                 json=json,
-                timeout=TIMEOUT,
             )
         except httpx2.HTTPError as e:
             raise BackendError(f"Seeweb API request failed: {e}") from e

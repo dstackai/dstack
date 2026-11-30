@@ -16,7 +16,7 @@ class HotAisleAPIClient:
     def __init__(self, api_key: str, team_handle: str):
         self.api_key = api_key
         self.team_handle = team_handle
-        self._client = HTTPClient(follow_redirects=True)
+        self._client = HTTPClient(follow_redirects=True, timeout=30)
 
     def close(self) -> None:
         self._client.close()
@@ -131,7 +131,6 @@ class HotAisleAPIClient:
         url: str,
         json: Optional[dict[str, Any]] = None,
         params: Optional[dict[str, str]] = None,
-        timeout: int = 30,
     ) -> httpx2.Response:
         headers = {
             "accept": "application/json",
@@ -146,5 +145,4 @@ class HotAisleAPIClient:
             headers=headers,
             json=json,
             params=params,
-            timeout=timeout,
         )

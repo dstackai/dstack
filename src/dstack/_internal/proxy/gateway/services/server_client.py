@@ -11,6 +11,7 @@ from dstack._internal.utils.http import AsyncHTTPClient
 
 logger = logging.getLogger(__name__)
 BASE_URL = "http://dstack/"  # any hostname will work
+TIMEOUT = 5
 
 
 @dataclass
@@ -37,7 +38,7 @@ class HTTPMultiClient(AsyncHTTPClient):
     """
 
     def __init__(self, sockets_dir: Path):
-        super().__init__(base_url=BASE_URL)
+        super().__init__(base_url=BASE_URL, timeout=TIMEOUT)
         self._sockets_dir = sockets_dir.expanduser()
         self._clients_cache: Dict[str, CachedClientInfo] = {}
 
@@ -90,6 +91,8 @@ class HTTPMultiClient(AsyncHTTPClient):
         client = AsyncHTTPClient(
             transport=httpx2.AsyncHTTPTransport(uds=str(socket.absolute())),
             base_url=BASE_URL,
+            # Unused: the requests come from the outer client with its timeout.
+            timeout=TIMEOUT,
         )
         return CachedClientInfo(
             client=client,
