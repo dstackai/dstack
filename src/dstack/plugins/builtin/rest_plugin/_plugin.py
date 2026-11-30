@@ -2,7 +2,7 @@ import json
 import os
 from typing import Dict, Optional, Type
 
-import requests
+import httpx2
 from pydantic import ValidationError
 
 from dstack._internal.core.compatibility.fleets import get_fleet_spec_excludes
@@ -13,6 +13,7 @@ from dstack._internal.core.errors import ServerClientError
 from dstack._internal.core.models.fleets import FleetSpec
 from dstack._internal.core.models.gateways import GatewaySpec
 from dstack._internal.core.models.volumes import VolumeSpec
+from dstack._internal.utils.http import HTTPClient
 from dstack.plugins import ApplyPolicy, ApplySpec, Plugin, RunSpec, get_plugin_logger
 from dstack.plugins.builtin.rest_plugin import (
     FleetSpecRequest,
@@ -59,23 +60,23 @@ class CustomApplyPolicy(ApplyPolicy):
         # mapping, or a bool), so omit the key entirely when there is nothing to exclude.
         exclude = {"spec": excludes} if excludes is not None else None
         try:
-            response = requests.post(
-                f"{self._plugin_service_uri}{endpoint}",
-                json=spec_request.model_dump(exclude=exclude),
-                headers={"accept": "application/json", "Content-Type": "application/json"},
-                timeout=PLUGIN_REQUEST_TIMEOUT_SEC,
-            )
+            with HTTPClient(timeout=PLUGIN_REQUEST_TIMEOUT_SEC, follow_redirects=True) as client:
+                response = client.post(
+                    f"{self._plugin_service_uri}{endpoint}",
+                    json=spec_request.model_dump(exclude=exclude),
+                    headers={"accept": "application/json", "Content-Type": "application/json"},
+                )
             response.raise_for_status()
             spec_json = json.loads(response.text)
             return spec_json
-        except requests.exceptions.ConnectionError as e:
+        except (httpx2.ConnectError, httpx2.ConnectTimeout) as e:
             logger.error(
                 f"Could not connect to plugin service at {self._plugin_service_uri}: %s", e
             )
             raise ServerClientError(
                 f"Could not connect to plugin service at {self._plugin_service_uri}"
             )
-        except requests.RequestException as e:
+        except httpx2.HTTPError as e:
             logger.error("Request to the plugin service failed: %s", e)
             raise ServerClientError("Request to the plugin service failed")
 

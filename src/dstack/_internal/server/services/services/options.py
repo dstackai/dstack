@@ -1,10 +1,11 @@
 from typing import Dict, Optional
 
-import requests
+import httpx2
 
 from dstack._internal.core.errors import ServerClientError
 from dstack._internal.core.models.configurations import ServiceConfiguration
 from dstack._internal.core.models.services import AnyModel
+from dstack._internal.utils.http import HTTPClient
 
 
 def complete_service_model(model_info: AnyModel, env: Dict[str, str]):
@@ -27,11 +28,11 @@ def get_tokenizer_config(model_id: str, hf_token: Optional[str] = None) -> dict:
     if hf_token is not None:
         headers["Authorization"] = f"Bearer {hf_token}"
     try:
-        resp = requests.get(
-            f"https://huggingface.co/{model_id}/resolve/main/tokenizer_config.json",
-            timeout=10,
-            headers=headers,
-        )
+        with HTTPClient(timeout=10, follow_redirects=True) as client:
+            resp = client.get(
+                f"https://huggingface.co/{model_id}/resolve/main/tokenizer_config.json",
+                headers=headers,
+            )
         if resp.status_code == 403:
             raise ServerClientError("Private HF models are not supported")
         if resp.status_code == 401:
@@ -40,7 +41,7 @@ def get_tokenizer_config(model_id: str, hf_token: Optional[str] = None) -> dict:
                 message = "Failed to access gated model. Invalid HF_TOKEN env."
             raise ServerClientError(message)
         resp.raise_for_status()
-    except requests.RequestException as e:
+    except httpx2.HTTPError as e:
         raise ServerClientError(f"Failed to get tokenizer info: {e}")
     return resp.json()
 
