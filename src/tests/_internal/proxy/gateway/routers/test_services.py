@@ -1,7 +1,7 @@
 import threading
 import uuid
 
-import httpx
+import httpx2
 import pytest
 
 from dstack._internal.proxy.gateway.app import make_app
@@ -11,9 +11,9 @@ from dstack._internal.proxy.lib.testing.common import make_project, make_service
 from dstack._internal.utils import ssh as ssh_utils
 
 
-def make_client(repo: GatewayProxyRepo) -> httpx.AsyncClient:
+def make_client(repo: GatewayProxyRepo) -> httpx2.AsyncClient:
     app = make_app(repo)
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/")
+    return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test/")
 
 
 @pytest.mark.asyncio

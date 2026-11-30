@@ -1,11 +1,12 @@
 import hashlib
 import os
 import pprint
+import ssl
 import time
-from typing import Dict, List, Optional, Type, Union
+import urllib.parse
+from typing import Dict, Optional, Self, Tuple, Type, Union
 
-import requests
-import requests_unixsocket
+import httpx2
 
 from dstack import version
 from dstack._internal.core.errors import (
@@ -14,6 +15,7 @@ from dstack._internal.core.errors import (
     ServerClientError,
     URLNotFoundError,
 )
+from dstack._internal.utils.http import HTTPClient, make_uds_transport
 from dstack._internal.utils.logging import get_logger
 from dstack.api.server._auth import AuthAPIClient
 from dstack.api.server._backends import BackendsAPIClient
@@ -36,6 +38,7 @@ from dstack.api.server._volumes import VolumesAPIClient
 
 _MAX_RETRIES = 3
 _RETRY_INTERVAL = 1
+_TIMEOUT = httpx2.Timeout(60, connect=15)
 
 
 class APIClient:
@@ -66,16 +69,21 @@ class APIClient:
             token: The API token.
         """
         self._base_url = base_url.rstrip("/")
-        self._s = requests.session()
-        if self._base_url.startswith("http+unix://"):
-            self._s.mount("http+unix://", requests_unixsocket.UnixAdapter())
+        self._request_base_url, socket_path = _parse_base_url(self._base_url)
+        headers = {}
         self._token = None
         if token is not None:
             self._token = token
-            self._s.headers.update({"Authorization": f"Bearer {token}"})
+            headers["Authorization"] = f"Bearer {token}"
         client_api_version = os.getenv("DSTACK_CLIENT_API_VERSION", version.__version__)
         if client_api_version is not None:
-            self._s.headers.update({"X-API-VERSION": client_api_version})
+            headers["X-API-VERSION"] = client_api_version
+        self._client = HTTPClient(
+            headers=headers,
+            timeout=_TIMEOUT,
+            follow_redirects=True,
+            transport=make_uds_transport(socket_path) if socket_path is not None else None,
+        )
         self._logger = get_logger(__name__)
 
     @property
@@ -158,6 +166,18 @@ class APIClient:
     def token(self) -> Optional[str]:
         return self._token
 
+    def close(self) -> None:
+        """
+        Closes the connections to the server. The client must not be used after that.
+        """
+        self._client.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
     def get_token_hash(self) -> str:
         if self._token is None:
             raise ValueError("Token not set")
@@ -169,26 +189,42 @@ class APIClient:
         body: Optional[Union[str, bytes]] = None,
         raise_for_status: bool = True,
         method: str = "POST",
+        stream: bool = False,
         **kwargs,
-    ) -> requests.Response:
+    ) -> httpx2.Response:
+        """
+        With `stream=True`, the caller reads the response body,
+        e.g. with `iter_bytes()`, and handles `httpx2.RequestError` while reading it.
+        """
         path = path.lstrip("/")
         if body is not None:
             kwargs.setdefault("headers", {})["Content-Type"] = "application/json"
-            kwargs["data"] = body
+            kwargs["content"] = body
 
-        self._logger.debug("POST /%s", path)
+        self._logger.debug("%s /%s", method, path)
+        try:
+            request = self._client.build_request(
+                method, f"{self._request_base_url}/{path}", **kwargs
+            )
+        except httpx2.InvalidURL as e:
+            raise ClientError(f"Invalid dstack server URL {self._base_url}: {e}") from e
         for _ in range(_MAX_RETRIES):
             try:
-                # TODO: set adequate timeout here or everywhere the method is used
-                resp = self._s.request(method, f"{self._base_url}/{path}", **kwargs)
+                resp = self._client.send(request, stream=stream)
                 break
-            except requests.exceptions.ConnectionError as e:
+            except (httpx2.ConnectError, httpx2.ConnectTimeout) as e:
                 self._logger.debug("Could not connect to server: %s", e)
                 time.sleep(_RETRY_INTERVAL)
+            except (httpx2.RequestError, ssl.SSLError) as e:
+                raise ClientError(f"Failed to request {self._base_url}/{path}: {e!r}") from e
         else:
             raise ClientError(f"Failed to connect to dstack server {self._base_url}")
 
         if 400 <= resp.status_code < 600:
+            try:
+                resp.read()
+            except httpx2.RequestError as e:
+                raise ClientError(f"Failed to request {self._base_url}/{path}: {e!r}") from e
             self._logger.debug(
                 "Error requesting %s. Status: %s. Headers: %s. Body: %s",
                 resp.request.url,
@@ -198,14 +234,15 @@ class APIClient:
             )
 
         if raise_for_status:
-            if resp.status_code == 400:  # raise ServerClientError
-                detail: List[Dict] = resp.json()["detail"]
-                if len(detail) == 1 and detail[0]["code"] in _server_client_errors:
-                    kwargs = detail[0]
-                    code = kwargs.pop("code")
-                    raise _server_client_errors[code](**kwargs)
+            if resp.status_code == 400:
+                error = _get_server_client_error(resp)
+                if error is not None:
+                    raise error
             if resp.status_code == 422:
-                formatted_error = pprint.pformat(resp.json())
+                try:
+                    formatted_error = pprint.pformat(resp.json())
+                except ValueError:
+                    formatted_error = resp.text
                 raise ClientError(f"Server validation error: \n{formatted_error}")
             if resp.status_code == 403:
                 raise ClientError(
@@ -228,3 +265,36 @@ _server_client_errors: Dict[str, Type[ServerClientError]] = {
     cls.code: cls for cls in ServerClientError.__subclasses__()
 }
 _server_client_errors[ServerClientError.code] = ServerClientError
+
+
+def _get_server_client_error(resp: httpx2.Response) -> Optional[ServerClientError]:
+    """
+    Returns the error from a 400 response in the server's `{"detail": [{"code": ...}]}` format,
+    or `None` for other bodies, e.g. from a proxy in front of the server.
+    """
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if not isinstance(detail, list) or len(detail) != 1 or not isinstance(detail[0], dict):
+        return None
+    kwargs = dict(detail[0])
+    error_cls = _server_client_errors.get(kwargs.pop("code", None))
+    if error_cls is None:
+        return None
+    return error_cls(**kwargs)
+
+
+def _parse_base_url(base_url: str) -> Tuple[str, Optional[str]]:
+    """
+    Returns the URL to send requests to and, for `http+unix://<quoted socket path>[/<prefix>]`
+    URLs, the Unix socket path.
+    """
+    if not base_url.startswith("http+unix://"):
+        return base_url, None
+    quoted_socket_path, _, prefix = base_url[len("http+unix://") :].partition("/")
+    url = "http://localhost"
+    if prefix:
+        url += f"/{prefix}"
+    return url, urllib.parse.unquote(quoted_socket_path)

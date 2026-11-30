@@ -4,17 +4,23 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from httpx import AsyncClient, AsyncHTTPTransport
+from httpx2 import AsyncClient
 
 from dstack._internal.server.models import JobModel
 from dstack._internal.server.services.jobs.job_replica_tunnel import get_service_replica_tunnel
+from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
+
+# Callers pass longer per-request timeouts where needed.
+_TIMEOUT = 5
 
 
 @asynccontextmanager
 async def get_service_replica_http_client_over_uds(
     uds_path: Path,
 ) -> AsyncGenerator[AsyncClient, None]:
-    async with AsyncClient(transport=AsyncHTTPTransport(uds=str(uds_path))) as client:
+    async with AsyncHTTPClient(
+        transport=make_async_uds_transport(str(uds_path)), timeout=_TIMEOUT
+    ) as client:
         yield client
 
 

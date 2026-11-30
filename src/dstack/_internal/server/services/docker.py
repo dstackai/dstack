@@ -136,6 +136,9 @@ def get_image_config_and_cpu_architectures(
 
         except (DXFError, requests.RequestException, ValidationError) as e:
             raise DockerRegistryError(e)
+        except (ValueError, KeyError) as e:
+            # E.g. a non-JSON manifest or a manifest without the fields DXF expects
+            raise DockerRegistryError(f"Unexpected image manifest from the registry: {e!r}") from e
 
 
 def apply_server_docker_defaults(

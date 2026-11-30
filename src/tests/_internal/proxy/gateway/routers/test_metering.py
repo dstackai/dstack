@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 import time_machine
 
@@ -30,7 +30,7 @@ async def test_collect_metering(tmp_path: Path):
             )
             await meter.flush()
     app = make_app(repo=GatewayProxyRepo(), meter=meter)
-    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/")
+    client = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test/")
 
     resp = await client.post("/api/metering/collect", json={"after": 1, "limit": 10})
 

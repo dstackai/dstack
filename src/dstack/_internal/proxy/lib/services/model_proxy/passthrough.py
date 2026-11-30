@@ -6,7 +6,7 @@ unchanged, and the tokens that the model reports in `usage` are metered.
 import asyncio
 from typing import Annotated, Any, AsyncIterator, Coroutine, Optional, TypeVar
 
-import httpx2 as httpx
+import httpx2
 from fastapi import Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -74,7 +74,7 @@ async def forward_chat_completions(
         upstream_response = await _run_until_disconnect(
             request, client.send(upstream_request, stream=True)
         )
-    except httpx.RequestError as e:
+    except httpx2.RequestError as e:
         raise ProxyError(f"Error requesting model: {e!r}", status.HTTP_502_BAD_GATEWAY)
     # A service that ignores `stream` responds with JSON, which is not a stream
     content_type = upstream_response.headers.get("content-type", "")
@@ -88,7 +88,7 @@ async def forward_chat_completions(
         )
     try:
         content = await _run_until_disconnect(request, upstream_response.aread())
-    except httpx.RequestError as e:
+    except httpx2.RequestError as e:
         raise ProxyError(f"Error requesting model: {e!r}", status.HTTP_502_BAD_GATEWAY)
     finally:
         await upstream_response.aclose()
@@ -111,7 +111,7 @@ class _UpstreamStreamingResponse(StreamingResponse):
     including when the client disconnects before the stream starts.
     """
 
-    def __init__(self, *args: Any, upstream_response: httpx.Response, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, upstream_response: httpx2.Response, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._upstream_response = upstream_response
 
@@ -220,7 +220,7 @@ class _RequestMeter:
 
 
 async def _stream(
-    upstream_response: httpx.Response,
+    upstream_response: httpx2.Response,
     stream_options: ChatCompletionsStreamOptions,
     request_meter: _RequestMeter,
 ) -> AsyncIterator[bytes]:
@@ -302,7 +302,7 @@ async def _stream(
         else:
             # `rest` is not sent: it is a line that the service did not finish
             yield _get_error_event("the response ended before it was complete")
-    except httpx.RequestError as e:
+    except httpx2.RequestError as e:
         if not is_complete():
             yield _get_error_event(repr(e))
 

@@ -40,6 +40,9 @@ class CloudRiftCompute(
         self.config = config
         self.client = RiftClient(self.config.creds.api_key)
 
+    def close(self) -> None:
+        self.client.close()
+
     def get_all_offers_with_availability(
         self, unallocated_resources: bool
     ) -> List[InstanceOfferWithAvailability]:

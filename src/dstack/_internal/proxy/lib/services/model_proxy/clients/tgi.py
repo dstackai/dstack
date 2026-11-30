@@ -3,7 +3,7 @@ import json
 import uuid
 from typing import AsyncIterator, Dict, List
 
-import httpx2 as httpx
+import httpx2
 import jinja2
 import jinja2.sandbox
 from fastapi import status
@@ -23,7 +23,7 @@ from dstack._internal.proxy.lib.services.model_proxy.clients.base import ChatCom
 
 class TGIChatCompletions(ChatCompletionsClient):
     # https://huggingface.github.io/text-generation-inference/
-    def __init__(self, http_client: httpx.AsyncClient, chat_template: str, eos_token: str):
+    def __init__(self, http_client: httpx2.AsyncClient, chat_template: str, eos_token: str):
         self.client = http_client
         self.eos_token = eos_token
 
@@ -41,7 +41,7 @@ class TGIChatCompletions(ChatCompletionsClient):
         try:
             resp = await self.client.post("/generate", json=payload)
             await self.propagate_error(resp)
-        except httpx.RequestError as e:
+        except httpx2.RequestError as e:
             raise ProxyError(f"Error requesting model: {e!r}", status.HTTP_502_BAD_GATEWAY)
 
         data = resp.json()
@@ -105,7 +105,7 @@ class TGIChatCompletions(ChatCompletionsClient):
                             completion_id=completion_id,
                             created=created,
                         )
-        except httpx.RequestError as e:
+        except httpx2.RequestError as e:
             raise ProxyError(f"Error requesting model: {e!r}", status.HTTP_502_BAD_GATEWAY)
 
     def parse_chunk(
@@ -194,10 +194,10 @@ class TGIChatCompletions(ChatCompletionsClient):
         return text
 
     @staticmethod
-    async def propagate_error(resp: httpx.Response) -> None:
+    async def propagate_error(resp: httpx2.Response) -> None:
         """
         Propagates HTTP error by raising ProxyError if status is not 200.
-        May also raise httpx.RequestError if there are issues reading the response.
+        May also raise httpx2.RequestError if there are issues reading the response.
         """
         if resp.status_code != 200:
             resp_body = await resp.aread()

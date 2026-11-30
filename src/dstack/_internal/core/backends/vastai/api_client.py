@@ -1,12 +1,11 @@
 import json
 from typing import Optional, Union
 
-import httpx
-
 import dstack._internal.utils.docker as docker
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
 from dstack._internal.core.errors import ComputeError
 from dstack._internal.core.models.common import RegistryAuth
+from dstack._internal.utils.http import HTTPClient
 
 
 class VastAIRateLimitError(Exception):
@@ -32,11 +31,14 @@ class VastAICreateInstanceError(Exception):
 
 class VastAIAPIClient:
     def __init__(self, api_key: str):
-        self.s = httpx.Client(
+        self.s = HTTPClient(
             base_url="https://console.vast.ai/api/",
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=30,
         )
+
+    def close(self) -> None:
+        self.s.close()
 
     def create_instance(
         self,
@@ -121,8 +123,11 @@ class VastAIAPIClient:
         return data["instances"]
 
     def auth_test(self) -> bool:
-        try:
-            self.s.get("/v1/instances/").raise_for_status()
-            return True
-        except httpx.HTTPError:
+        """
+        Returns `False` if the API key is rejected. Raises on other errors, e.g. network errors.
+        """
+        resp = self.s.get("/v1/instances/")
+        if resp.status_code in (401, 403):
             return False
+        resp.raise_for_status()
+        return True

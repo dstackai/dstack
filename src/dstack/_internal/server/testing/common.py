@@ -9,7 +9,7 @@ from unittest.mock import Mock
 from uuid import UUID
 
 import gpuhunt
-import requests
+import httpx2
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -1437,10 +1437,11 @@ def get_runner_job_submission_mismatch_error(
     path: str = "/api/pull",
 ) -> RunnerJobSubmissionMismatchError:
     """The error `RunnerClient` raises when the runner has no job, e.g., after a restart."""
-    response = requests.Response()
-    response.status_code = HTTPStatus.CONFLICT
-    response._content = b"no job submitted"
-    response.request = requests.Request(method="GET", url=f"http://localhost{path}").prepare()
+    response = httpx2.Response(
+        HTTPStatus.CONFLICT,
+        content=b"no job submitted",
+        request=httpx2.Request("GET", f"http://localhost{path}"),
+    )
     return RunnerJobSubmissionMismatchError(response)
 
 

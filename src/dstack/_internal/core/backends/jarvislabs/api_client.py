@@ -1,7 +1,7 @@
 import hashlib
 from typing import Any, Dict, List, Optional
 
-import requests
+import httpx2
 from gpuhunt.providers.jarvislabs import API_URL, JARVISLABS_REGION_URLS
 
 from dstack._internal.core.errors import (
@@ -9,6 +9,7 @@ from dstack._internal.core.errors import (
     BackendInvalidCredentialsError,
     NoCapacityError,
 )
+from dstack._internal.utils.http import HTTPClient
 
 TIMEOUT = 120
 
@@ -20,6 +21,10 @@ class JarvisLabsNotFoundError(BackendError):
 class JarvisLabsAPIClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
+        self._client = HTTPClient(follow_redirects=True, timeout=TIMEOUT)
+
+    def close(self) -> None:
+        self._client.close()
 
     def validate_api_key(self) -> bool:
         try:
@@ -204,17 +209,16 @@ class JarvisLabsAPIClient:
         region: Optional[str] = None,
     ) -> Any:
         try:
-            response = requests.request(
+            response = self._client.request(
                 method=method,
                 url=self._url(path=path, region=region),
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 json=json,
                 params=params,
-                timeout=TIMEOUT,
             )
-        except requests.RequestException as e:
+        except httpx2.HTTPError as e:
             raise BackendError(f"JarvisLabs request failed: {e}") from e
-        if response.ok:
+        if not response.is_error:
             if not response.content:
                 return {}
             try:
@@ -290,7 +294,7 @@ def _coerce_bool(value: Any) -> bool:
     return bool(value)
 
 
-def _get_response_error(response: requests.Response) -> str:
+def _get_response_error(response: httpx2.Response) -> str:
     try:
         data = response.json()
     except ValueError:

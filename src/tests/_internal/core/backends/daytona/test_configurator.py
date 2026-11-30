@@ -46,10 +46,8 @@ class TestDaytonaConfigurator:
             (["delete:sandboxes", "read:limits"], "write:sandboxes"),
         ],
     )
-    def test_validate_config_reports_missing_permissions(
-        self, requests_mock, permissions, missing
-    ):
-        requests_mock.get(f"{API_URL}/api-keys/current", json={"permissions": permissions})
+    def test_validate_config_reports_missing_permissions(self, http_mock, permissions, missing):
+        http_mock.get(f"{API_URL}/api-keys/current", json={"permissions": permissions})
         config = DaytonaBackendConfigWithCreds(creds=DaytonaCreds(api_key="test-key"))
 
         with pytest.raises(BackendInvalidCredentialsError) as exc:
@@ -57,7 +55,7 @@ class TestDaytonaConfigurator:
 
         assert exc.value.msg == f"Daytona API key is missing permissions: {missing}"
         assert exc.value.fields == [["creds", "api_key"]]
-        assert requests_mock.call_count == 1
+        assert http_mock.call_count == 1
 
     def test_validate_config_accepts_gpu_and_discovered_cpu_regions(self, client):
         config = DaytonaBackendConfigWithCreds(

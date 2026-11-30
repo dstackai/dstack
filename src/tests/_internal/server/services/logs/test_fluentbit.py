@@ -46,7 +46,7 @@ class TestHTTPFluentBitWriter:
 
     @pytest.fixture
     def mock_httpx_client(self):
-        with patch("dstack._internal.server.services.logs.fluentbit.httpx.Client") as mock:
+        with patch("dstack._internal.server.services.logs.fluentbit.HTTPClient") as mock:
             yield mock.return_value
 
     def test_init_creates_client(self, mock_httpx_client):
@@ -86,13 +86,13 @@ class TestHTTPFluentBitWriter:
 
     def test_write_raises_on_http_status_error(self, mock_httpx_client):
         """Test that 4xx/5xx responses are properly detected and raise LogStorageError."""
-        import httpx
+        import httpx2
 
         mock_response = Mock()
         mock_response.status_code = 500
         mock_response.text = "Internal Server Error"
         mock_httpx_client.post.return_value = mock_response
-        mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+        mock_response.raise_for_status.side_effect = httpx2.HTTPStatusError(
             "Server Error", request=Mock(), response=mock_response
         )
         writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
@@ -101,9 +101,9 @@ class TestHTTPFluentBitWriter:
             writer.write(tag="test-tag", records=[{"message": "test"}])
 
     def test_write_raises_on_transport_error(self, mock_httpx_client):
-        import httpx
+        import httpx2
 
-        mock_httpx_client.post.side_effect = httpx.HTTPError("Connection failed")
+        mock_httpx_client.post.side_effect = httpx2.HTTPError("Connection failed")
         writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
 
         with pytest.raises(LogStorageError, match="Fluent-bit HTTP error"):

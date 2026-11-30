@@ -63,6 +63,9 @@ class BaseDigitalOceanCompute(
             DigitalOceanProvider(api_key=config.creds.api_key, api_url=api_url)
         )
 
+    def close(self) -> None:
+        self.api_client.close()
+
     def get_all_offers_with_availability(
         self, unallocated_resources: bool
     ) -> List[InstanceOfferWithAvailability]:

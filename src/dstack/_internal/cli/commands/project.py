@@ -3,7 +3,6 @@ import sys
 from typing import Optional
 
 import questionary
-from requests import HTTPError
 from rich.table import Table
 
 import dstack.api.server
@@ -138,15 +137,7 @@ class ProjectCommand(BaseCommand):
     def _add(self, args: argparse.Namespace):
         config_manager = ConfigManager()
         api_client = dstack.api.server.APIClient(base_url=args.url, token=args.token)
-        try:
-            api_client.projects.get(args.name)
-        except HTTPError as e:
-            if e.response is not None and e.response.status_code == 403:
-                raise CLIError("Forbidden. Ensure the token is valid.")
-            elif e.response is not None and e.response.status_code == 404:
-                raise CLIError(f"Project '{args.name}' not found.")
-            else:
-                raise e
+        api_client.projects.get(args.name)
         default_project = config_manager.get_project_config()
         if (
             default_project is None

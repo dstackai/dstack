@@ -5,8 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Dict, Optional
 
-import httpx2 as httpx
-from httpx2 import AsyncHTTPTransport
+import httpx2
 
 from dstack._internal.core.services.ssh.tunnel import (
     SSH_DEFAULT_OPTIONS,
@@ -19,6 +18,7 @@ from dstack._internal.proxy.lib.errors import UnexpectedProxyError
 from dstack._internal.proxy.lib.models import Project, Replica, Service
 from dstack._internal.proxy.lib.repo import BaseProxyRepo
 from dstack._internal.utils.common import get_or_error, run_async
+from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import FileContent
 
@@ -36,13 +36,12 @@ REPLICA_DRAIN_POLL_INTERVAL = 1
 REPLICA_DRAIN_TIMEOUT = 300
 
 
-class ServiceClient(httpx.AsyncClient):
+class ServiceClient(AsyncHTTPClient):
     """
-    The client that the requests to a service share. An httpx2 client, since a request is
-    cancelled when its client disconnects, and httpx then leaves some connections unreleased.
+    The client that the requests to a service share.
     """
 
-    def build_request(self, *args, **kwargs) -> httpx.Request:
+    def build_request(self, *args, **kwargs) -> httpx2.Request:
         self.cookies.clear()  # the client is shared by all users, don't leak cookies
         return super().build_request(*args, **kwargs)
 
@@ -101,7 +100,7 @@ class ServiceConnection:
             background=not (self._auto_reconnect or replica.ssh_head_proxy is not None),
         )
         self._client = ServiceClient(
-            transport=AsyncHTTPTransport(uds=str(self._app_socket_path)),
+            transport=make_async_uds_transport(str(self._app_socket_path)),
             # The hostname in base_url is there for troubleshooting, as it may appear in
             # logs and in the Host header. The actual destination is the Unix socket.
             base_url=f"http://{replica.id}-{service.run_name}/",
@@ -304,7 +303,7 @@ class ServiceConnectionPool:
                 headers={"Host": domain},
                 timeout=service.read_timeout,
                 # Each request in flight holds a connection, and their number is not limited.
-                limits=httpx.Limits(max_connections=None, max_keepalive_connections=20),
+                limits=httpx2.Limits(max_connections=None, max_keepalive_connections=20),
             )
         return client
 
@@ -316,7 +315,7 @@ class ServiceConnectionPool:
 
 async def get_service_replica_client(
     service: Service, repo: BaseProxyRepo, service_conn_pool: ServiceConnectionPool
-) -> httpx.AsyncClient:
+) -> httpx2.AsyncClient:
     """
     `service` must have at least one replica
     """

@@ -10,10 +10,10 @@ from typing import Any, Optional, Union, cast
 from unittest.mock import AsyncMock, patch
 
 import grpc
-import httpx
+import httpx2
 import pytest
 from google.protobuf.message import Message
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from smg_grpc_proto import sglang_scheduler_pb2, vllm_engine_pb2
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -346,7 +346,7 @@ class TestProbeWorkerReplica:
     async def test_failing_probe_does_not_hide_successful_one(
         self, caplog: pytest.LogCaptureFixture
     ):
-        def http_handler(request: httpx.Request) -> httpx.Response:
+        def http_handler(request: httpx2.Request) -> httpx2.Response:
             raise RuntimeError("boom")
 
         job = _job()
@@ -494,7 +494,7 @@ class TestGetRouterWorkers:
             "total": 2,
             "stats": {"prefill_count": 0, "decode_count": 0, "regular_count": 2},
         }
-        async with _mock_client(lambda _: httpx.Response(200, json=payload)) as client:
+        async with _mock_client(lambda _: httpx2.Response(200, json=payload)) as client:
             assert await _get_router_workers(client, log_prefix="Router") == [
                 {
                     "id": "1",
@@ -505,37 +505,37 @@ class TestGetRouterWorkers:
             ]
 
     async def test_returns_empty_list_when_router_has_no_workers(self):
-        async with _mock_client(lambda _: httpx.Response(200, json={"workers": []})) as client:
+        async with _mock_client(lambda _: httpx2.Response(200, json={"workers": []})) as client:
             assert await _get_router_workers(client, log_prefix="Router") == []
 
     @pytest.mark.parametrize(
         "response",
         [
-            pytest.param(httpx.Response(500, json={"workers": []}), id="unexpected-status"),
-            pytest.param(httpx.Response(200, content=b"not json"), id="unparsable"),
-            pytest.param(httpx.Response(200, json=["a"]), id="not-an-object"),
-            pytest.param(httpx.Response(200, json={}), id="no-workers"),
-            pytest.param(httpx.Response(200, json={"workers": "oops"}), id="not-an-array"),
+            pytest.param(httpx2.Response(500, json={"workers": []}), id="unexpected-status"),
+            pytest.param(httpx2.Response(200, content=b"not json"), id="unparsable"),
+            pytest.param(httpx2.Response(200, json=["a"]), id="not-an-object"),
+            pytest.param(httpx2.Response(200, json={}), id="no-workers"),
+            pytest.param(httpx2.Response(200, json={"workers": "oops"}), id="not-an-array"),
             pytest.param(
-                httpx.Response(200, json={"workers": [{"url": "http://10.0.0.1:8000"}]}),
+                httpx2.Response(200, json={"workers": [{"url": "http://10.0.0.1:8000"}]}),
                 id="worker-without-id",
             ),
             pytest.param(
-                httpx.Response(
+                httpx2.Response(
                     200,
                     json={"workers": [{"id": "1", "url": "http://10.0.0.1", "labels": {"a": 1}}]},
                 ),
                 id="worker-with-invalid-labels",
             ),
             pytest.param(
-                httpx.Response(
+                httpx2.Response(
                     200, json={"workers": [{"id": str(i), "url": "u"} for i in range(8193)]}
                 ),
                 id="too-many-workers",
             ),
         ],
     )
-    async def test_returns_none_on_unusable_response(self, response: httpx.Response):
+    async def test_returns_none_on_unusable_response(self, response: httpx2.Response):
         async with _mock_client(lambda _: response) as client:
             assert await _get_router_workers(client, log_prefix="Router") is None
 
@@ -543,19 +543,19 @@ class TestGetRouterWorkers:
     async def test_returns_none_when_response_too_large(
         self, caplog: pytest.LogCaptureFixture, with_content_length: bool
     ):
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             if with_content_length:
-                return httpx.Response(200, content=b" " * (2 * 1024 * 1024 + 1))
-            return httpx.Response(200, content=_chunks(b" " * 1024 * 1024, count=3))
+                return httpx2.Response(200, content=b" " * (2 * 1024 * 1024 + 1))
+            return httpx2.Response(200, content=_chunks(b" " * 1024 * 1024, count=3))
 
         async with _mock_client(handler) as client:
             assert await _get_router_workers(client, log_prefix="Router") is None
         assert "Router: GET /workers: response too large" in caplog.text
 
     async def test_returns_none_on_request_error(self, caplog: pytest.LogCaptureFixture):
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             # What an SSH tunnel to a port nobody listens on yet produces.
-            raise httpx.ReadError("")
+            raise httpx2.ReadError("")
 
         caplog.set_level(level=logging.DEBUG, logger=router_worker_sync.__name__)
         async with _mock_client(handler) as client:
@@ -604,11 +604,11 @@ class TestAddWorkerToRouter:
     async def test_posts_worker_as_is(
         self, caplog: pytest.LogCaptureFixture, worker: _TargetWorker
     ):
-        requests: list[httpx.Request] = []
+        requests: list[httpx2.Request] = []
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             requests.append(request)
-            return httpx.Response(202, json={"status": "accepted", "worker_id": "1"})
+            return httpx2.Response(202, json={"status": "accepted", "worker_id": "1"})
 
         async with _mock_client(handler) as client:
             await _add_worker_to_router(client, log_prefix="Router", worker=worker)
@@ -625,7 +625,7 @@ class TestAddWorkerToRouter:
     ):
         # The router registers workers asynchronously, so a sync may add one again before
         # the router lists it
-        response = httpx.Response(409, json={"error": "conflict", "code": code})
+        response = httpx2.Response(409, json={"error": "conflict", "code": code})
         async with _mock_client(lambda _: response) as client:
             await _add_worker_to_router(client, log_prefix="Router", worker=_http_worker(0))
         assert not [r for r in caplog.records if r.levelno > logging.DEBUG]
@@ -634,34 +634,34 @@ class TestAddWorkerToRouter:
         ["response", "message"],
         [
             pytest.param(
-                httpx.Response(202, json={"status": "rejected", "worker_id": "1"}),
+                httpx2.Response(202, json={"status": "rejected", "worker_id": "1"}),
                 "unexpected accepted status: rejected",
                 id="not-accepted",
             ),
             pytest.param(
-                httpx.Response(202, json={"status": "accepted"}),
+                httpx2.Response(202, json={"status": "accepted"}),
                 "accepted response validation failed",
                 id="invalid-accepted",
             ),
             pytest.param(
-                httpx.Response(409, json={"error": "conflict", "code": "OTHER"}),
+                httpx2.Response(409, json={"error": "conflict", "code": "OTHER"}),
                 "unexpected conflict code: OTHER",
                 id="unexpected-conflict",
             ),
             pytest.param(
-                httpx.Response(409, json={}),
+                httpx2.Response(409, json={}),
                 "conflict response validation failed",
                 id="invalid-conflict",
             ),
             pytest.param(
-                httpx.Response(500, content=b"boom"),
+                httpx2.Response(500, content=b"boom"),
                 "unexpected status code: 500: b'boom'",
                 id="unexpected-status",
             ),
         ],
     )
     async def test_warns_on_unexpected_response(
-        self, caplog: pytest.LogCaptureFixture, response: httpx.Response, message: str
+        self, caplog: pytest.LogCaptureFixture, response: httpx2.Response, message: str
     ):
         async with _mock_client(lambda _: response) as client:
             await _add_worker_to_router(client, log_prefix="Router", worker=_http_worker(0))
@@ -671,11 +671,11 @@ class TestAddWorkerToRouter:
 @pytest.mark.asyncio
 class TestRemoveWorkerFromRouter:
     async def test_deletes_worker_by_id(self, caplog: pytest.LogCaptureFixture):
-        requests: list[httpx.Request] = []
+        requests: list[httpx2.Request] = []
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             requests.append(request)
-            return httpx.Response(202, json={"status": "accepted", "worker_id": "w1"})
+            return httpx2.Response(202, json={"status": "accepted", "worker_id": "w1"})
 
         async with _mock_client(handler) as client:
             await _remove_worker_from_router(client, log_prefix="Router", worker_id="w1")
@@ -686,7 +686,7 @@ class TestRemoveWorkerFromRouter:
     async def test_logs_truncated_body_on_unexpected_status(
         self, caplog: pytest.LogCaptureFixture
     ):
-        response = httpx.Response(500, content=b"x" * 2000)
+        response = httpx2.Response(500, content=b"x" * 2000)
         async with _mock_client(lambda _: response) as client:
             await _remove_worker_from_router(client, log_prefix="Router", worker_id="w1")
         assert "Router: DELETE /workers/w1: unexpected status code: 500:" in caplog.text
@@ -709,16 +709,16 @@ class TestProbeHttpWorker:
     @pytest.mark.parametrize(
         "response",
         [
-            pytest.param(httpx.Response(404), id="not-found"),
-            pytest.param(httpx.Response(200, content=b"<!doctype html>"), id="not-json"),
-            pytest.param(httpx.Response(200, json={"status": "ok"}), id="not-model-list"),
-            pytest.param(httpx.Response(200, json={"data": []}), id="no-models"),
-            pytest.param(httpx.Response(200, json={"data": [{"id": "m"}]}), id="no-owned-by"),
-            pytest.param(httpx.Response(200, content=b" " * (256 * 1024 + 1)), id="too-large"),
+            pytest.param(httpx2.Response(404), id="not-found"),
+            pytest.param(httpx2.Response(200, content=b"<!doctype html>"), id="not-json"),
+            pytest.param(httpx2.Response(200, json={"status": "ok"}), id="not-model-list"),
+            pytest.param(httpx2.Response(200, json={"data": []}), id="no-models"),
+            pytest.param(httpx2.Response(200, json={"data": [{"id": "m"}]}), id="no-owned-by"),
+            pytest.param(httpx2.Response(200, content=b" " * (256 * 1024 + 1)), id="too-large"),
         ],
     )
     async def test_returns_none_quietly_when_not_worker(
-        self, caplog: pytest.LogCaptureFixture, response: httpx.Response
+        self, caplog: pytest.LogCaptureFixture, response: httpx2.Response
     ):
         caplog.set_level(level=logging.DEBUG, logger=router_worker_sync.__name__)
         async with _mock_client(lambda _: response) as client:
@@ -748,24 +748,24 @@ class TestProbeHttpWorker:
         [
             pytest.param(
                 # A worker that requires an API key
-                httpx.Response(401),
+                httpx2.Response(401),
                 "Worker: http://10.0.0.1:8000: GET /v1/models: unexpected status code: 401",
                 id="unauthorized",
             ),
             pytest.param(
-                httpx.Response(200, json={"data": [{"owned_by": "vllm"}]}),
+                httpx2.Response(200, json={"data": [{"owned_by": "vllm"}]}),
                 "Worker: http://10.0.0.1:8000: vllm: HTTP workers are not supported, use gRPC",
                 id="vllm",
             ),
             pytest.param(
-                httpx.Response(200, json={"data": [{"owned_by": "tgi"}]}),
+                httpx2.Response(200, json={"data": [{"owned_by": "tgi"}]}),
                 "Worker: http://10.0.0.1:8000: GET /v1/models: unsupported runtime: tgi",
                 id="unsupported-runtime",
             ),
         ],
     )
     async def test_warns_when_worker_not_supported(
-        self, caplog: pytest.LogCaptureFixture, response: httpx.Response, message: str
+        self, caplog: pytest.LogCaptureFixture, response: httpx2.Response, message: str
     ):
         async with _mock_client(lambda _: response) as client:
             assert (
@@ -807,7 +807,7 @@ class TestProbeSglangHttpWorker:
         ],
     )
     async def test_reports_worker(self, server_info: dict, expected: dict):
-        async with _mock_client(lambda _: httpx.Response(200, json=server_info)) as client:
+        async with _mock_client(lambda _: httpx2.Response(200, json=server_info)) as client:
             worker = await _probe_sglang_http_worker(
                 client, log_prefix="Worker", address="10.0.0.1:8000"
             )
@@ -820,10 +820,10 @@ class TestProbeSglangHttpWorker:
 
     async def test_falls_back_to_deprecated_endpoint(self):
         # SGLang < 0.5.6
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             if request.url.path == "/get_server_info":
-                return httpx.Response(200, json={"status": "ready"})
-            return httpx.Response(404)
+                return httpx2.Response(200, json={"status": "ready"})
+            return httpx2.Response(404)
 
         async with _mock_client(handler) as client:
             worker = await _probe_sglang_http_worker(
@@ -837,7 +837,7 @@ class TestProbeSglangHttpWorker:
         }
 
     async def test_returns_none_when_not_ready(self, caplog: pytest.LogCaptureFixture):
-        response = httpx.Response(200, json={"status": "starting"})
+        response = httpx2.Response(200, json={"status": "starting"})
         async with _mock_client(lambda _: response) as client:
             assert (
                 await _probe_sglang_http_worker(
@@ -876,7 +876,7 @@ class TestProbeSglangHttpWorker:
     async def test_returns_none_on_invalid_body(
         self, caplog: pytest.LogCaptureFixture, body: bytes
     ):
-        async with _mock_client(lambda _: httpx.Response(200, content=body)) as client:
+        async with _mock_client(lambda _: httpx2.Response(200, content=body)) as client:
             assert (
                 await _probe_sglang_http_worker(
                     client, log_prefix="Worker", address="10.0.0.1:8000"
@@ -898,7 +898,7 @@ class TestProbeSglangHttpWorker:
     async def test_returns_none_on_unexpected_status(
         self, caplog: pytest.LogCaptureFixture, status_code: int, message: str
     ):
-        async with _mock_client(lambda _: httpx.Response(status_code)) as client:
+        async with _mock_client(lambda _: httpx2.Response(status_code)) as client:
             assert (
                 await _probe_sglang_http_worker(
                     client, log_prefix="Worker", address="10.0.0.1:8000"
@@ -908,8 +908,8 @@ class TestProbeSglangHttpWorker:
         assert f"Worker: http://10.0.0.1:8000: sglang: {message}" in caplog.text
 
     async def test_returns_none_on_request_error(self, caplog: pytest.LogCaptureFixture):
-        def handler(request: httpx.Request) -> httpx.Response:
-            raise httpx.ReadError("connection reset")
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            raise httpx2.ReadError("connection reset")
 
         async with _mock_client(handler) as client:
             assert (
@@ -1230,9 +1230,9 @@ class _FakeRouter:
         self.added: list[dict] = []
         self.removed_ids: list[str] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET" and request.url.path == "/workers":
-            return httpx.Response(200, json={"workers": self.workers, "total": len(self.workers)})
+            return httpx2.Response(200, json={"workers": self.workers, "total": len(self.workers)})
         if self.update_error is not None:
             raise self.update_error
         if request.method == "POST" and request.url.path == "/workers":
@@ -1240,13 +1240,13 @@ class _FakeRouter:
             worker_id = f"added-{len(self.added)}"
             self.added.append(worker)
             self.workers.append({"id": worker_id, **worker})
-            return httpx.Response(202, json={"status": "accepted", "worker_id": worker_id})
+            return httpx2.Response(202, json={"status": "accepted", "worker_id": worker_id})
         if request.method == "DELETE" and request.url.path.startswith("/workers/"):
             worker_id = request.url.path.removeprefix("/workers/")
             self.removed_ids.append(worker_id)
             self.workers = [w for w in self.workers if w["id"] != worker_id]
-            return httpx.Response(202, json={"status": "accepted", "worker_id": worker_id})
-        return httpx.Response(404)
+            return httpx2.Response(202, json={"status": "accepted", "worker_id": worker_id})
+        return httpx2.Response(404)
 
 
 @contextmanager
@@ -1289,7 +1289,7 @@ def _job() -> JobModel:
 @contextmanager
 def _fake_replica_transports(
     *,
-    http_handler: Optional[Callable[[httpx.Request], httpx.Response]] = None,
+    http_handler: Optional[Callable[[httpx2.Request], httpx2.Response]] = None,
     grpc_channel: Optional["_FakeGrpcChannel"] = None,
     tunnel_error: Optional[Exception] = None,
 ) -> Iterator[None]:
@@ -1324,22 +1324,22 @@ def _fake_replica_transports(
         yield
 
 
-def _sglang_http_handler(server_info: dict) -> Callable[[httpx.Request], httpx.Response]:
+def _sglang_http_handler(server_info: dict) -> Callable[[httpx2.Request], httpx2.Response]:
     """An SGLang HTTP worker replica that reports the given server info"""
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/v1/models":
-            return httpx.Response(200, json={"data": [{"id": "model", "owned_by": "sglang"}]})
+            return httpx2.Response(200, json={"data": [{"id": "model", "owned_by": "sglang"}]})
         if request.url.path == "/server_info":
-            return httpx.Response(200, json=server_info)
-        return httpx.Response(404)
+            return httpx2.Response(200, json=server_info)
+        return httpx2.Response(404)
 
     return handler
 
 
-def _grpc_server_http_handler(request: httpx.Request) -> httpx.Response:
+def _grpc_server_http_handler(request: httpx2.Request) -> httpx2.Response:
     # What an HTTP/1.1 request to an HTTP/2-only gRPC server produces
-    raise httpx.RemoteProtocolError("illegal request line")
+    raise httpx2.RemoteProtocolError("illegal request line")
 
 
 def _fake_grpc_channel(
@@ -1402,8 +1402,8 @@ def _rpc_error(code: grpc.StatusCode) -> grpc.aio.AioRpcError:
     return grpc.aio.AioRpcError(code, grpc.aio.Metadata(), grpc.aio.Metadata(), details=code.name)
 
 
-def _mock_client(handler: Callable[[httpx.Request], httpx.Response]) -> AsyncClient:
-    return AsyncClient(transport=httpx.MockTransport(handler))
+def _mock_client(handler: Callable[[httpx2.Request], httpx2.Response]) -> AsyncClient:
+    return AsyncClient(transport=httpx2.MockTransport(handler))
 
 
 async def _chunks(chunk: bytes, *, count: int) -> AsyncIterator[bytes]:

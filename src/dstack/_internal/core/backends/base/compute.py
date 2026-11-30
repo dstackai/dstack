@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Callable, ClassVar, Dict, List, Optional, Union
 
 import git
-import requests
 import yaml
 from cachetools import Cache, TTLCache, cachedmethod
 from gpuhunt import CPUArchitecture
@@ -54,6 +53,7 @@ from dstack._internal.core.models.volumes import (
     VolumeProvisioningData,
 )
 from dstack._internal.core.services import is_valid_dstack_resource_name
+from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import PathLike
 
@@ -1381,17 +1381,17 @@ def get_latest_runner_build() -> Optional[str]:
     else:
         return None
 
-    resp = requests.get(
-        f"https://api.github.com/repos/{owner_repo}/actions/workflows/{workflow_id}/runs",
-        headers={
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-        params={
-            "status": "success",
-        },
-        timeout=10,
-    )
+    with HTTPClient(timeout=10, follow_redirects=True) as client:
+        resp = client.get(
+            f"https://api.github.com/repos/{owner_repo}/actions/workflows/{workflow_id}/runs",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            params={
+                "status": "success",
+            },
+        )
     resp.raise_for_status()
 
     head = repo.head.commit
@@ -1469,7 +1469,8 @@ def requires_nvidia_proprietary_kernel_modules(gpu_name: str) -> bool:
 
 
 def _fetch_version(url: str) -> Optional[str]:
-    r = requests.get(url, timeout=5)
+    with HTTPClient(timeout=5, follow_redirects=True) as client:
+        r = client.get(url)
     r.raise_for_status()
     version = r.text.strip()
     if not version:

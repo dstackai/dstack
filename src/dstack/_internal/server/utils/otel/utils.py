@@ -7,7 +7,7 @@ from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExp
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.prometheus import PrometheusMetricReader
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
-from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.instrumentation.system_metrics import SystemMetricsInstrumentor
@@ -83,11 +83,10 @@ def _instrument(app: FastAPI, engine: AsyncEngine) -> None:
     FastAPIInstrumentor.instrument_app(app)
     SQLAlchemyInstrumentor().instrument(engine=engine.sync_engine)
     _register_db_span_renaming(engine.sync_engine)
-    HTTPXClientInstrumentor().instrument()
-    # unixsocket calls to runners should not be instrumented: every runner
-    # tunnel has a unique socket path that becomes the net.peer.name metric
-    # attribute, so the SDK would accumulate state for an unbounded number of series.
-    RequestsInstrumentor().instrument(excluded_urls=r"http\+unix://")
+    HTTPX2ClientInstrumentor().instrument()
+    # dstack's own HTTP calls use httpx2; requests remains in third-party libraries,
+    # e.g. python-dxf for Docker registries.
+    RequestsInstrumentor().instrument()
     if settings.OTEL_METRICS_ENABLED:
         SystemMetricsInstrumentor(config=otel_utils.PROCESS_METRICS_CONFIG).instrument()
 

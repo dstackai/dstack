@@ -5,8 +5,8 @@ from datetime import timedelta
 from typing import Optional
 
 import gpuhunt
+import httpx2
 import packaging.version
-import requests
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -407,7 +407,7 @@ def _check_instance_inner(
         if check_instance_health:
             method = shim_client.get_instance_health
             instance_health_response = method()
-    except requests.RequestException as exc:
+    except httpx2.HTTPError as exc:
         template = "shim.%s(): request error: %s"
         args = (method.__func__.__name__, exc)
         logger.debug(template, *args)
@@ -448,7 +448,7 @@ def _get_gpu_driver(
     try:
         instance_info = shim_client.get_instance_info()
         return runner_client.instance_info_response_to_gpu_driver(instance_info)
-    except (requests.RequestException, runner_client.ShimError) as exc:
+    except (httpx2.HTTPError, runner_client.ShimError) as exc:
         logger.warning(
             "Instance %s: shim.get_instance_info(): request error: %s", instance_model.name, exc
         )
@@ -580,7 +580,7 @@ def _maybe_install_runner(
     try:
         shim_client.install_runner(download_url)
         return True
-    except requests.RequestException as e:
+    except httpx2.HTTPError as e:
         logger.warning("Instance %s: %s: failed to install: %s", instance_model.name, name, e)
     return False
 
@@ -634,7 +634,7 @@ def _maybe_install_shim(
     try:
         shim_client.install_shim(download_url)
         return True
-    except requests.RequestException as e:
+    except httpx2.HTTPError as e:
         logger.warning("Instance %s: %s: failed to install: %s", instance_model.name, name, e)
     return False
 

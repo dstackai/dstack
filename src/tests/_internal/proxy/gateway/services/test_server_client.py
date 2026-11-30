@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from typing import cast
 
 import httpcore2 as httpcore
-import httpx2 as httpx
+import httpx2
 import pytest
 from httpcore2._async.connection_pool import AsyncPoolRequest
 
@@ -19,8 +19,8 @@ class TestHTTPMultiClient:
     async def test_recovers_after_cancelled_pool_waiter(self, tmp_path, monkeypatch, failure):
         (tmp_path / "server.sock").touch()
         client = HTTPMultiClient(tmp_path)
-        cached = next(client._iter_clients_rand())
-        pool = cast(httpx.AsyncHTTPTransport, cached.client._transport)._pool
+        cached = client._get_client(tmp_path / "server.sock")
+        pool = cast(httpx2.AsyncHTTPTransport, cached.client._transport)._pool
         assert isinstance(pool, httpcore.AsyncConnectionPool)
         pool._max_connections = 1
         # Closing the first response assigns a fresh connection to the queued request.
@@ -53,7 +53,7 @@ class TestHTTPMultiClient:
             if failure == "cancel":
                 second.cancel()
             with pytest.raises(
-                asyncio.CancelledError if failure == "cancel" else httpx.RequestError
+                asyncio.CancelledError if failure == "cancel" else httpx2.RequestError
             ):
                 await second
 
@@ -75,24 +75,24 @@ class TestHTTPMultiClient:
             (tmp_path / name).touch()
         monkeypatch.setattr("random.shuffle", lambda sockets: sockets.sort())
         client = HTTPMultiClient(tmp_path)
-        cached = list(client._iter_clients_rand())
+        cached = [client._get_client(tmp_path / name) for name in ("a.sock", "b.sock")]
         requests = []
 
         def first(request):
             requests.append("first")
             if outcome == "connect_error":
-                raise httpx.ConnectError("disconnected", request=request)
+                raise httpx2.ConnectError("disconnected", request=request)
             if outcome == "timeout":
-                raise httpx.PoolTimeout("busy", request=request)
-            return httpx.Response(403)
+                raise httpx2.PoolTimeout("busy", request=request)
+            return httpx2.Response(403)
 
         def second(request):
             requests.append("second")
-            return httpx.Response(200)
+            return httpx2.Response(200)
 
         for info, handler in zip(cached, (first, second)):
             await info.client.aclose()
-            info.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            info.client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
         try:
             response = await client.post("/api/projects/test/get")
             assert response.status_code == (403 if outcome == "forbidden" else 200)
@@ -133,3 +133,78 @@ class TestHTTPMultiClient:
                 await client.aclose()
                 server.close()
                 await server.wait_closed()
+
+
+class TestHTTPMultiClientEviction:
+    @pytest.mark.asyncio
+    async def test_closes_clients_of_removed_sockets(self, tmp_path):
+        for name in ("a.sock", "b.sock"):
+            (tmp_path / name).touch()
+        client = HTTPMultiClient(tmp_path)
+        kept = client._get_client(tmp_path / "a.sock")
+        removed = client._get_client(tmp_path / "b.sock")
+        (tmp_path / "b.sock").unlink()
+
+        await client._evict_clients(stems_to_keep={"a"})
+
+        assert removed.client.is_closed
+        assert not kept.client.is_closed
+        await client.aclose()
+        assert kept.client.is_closed
+
+    @pytest.mark.asyncio
+    async def test_concurrent_evictions_do_not_conflict(self, tmp_path, monkeypatch):
+        client = HTTPMultiClient(tmp_path)
+        for name in ("a.sock", "b.sock"):
+            info = client._get_client(tmp_path / name)
+            monkeypatch.setattr(info.client, "aclose", _yielding_aclose(info.client.aclose))
+
+        await asyncio.gather(
+            client._evict_clients(stems_to_keep=()),
+            client._evict_clients(stems_to_keep=()),
+        )
+
+        assert client._clients_cache == {}
+        await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_defers_closing_evicted_client_until_request_completes(self, tmp_path):
+        (tmp_path / "a.sock").touch()
+        client = HTTPMultiClient(tmp_path)
+        info = client._get_client(tmp_path / "a.sock")
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def handler(request):
+            started.set()
+            await release.wait()
+            return httpx2.Response(200)
+
+        await info.client.aclose()
+        info.client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+        request = asyncio.create_task(client.post("/api/projects/test/get"))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1)
+            (tmp_path / "a.sock").unlink()
+            await client._evict_clients(stems_to_keep=())
+            assert not info.client.is_closed
+
+            release.set()
+            response = await request
+
+            assert response.status_code == 200
+            assert info.client.is_closed
+        finally:
+            release.set()
+            await asyncio.gather(request, return_exceptions=True)
+            await info.client.aclose()
+            await client.aclose()
+
+
+def _yielding_aclose(aclose):
+    async def wrapper() -> None:
+        # Closing open connections suspends, letting other coroutines run in between.
+        await asyncio.sleep(0)
+        await aclose()
+
+    return wrapper

@@ -1,7 +1,7 @@
 import traceback
 
+import httpx2
 import pytest
-import requests
 
 from dstack._internal.core.backends.massedcompute.api_client import API_URL, MassedComputeAPIClient
 from dstack._internal.core.errors import ComputeError
@@ -9,15 +9,15 @@ from dstack._internal.core.errors import ComputeError
 
 class TestLaunch:
     @pytest.mark.parametrize("visible", [True, False])
-    def test_lost_response(self, requests_mock, visible):
+    def test_lost_response(self, http_mock, visible):
         name = "dstack-main-gpu-abcdefgh12345678"
         vm_id = "465e97cc-77cc-47dd-bb7c-1835ee127f9f"
         other = {"name": "other", "uuid": "other-id", "status": "Running"}
         instances = [other]
         if visible:
             instances.append({"name": name, "uuid": vm_id, "status": "Initializing"})
-        launch = requests_mock.post(f"{API_URL}/instance/launch", exc=requests.ReadTimeout)
-        requests_mock.get(f"{API_URL}/instance", json={"runningInstances": instances})
+        http_mock.post(f"{API_URL}/instance/launch", exc=httpx2.ReadTimeout)
+        http_mock.get(f"{API_URL}/instance", json={"runningInstances": instances})
         client = MassedComputeAPIClient("test-key")
 
         if visible:
@@ -25,12 +25,12 @@ class TestLaunch:
         else:
             with pytest.raises(ComputeError, match="ReadTimeout"):
                 client.launch(name, "gpu_1x_pro_6000_blackwell", "true")
-        assert launch.call_count == 1
+        assert [r.method for r in http_mock.request_history].count("POST") == 1
 
 
 class TestGetInstance:
-    def test_invalid_response_keeps_password_out_of_traceback(self, requests_mock):
-        requests_mock.get(
+    def test_invalid_response_keeps_password_out_of_traceback(self, http_mock):
+        http_mock.get(
             f"{API_URL}/instance/vm-id",
             json={"runningInstances": [{"uuid": "vm-id", "password": "vm-login-secret"}]},
         )

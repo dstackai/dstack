@@ -21,8 +21,8 @@ def _error(status: int, detail: str, errors: list[str] | None = None) -> dict:
 
 
 class TestRunpodApiClientCreatePod:
-    def test_gpu_pod(self, requests_mock):
-        requests_mock.post(f"{API_V2_URL}/pods", status_code=201, json={"id": "pod-1"})
+    def test_gpu_pod(self, http_mock):
+        http_mock.post(f"{API_V2_URL}/pods", status_code=201, json={"id": "pod-1"})
 
         pod = _client().create_pod(
             name="test-pod",
@@ -44,8 +44,8 @@ class TestRunpodApiClientCreatePod:
         )
 
         assert pod["id"] == "pod-1"
-        assert requests_mock.last_request.headers["Authorization"] == "Bearer test"
-        assert requests_mock.last_request.json() == {
+        assert http_mock.last_request.headers["Authorization"] == "Bearer test"
+        assert http_mock.last_request.json() == {
             "name": "test-pod",
             "cloud": "SECURE",
             "dataCenterIds": ["EU-RO-1"],
@@ -66,8 +66,8 @@ class TestRunpodApiClientCreatePod:
             "env": {"RUNPOD_POD_USER": "0"},
         }
 
-    def test_cpu_pod(self, requests_mock):
-        requests_mock.post(f"{API_V2_URL}/pods", status_code=201, json={"id": "pod-1"})
+    def test_cpu_pod(self, http_mock):
+        http_mock.post(f"{API_V2_URL}/pods", status_code=201, json={"id": "pod-1"})
 
         _client().create_pod(
             name="test-pod",
@@ -80,7 +80,7 @@ class TestRunpodApiClientCreatePod:
             cmd=["-c", "echo hi"],
         )
 
-        assert requests_mock.last_request.json() == {
+        assert http_mock.last_request.json() == {
             "name": "test-pod",
             "cloud": "SECURE",
             "cpu": {"id": "cpu3c", "vcpuCount": 4},
@@ -105,8 +105,8 @@ class TestRunpodApiClientCreatePod:
 
 
 class TestRunpodApiClientErrors:
-    def test_v2_error_response(self, requests_mock):
-        requests_mock.post(
+    def test_v2_error_response(self, http_mock):
+        http_mock.post(
             f"{API_V2_URL}/registries",
             status_code=422,
             json=_error(422, "Request validation failed.", ["$: missing property 'name'"]),
@@ -123,8 +123,8 @@ class TestRunpodApiClientErrors:
         )
 
     @pytest.mark.parametrize("status_code", [401, 403])
-    def test_auth_error_response(self, requests_mock, status_code: int):
-        requests_mock.get(
+    def test_auth_error_response(self, http_mock, status_code: int):
+        http_mock.get(
             f"{API_V2_URL}/account/ssh-keys",
             status_code=status_code,
             json=_error(status_code, "Invalid token"),
@@ -132,22 +132,20 @@ class TestRunpodApiClientErrors:
 
         assert _client().validate_api_key() is False
 
-    def test_non_json_auth_error_response(self, requests_mock):
-        requests_mock.get(
+    def test_non_json_auth_error_response(self, http_mock):
+        http_mock.get(
             f"{API_V2_URL}/pods/pod-1",
             status_code=403,
-            reason="Forbidden",
             text="<html><body>Access denied</body></html>",
         )
 
         with pytest.raises(BackendInvalidCredentialsError, match="Forbidden: <html>"):
             _client().get_pod("pod-1")
 
-    def test_non_json_error_response(self, requests_mock):
-        requests_mock.get(
+    def test_non_json_error_response(self, http_mock):
+        http_mock.get(
             f"{API_V2_URL}/pods/pod-1",
             status_code=429,
-            reason="Too Many Requests",
             text="<html>\n<body>" + "x" * 1000 + "</body>\n</html>",
         )
 
@@ -161,25 +159,25 @@ class TestRunpodApiClientErrors:
 
 
 class TestRunpodApiClientNotFound:
-    def test_get_pod(self, requests_mock):
-        requests_mock.get(f"{API_V2_URL}/pods/pod-1", status_code=404, json=_error(404, "-"))
+    def test_get_pod(self, http_mock):
+        http_mock.get(f"{API_V2_URL}/pods/pod-1", status_code=404, json=_error(404, "-"))
 
         assert _client().get_pod("pod-1") is None
 
-    def test_terminate_pod(self, requests_mock):
-        requests_mock.delete(f"{API_V2_URL}/pods/pod-1", status_code=404, json=_error(404, "-"))
+    def test_terminate_pod(self, http_mock):
+        http_mock.delete(f"{API_V2_URL}/pods/pod-1", status_code=404, json=_error(404, "-"))
 
         assert _client().terminate_pod("pod-1") is False
 
-    def test_delete_network_volume(self, requests_mock):
-        requests_mock.delete(
+    def test_delete_network_volume(self, http_mock):
+        http_mock.delete(
             f"{API_V2_URL}/network-volumes/vol-1", status_code=404, json=_error(404, "-")
         )
 
         assert _client().delete_network_volume("vol-1") is False
 
-    def test_other_errors_are_raised(self, requests_mock):
-        requests_mock.delete(
+    def test_other_errors_are_raised(self, http_mock):
+        http_mock.delete(
             f"{API_V2_URL}/pods/pod-1",
             status_code=409,
             json=_error(409, "Pod belongs to a cluster"),
@@ -196,8 +194,8 @@ class TestRunpodApiClientListPods:
             "pagination": {"nextCursor": next_cursor, "hasNextPage": next_cursor is not None},
         }
 
-    def test_follows_cursor(self, requests_mock):
-        requests_mock.get(
+    def test_follows_cursor(self, http_mock):
+        http_mock.get(
             f"{API_V2_URL}/pods",
             [
                 {"json": self._page(["pod-1", "pod-2"], "cursor-1")},
@@ -208,15 +206,15 @@ class TestRunpodApiClientListPods:
         pods = _client().list_pods()
 
         assert [pod["id"] for pod in pods] == ["pod-1", "pod-2", "pod-3"]
-        assert [r.qs for r in requests_mock.request_history] == [
+        assert [r.qs for r in http_mock.request_history] == [
             {"limit": ["1000"]},
             {"limit": ["1000"], "cursor": ["cursor-1"]},
         ]
 
-    def test_stops_at_max_pages(self, requests_mock):
-        requests_mock.get(f"{API_V2_URL}/pods", json=self._page(["pod-1"], "cursor-1"))
+    def test_stops_at_max_pages(self, http_mock):
+        http_mock.get(f"{API_V2_URL}/pods", json=self._page(["pod-1"], "cursor-1"))
 
         pods = _client().list_pods()
 
         assert len(pods) == PAGINATION_MAX_PAGES
-        assert requests_mock.call_count == PAGINATION_MAX_PAGES
+        assert http_mock.call_count == PAGINATION_MAX_PAGES

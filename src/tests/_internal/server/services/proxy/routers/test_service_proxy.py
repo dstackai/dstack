@@ -1,7 +1,7 @@
 from typing import Generator, Optional, Tuple
 from unittest.mock import patch
 
-import httpx2 as httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
@@ -59,7 +59,7 @@ def mock_replica_client_path_reporter() -> Generator[None, None, None]:
 
     app = FastAPI()
     app.get("{path:path}")(lambda path: PlainTextResponse(path))
-    client = ServiceClient(base_url="http://test/", transport=httpx.ASGITransport(app))
+    client = ServiceClient(base_url="http://test/", timeout=5, transport=httpx2.ASGITransport(app))
     with patch(
         "dstack._internal.proxy.lib.services.service_connection.ServiceConnectionPool.get_or_add"
     ) as add_connection_mock:
@@ -76,13 +76,13 @@ def make_app(
     return app
 
 
-def make_client(app: FastAPI) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
+def make_client(app: FastAPI) -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app))
 
 
 def make_app_client(
     repo: BaseProxyRepo = GatewayProxyRepo(), auth: BaseProxyAuthProvider = ProxyTestAuthProvider()
-) -> Tuple[FastAPI, httpx.AsyncClient]:
+) -> Tuple[FastAPI, httpx2.AsyncClient]:
     app = make_app(repo, auth)
     client = make_client(app)
     return app, client

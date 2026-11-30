@@ -1,3 +1,4 @@
+from contextlib import closing
 from typing import Optional
 
 from dstack._internal.core.backends.base.configurator import BackendRecord
@@ -25,7 +26,7 @@ class DigitalOceanConfigurator(BaseDigitalOceanConfigurator):
         return DigitalOceanBackend(config=config, api_url=self.API_URL)
 
     def _validate_creds(self, creds: AnyBaseDigitalOceanCreds, project_name: Optional[str] = None):
-        api_client = DigitalOceanAPIClient(creds.api_key, self.API_URL)
-        api_client.validate_api_key()
-        if project_name:
-            api_client.validate_project_name(project_name)
+        with closing(DigitalOceanAPIClient(creds.api_key, self.API_URL)) as api_client:
+            api_client.validate_api_key()
+            if project_name:
+                api_client.validate_project_name(project_name)

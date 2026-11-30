@@ -60,6 +60,9 @@ class DaytonaCompute(ComputeWithFilteredOffersCached, ComputeWithVolumeSupport, 
         self._catalog.add_provider(DaytonaProvider(api_key=config.creds.api_key))
         self._organization_id: Optional[str] = None
 
+    def close(self) -> None:
+        self.api_client.close()
+
     def get_offers_by_requirements(
         self, requirements: Requirements, full_offers: bool, unallocated_resources: bool
     ) -> List[InstanceOfferWithAvailability]:

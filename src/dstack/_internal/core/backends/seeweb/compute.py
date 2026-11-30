@@ -67,6 +67,9 @@ class SeewebCompute(
         self.config = config
         self.api_client = SeewebApiClient(config.creds.api_token)
 
+    def close(self) -> None:
+        self.api_client.close()
+
     def _make_catalog(self) -> gpuhunt.Catalog:
         # Seeweb pricing requires auth, so query the provider live with the project's token
         # (like the vastai/jarvislabs backends) instead of relying on the published catalog.

@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 
 from dstack._internal.core.backends.base.configurator import (
     BackendRecord,
@@ -66,5 +67,5 @@ class HotAisleConfigurator(
         )
 
     def _validate_creds(self, creds: AnyHotAisleCreds, team_handle: str):
-        api_client = HotAisleAPIClient(creds.api_key, team_handle)
-        api_client.validate_api_key()
+        with closing(HotAisleAPIClient(creds.api_key, team_handle)) as api_client:
+            api_client.validate_api_key()
