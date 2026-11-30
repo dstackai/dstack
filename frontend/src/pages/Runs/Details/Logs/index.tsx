@@ -12,6 +12,7 @@ import { useGetRunQuery } from 'services/run';
 
 import { LogRow } from './components/LogRow';
 import { RUN_DETAILS_REFRESH_LIST_EVENT } from '../constants';
+import { useJobSubmissionData } from '../Jobs/Details/hooks';
 import { decodeLogs, getJobSubmissionId } from './helpers';
 
 import { IProps } from './types';
@@ -231,28 +232,15 @@ export const Logs: React.FC<IProps> = ({ className, projectName, runName, jobSub
     );
 };
 
-const getJobSubmissionIdFromJobData = (job?: IJob): string | undefined => {
-    if (!job) return;
-
-    return job.job_submissions[job.job_submissions.length - 1]?.id;
-};
-
-export const JobLogs = () => {
+export const RunLogs = () => {
     const params = useParams();
     const paramProjectName = params.projectName ?? '';
     const paramRunId = params.runId ?? '';
-    const paramJobName = params.jobName ?? '';
 
     const { data: runData, isLoading: isLoadingRun } = useGetRunQuery({
         project_name: paramProjectName,
         id: paramRunId,
     });
-
-    const jobData = useMemo<IJob | null>(() => {
-        if (!runData) return null;
-
-        return runData.jobs.find((job) => job.job_spec.job_name === paramJobName) ?? null;
-    }, [runData]);
 
     if (isLoadingRun)
         return (
@@ -265,7 +253,27 @@ export const JobLogs = () => {
         <Logs
             projectName={paramProjectName}
             runName={runData?.run_spec?.run_name ?? ''}
-            jobSubmissionId={jobData ? getJobSubmissionIdFromJobData(jobData) : getJobSubmissionId(runData)}
+            jobSubmissionId={getJobSubmissionId(runData)}
+            className={styles.logsPage}
+        />
+    );
+};
+
+export const JobLogs = () => {
+    const { projectName, jobSubmissionId, data, isLoading } = useJobSubmissionData();
+
+    if (isLoading)
+        return (
+            <Container>
+                <Loader />
+            </Container>
+        );
+
+    return (
+        <Logs
+            projectName={projectName}
+            runName={data?.run_name ?? ''}
+            jobSubmissionId={jobSubmissionId}
             className={styles.logsPage}
         />
     );

@@ -211,12 +211,7 @@ export const RunDetails = () => {
                 (runData.jobs[0]?.job_spec?.app_specs?.length ?? 0) > 0 && <ConnectToTaskRun run={runData} />}
 
             {runData.jobs.length > 1 && (
-                <JobList
-                    projectName={paramProjectName}
-                    runId={paramRunId}
-                    jobs={runData.jobs}
-                    runPriority={getRunPriority(runData)}
-                />
+                <JobList projectName={paramProjectName} jobs={runData.jobs} runPriority={getRunPriority(runData)} />
             )}
 
             {runData.jobs.length > 1 && <EventsList />}

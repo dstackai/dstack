@@ -34,6 +34,7 @@ async def get_job_metrics(
     run_id: Optional[UUID] = None,
     replica_num: int = 0,
     job_num: int = 0,
+    job_submission_id: Optional[UUID] = None,
     limit: int = 1,
     after: Optional[datetime] = None,
     before: Optional[datetime] = None,
@@ -45,6 +46,9 @@ async def get_job_metrics(
     given `run_name`, `run_id`, `replica_num`, and `job_num`.
     If only `run_name` is specified, returns metrics of `(replica_num=0, job_num=0)`
     of the latest run with the given name.
+    Returns metrics of the latest job submission unless `job_submission_id` is specified.
+    If `job_submission_id` is specified, `replica_num` and `job_num` are ignored
+    and deleted runs are included.
     By default, returns one latest sample. To control time window/number of samples, use
     `limit`, `after`, `before`.
 
@@ -68,6 +72,7 @@ async def get_job_metrics(
         run_id=run_id,
         replica_num=replica_num,
         job_num=job_num,
+        job_submission_id=job_submission_id,
     )
     if job_model is None:
         raise ResourceNotExistsError("Found no job with given parameters")

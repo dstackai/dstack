@@ -93,6 +93,7 @@ export const API = {
 
         // Logs
         LOGS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/logs/poll`,
+        JOB_DETAILS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/jobs/get`,
 
         // Logs
         ARTIFACTS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/artifacts/list`,

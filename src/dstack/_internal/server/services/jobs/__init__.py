@@ -207,16 +207,20 @@ async def get_run_job_model(
     run_id: Optional[UUID],
     replica_num: int,
     job_num: int,
+    job_submission_id: Optional[UUID] = None,
 ) -> Optional[JobModel]:
     filters = [
         RunModel.project_id == project.id,
         RunModel.run_name == run_name,
-        JobModel.replica_num == replica_num,
-        JobModel.job_num == job_num,
     ]
+    if job_submission_id is not None:
+        filters.append(JobModel.id == job_submission_id)
+    else:
+        filters.append(JobModel.replica_num == replica_num)
+        filters.append(JobModel.job_num == job_num)
     if run_id is not None:
         filters.append(RunModel.id == run_id)
-    else:
+    elif job_submission_id is None:
         # Assuming run_name is unique for non-deleted runs
         filters.append(RunModel.deleted == False)
     res = await session.execute(

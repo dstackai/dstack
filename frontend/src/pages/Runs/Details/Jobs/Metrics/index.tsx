@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect } from 'react';
 import { useListener } from 'react-bus';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
@@ -9,15 +9,17 @@ import { riseRouterException } from 'libs';
 import { useGetRunQuery } from 'services/run';
 
 import { RUN_DETAILS_REFRESH_LIST_EVENT } from '../../constants';
+import { useJobSubmissionData } from '../Details/hooks';
 import { bytesFormatter, formatPercent, formatTime } from './helpers';
 import { useMetricsData } from './useMetricsData';
 
-export const JobMetrics: React.FC = () => {
-    const { t } = useTranslation();
+/**
+ * Metrics of the latest submission of the run's first job.
+ */
+export const RunMetrics: React.FC = () => {
     const params = useParams();
     const paramProjectName = params.projectName ?? '';
     const paramRunId = params.runId ?? '';
-    const paramJobName = params.jobName ?? '';
 
     const {
         data: runData,
@@ -28,11 +30,53 @@ export const JobMetrics: React.FC = () => {
         id: paramRunId,
     });
 
-    const jobData = useMemo<IJob | null>(() => {
-        if (!runData) return null;
+    useEffect(() => {
+        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+        // @ts-ignore
+        if (runError?.status === 404) {
+            riseRouterException();
+        }
+    }, [runError]);
 
-        return runData.jobs.find((job) => job.job_spec.job_name === paramJobName) ?? null;
-    }, [runData]);
+    return (
+        <MetricsCharts
+            params={{
+                project_name: paramProjectName,
+                run_name: runData?.run_spec.run_name ?? '',
+                run_id: runData?.id ?? '',
+                job_num: 0,
+                replica_num: 0,
+                limit: 1000,
+            }}
+            isLoadingParams={isLoadingRun}
+        />
+    );
+};
+
+export const JobMetrics: React.FC = () => {
+    const { projectName, jobSubmissionId, data, isLoading } = useJobSubmissionData();
+
+    return (
+        <MetricsCharts
+            params={{
+                project_name: projectName,
+                run_name: data?.run_name ?? '',
+                run_id: data?.run_id ?? '',
+                job_num: data?.job.job_spec.job_num ?? 0,
+                replica_num: data?.job.job_spec.replica_num ?? 0,
+                job_submission_id: jobSubmissionId,
+                limit: 1000,
+            }}
+            isLoadingParams={isLoading}
+        />
+    );
+};
+
+const MetricsCharts: React.FC<{ params: TJobMetricsRequestParams; isLoadingParams: boolean }> = ({
+    params,
+    isLoadingParams,
+}) => {
+    const { t } = useTranslation();
 
     const {
         cpuChartProps,
@@ -41,26 +85,11 @@ export const JobMetrics: React.FC = () => {
         eachGPUMemoryChartProps,
         isLoading,
         refetch: refetchMetrics,
-    } = useMetricsData({
-        project_name: paramProjectName,
-        run_name: runData?.run_spec.run_name ?? '',
-        run_id: runData?.id ?? '',
-        job_num: jobData?.job_spec.job_num ?? 0,
-        replica_num: jobData?.job_spec.replica_num ?? 0,
-        limit: 1000,
-    });
+    } = useMetricsData(params);
 
     useListener(RUN_DETAILS_REFRESH_LIST_EVENT, refetchMetrics);
 
-    const statusType = isLoading || isLoadingRun ? 'loading' : 'finished';
-
-    useEffect(() => {
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        if (runError?.status === 404) {
-            riseRouterException();
-        }
-    }, [runError]);
+    const statusType = isLoading || isLoadingParams ? 'loading' : 'finished';
 
     const defaultChartProps = {
         height: 300,

@@ -33,7 +33,7 @@ export const runApi = createApi({
         prepareHeaders: fetchBaseQueryHeaders,
     }),
 
-    tagTypes: ['Runs', 'Models', 'Metrics'],
+    tagTypes: ['Runs', 'Jobs', 'Models', 'Metrics'],
 
     endpoints: (builder) => ({
         getRuns: builder.query<IRun[], TRunsRequestParams>({
@@ -59,6 +59,18 @@ export const runApi = createApi({
             },
 
             providesTags: (result) => (result ? [{ type: 'Runs' as const, id: result?.id }] : []),
+        }),
+
+        getJob: builder.query<IGetJobResponse, TGetJobRequestParams>({
+            query: ({ project_name, ...body }) => {
+                return {
+                    url: API.PROJECTS.JOB_DETAILS(project_name),
+                    method: 'POST',
+                    body,
+                };
+            },
+
+            providesTags: (result, error, params) => [{ type: 'Jobs' as const, id: params.id }],
         }),
 
         applyRun: builder.mutation<{ id: string; project_name: string }, TRunApplyRequestParams>({
@@ -199,6 +211,7 @@ export const {
     useGetRunsQuery,
     useLazyGetRunsQuery,
     useGetRunQuery,
+    useGetJobQuery,
     useApplyRunMutation,
     useStopRunsMutation,
     useDeleteRunsMutation,
