@@ -3,7 +3,7 @@ import logging
 import random
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Container, Dict, Generator, List
+from typing import Container, Dict, List
 
 import httpx2
 
@@ -45,10 +45,14 @@ class HTTPMultiClient(AsyncHTTPClient):
 
     async def send(self, request: httpx2.Request, *args, **kwargs) -> httpx2.Response:
         errors: List[httpx2.RequestError] = []
-        clients_count = 0
+        sockets = list(self._sockets_dir.glob("*.sock"))
+        await self._evict_clients(stems_to_keep={s.stem for s in sockets})
+        # Each socket forwards to a server replica; shuffle to distribute auth checks.
+        random.shuffle(sockets)
 
         # Try another replica after request errors; HTTP error responses are returned.
-        for clients_count, client in enumerate(self._iter_clients_rand(), start=1):
+        for socket in sockets:
+            client = self._get_client(socket)
             try:
                 resp = await client.client.send(request, *args, **kwargs)
                 client.connect_errors = []
@@ -66,26 +70,23 @@ class HTTPMultiClient(AsyncHTTPClient):
                 logger.warning("Request failed with socket %s: %r", client.socket, e)
 
         msg = f"Cannot request {request.url.path}: "
-        if not clients_count:
+        if not sockets:
             msg += f"no sockets found in {self._sockets_dir}"
         elif not errors:
-            msg += f"all {clients_count} socket(s) in {self._sockets_dir} are disconnected"
+            msg += f"all {len(sockets)} socket(s) in {self._sockets_dir} are disconnected"
         else:
             msg += f"{len(errors)} socket(s) failed. Last error: {errors[-1]!r}"
         raise httpx2.RequestError(msg, request=request)
 
-    def _iter_clients_rand(self) -> Generator[CachedClientInfo, None, None]:
-        sockets = list(self._sockets_dir.glob("*.sock"))
-        self._evict_clients(stems_to_keep={s.stem for s in sockets})
-        # Each socket forwards to a server replica; shuffle to distribute auth checks.
-        random.shuffle(sockets)
+    async def aclose(self) -> None:
+        await self._evict_clients(stems_to_keep=())
+        await super().aclose()
 
-        for socket in sockets:
-            if socket.stem in self._clients_cache:
-                cached_client = self._clients_cache[socket.stem]
-            else:
-                cached_client = self._clients_cache[socket.stem] = self._make_client(socket)
-            yield cached_client
+    def _get_client(self, socket: Path) -> CachedClientInfo:
+        client = self._clients_cache.get(socket.stem)
+        if client is None:
+            client = self._clients_cache[socket.stem] = self._make_client(socket)
+        return client
 
     @staticmethod
     def _make_client(socket: Path) -> CachedClientInfo:
@@ -100,7 +101,8 @@ class HTTPMultiClient(AsyncHTTPClient):
             socket=socket,
         )
 
-    def _evict_clients(self, stems_to_keep: Container[str]) -> None:
-        self._clients_cache = {
-            stem: client for stem, client in self._clients_cache.items() if stem in stems_to_keep
-        }
+    async def _evict_clients(self, stems_to_keep: Container[str]) -> None:
+        evicted = [stem for stem in self._clients_cache if stem not in stems_to_keep]
+        for stem in evicted:
+            # The socket is gone, so requests in flight through this client fail anyway.
+            await self._clients_cache.pop(stem).client.aclose()

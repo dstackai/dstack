@@ -19,7 +19,7 @@ class TestHTTPMultiClient:
     async def test_recovers_after_cancelled_pool_waiter(self, tmp_path, monkeypatch, failure):
         (tmp_path / "server.sock").touch()
         client = HTTPMultiClient(tmp_path)
-        cached = next(client._iter_clients_rand())
+        cached = client._get_client(tmp_path / "server.sock")
         pool = cast(httpx2.AsyncHTTPTransport, cached.client._transport)._pool
         assert isinstance(pool, httpcore.AsyncConnectionPool)
         pool._max_connections = 1
@@ -75,7 +75,7 @@ class TestHTTPMultiClient:
             (tmp_path / name).touch()
         monkeypatch.setattr("random.shuffle", lambda sockets: sockets.sort())
         client = HTTPMultiClient(tmp_path)
-        cached = list(client._iter_clients_rand())
+        cached = [client._get_client(tmp_path / name) for name in ("a.sock", "b.sock")]
         requests = []
 
         def first(request):
@@ -133,3 +133,21 @@ class TestHTTPMultiClient:
                 await client.aclose()
                 server.close()
                 await server.wait_closed()
+
+
+class TestHTTPMultiClientEviction:
+    @pytest.mark.asyncio
+    async def test_closes_clients_of_removed_sockets(self, tmp_path):
+        for name in ("a.sock", "b.sock"):
+            (tmp_path / name).touch()
+        client = HTTPMultiClient(tmp_path)
+        kept = client._get_client(tmp_path / "a.sock")
+        removed = client._get_client(tmp_path / "b.sock")
+        (tmp_path / "b.sock").unlink()
+
+        await client._evict_clients(stems_to_keep={"a"})
+
+        assert removed.client.is_closed
+        assert not kept.client.is_closed
+        await client.aclose()
+        assert kept.client.is_closed
