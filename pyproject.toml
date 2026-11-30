@@ -214,7 +214,7 @@ docs = [
 [project.optional-dependencies]
 gateway = [
     "fastapi",
-    "starlette>=0.26.0",
+    "starlette>=1.2.0",
     "uvicorn",
     # Supervise long-lived SSH children without a waiting thread for each replica.
     "uvloop>=0.18.0; sys_platform != 'win32' and platform_python_implementation != 'PyPy'",
@@ -231,7 +231,7 @@ gateway = [
 ]
 server = [
     "fastapi",
-    "starlette>=0.26.0",
+    "starlette>=1.2.0",
     "uvicorn[standard]",
     "aiorwlock",
     "aiocache",
