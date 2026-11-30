@@ -77,6 +77,8 @@ class GatewayConnection:
 
     async def check_or_restart(self) -> bool:
         async with self._lock.writer_lock:
+            if self._closed:
+                return False
             if not await self.tunnel.acheck():
                 logger.info("Connection to gateway %s is down, restarting", self.ip_address)
                 await self._open_tunnel()
@@ -85,6 +87,8 @@ class GatewayConnection:
 
     async def open(self, close_existing_tunnel: bool = False) -> None:
         async with self._lock.writer_lock:
+            if self._closed:
+                raise GatewayError(f"Connection to gateway {self.ip_address} is closed")
             if close_existing_tunnel:
                 # Close remaining tunnel if previous server process died w/o graceful shutdown
                 if await self.tunnel.acheck():

@@ -37,3 +37,21 @@ class TestGatewayConnection:
         with pytest.raises(GatewayError):
             async with conn.client():
                 pass
+
+    @pytest.mark.asyncio
+    async def test_does_not_reopen_tunnel_after_close(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ):
+        monkeypatch.setattr(settings, "SERVER_DIR_PATH", tmp_path)
+        conn = GatewayConnection(ip_address="10.0.0.1", id_rsa="key", server_port=3000)
+        monkeypatch.setattr(conn.tunnel, "aclose", AsyncMock())
+        monkeypatch.setattr(conn.tunnel, "acheck", AsyncMock(return_value=False))
+        tunnel_aopen = AsyncMock()
+        monkeypatch.setattr(conn.tunnel, "aopen", tunnel_aopen)
+
+        await conn.close()
+
+        assert not await conn.check_or_restart()
+        with pytest.raises(GatewayError):
+            await conn.open()
+        tunnel_aopen.assert_not_awaited()
