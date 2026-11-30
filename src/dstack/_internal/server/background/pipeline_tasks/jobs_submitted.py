@@ -1886,6 +1886,45 @@ def _promote_placeholder_instance(
         instance_model.provider_ref = None
 
 
+def _select_attachable_volume_ids(
+    prepared_job_volumes: _PreparedJobVolumes,
+    job_provisioning_data: JobProvisioningData,
+) -> list[uuid.UUID]:
+    selected_volume_ids: list[uuid.UUID] = []
+    for mount_point_volume_ids, mount_point_volumes in zip(
+        prepared_job_volumes.volume_model_ids,
+        prepared_job_volumes.volumes,
+        strict=True,
+    ):
+        selected_volume_id: Optional[uuid.UUID] = None
+        selected_volume: Optional[Volume] = None
+        for volume_id, volume in zip(mount_point_volume_ids, mount_point_volumes, strict=True):
+            if not volume.matches_location(
+                job_provisioning_data.get_base_backend(),
+                job_provisioning_data.region,
+            ):
+                continue
+            if (
+                (volume_availability_zone := volume.get_availability_zone()) is not None
+                and job_provisioning_data.availability_zone is not None
+                and volume_availability_zone.lower()
+                != job_provisioning_data.availability_zone.lower()
+            ):
+                continue
+            selected_volume_id = volume_id
+            selected_volume = volume
+            break
+        if selected_volume is None or selected_volume_id is None:
+            raise ServerClientError("Failed to find an eligible volume for the mount point")
+        if (
+            selected_volume.provisioning_data is None
+            or not selected_volume.provisioning_data.attachable
+        ):
+            continue
+        selected_volume_ids.append(selected_volume_id)
+    return selected_volume_ids
+
+
 async def _process_volume_attachments(
     item: JobSubmittedPipelineItem,
     project: ProjectModel,
@@ -1894,6 +1933,22 @@ async def _process_volume_attachments(
     job_provisioning_data: JobProvisioningData,
 ) -> _VolumeAttachmentResult:
     if len(prepared_job_volumes.volume_model_ids) == 0:
+        return _VolumeAttachmentResult(attachments=[], locked_volume_ids=[])
+
+    try:
+        selected_volume_ids = _select_attachable_volume_ids(
+            prepared_job_volumes=prepared_job_volumes,
+            job_provisioning_data=job_provisioning_data,
+        )
+    except ServerClientError as e:
+        logger.info("%s: failed to attach volume: %s", fmt(job_model), repr(e))
+        return _VolumeAttachmentResult(
+            attachments=[],
+            locked_volume_ids=[],
+            termination_message=f"Failed to attach volume: {e.msg}",
+        )
+
+    if len(selected_volume_ids) == 0:
         return _VolumeAttachmentResult(attachments=[], locked_volume_ids=[])
 
     async with backends_cache.lease_project_backend_by_type(
@@ -1910,7 +1965,7 @@ async def _process_volume_attachments(
         assert isinstance(compute, ComputeWithVolumeSupport)
 
         volume_models = await _lock_related_volume_models(
-            item=item, volume_model_ids=prepared_job_volumes.volume_model_ids
+            item=item, volume_ids=selected_volume_ids
         )
         if volume_models is None:
             return _VolumeAttachmentResult(
@@ -1919,68 +1974,55 @@ async def _process_volume_attachments(
                 termination_message="Failed to attach volume: Cannot attach a volume locked for processing",
             )
 
-        locked_volume_ids = sorted(
-            {
-                volume_model.id
-                for mount_point_volume_models in volume_models
-                for volume_model in mount_point_volume_models
-            }
-        )
+        locked_volume_ids = sorted({volume_model.id for volume_model in volume_models})
         attachments: list[_VolumeAttachmentPayload] = []
         related_volume_lock_owner = _get_related_volume_lock_owner(item.id)
-        for mount_point_volume_models in volume_models:
-            for volume_model in mount_point_volume_models:
-                volume = volume_model_to_volume(volume_model)
-                try:
-                    if volume_model.deleted:
-                        raise ServerClientError("Cannot attach a deleted volume")
-                    if volume_model.to_be_deleted:
-                        raise ServerClientError("Cannot attach a volume marked for deletion")
-                    if (
-                        volume_model.lock_expires_at is not None
-                        and volume_model.lock_owner != related_volume_lock_owner
-                    ):
-                        raise ServerClientError("Cannot attach a volume locked for processing")
-                    if (
-                        job_provisioning_data.get_base_backend() != volume.get_backend()
-                        or job_provisioning_data.region.lower() != volume.get_region().lower()
-                    ):
-                        continue
-                    if volume.provisioning_data is None or not volume.provisioning_data.attachable:
-                        continue
-                    attachment_data = await run_async(
-                        compute.attach_volume,
-                        volume=volume,
-                        provisioning_data=job_provisioning_data,
+        for volume_model in volume_models:
+            volume = volume_model_to_volume(volume_model)
+            try:
+                if volume_model.deleted:
+                    raise ServerClientError("Cannot attach a deleted volume")
+                if volume_model.to_be_deleted:
+                    raise ServerClientError("Cannot attach a volume marked for deletion")
+                if (
+                    volume_model.lock_expires_at is not None
+                    and volume_model.lock_owner != related_volume_lock_owner
+                ):
+                    raise ServerClientError("Cannot attach a volume locked for processing")
+                if volume.provisioning_data is None or not volume.provisioning_data.attachable:
+                    continue
+                attachment_data = await run_async(
+                    compute.attach_volume,
+                    volume=volume,
+                    provisioning_data=job_provisioning_data,
+                )
+                attachments.append(
+                    _VolumeAttachmentPayload(
+                        volume_model=volume_model,
+                        attachment_data=attachment_data.model_dump_json(),
                     )
-                    attachments.append(
-                        _VolumeAttachmentPayload(
-                            volume_model=volume_model,
-                            attachment_data=attachment_data.model_dump_json(),
-                        )
-                    )
-                    break
-                except ServerClientError as e:
-                    logger.info("%s: failed to attach volume: %s", fmt(job_model), repr(e))
-                    return _VolumeAttachmentResult(
-                        attachments=attachments,
-                        locked_volume_ids=locked_volume_ids,
-                        termination_message=f"Failed to attach volume: {e.msg}",
-                    )
-                except BackendError as e:
-                    logger.warning("%s: failed to attach volume: %s", fmt(job_model), repr(e))
-                    return _VolumeAttachmentResult(
-                        attachments=attachments,
-                        locked_volume_ids=locked_volume_ids,
-                        termination_message=f"Failed to attach volume: {str(e)}",
-                    )
-                except Exception:
-                    logger.exception("%s: got exception when attaching volume", fmt(job_model))
-                    return _VolumeAttachmentResult(
-                        attachments=attachments,
-                        locked_volume_ids=locked_volume_ids,
-                        termination_message="Failed to attach volume: unexpected error",
-                    )
+                )
+            except ServerClientError as e:
+                logger.info("%s: failed to attach volume: %s", fmt(job_model), repr(e))
+                return _VolumeAttachmentResult(
+                    attachments=attachments,
+                    locked_volume_ids=locked_volume_ids,
+                    termination_message=f"Failed to attach volume: {e.msg}",
+                )
+            except BackendError as e:
+                logger.warning("%s: failed to attach volume: %s", fmt(job_model), repr(e))
+                return _VolumeAttachmentResult(
+                    attachments=attachments,
+                    locked_volume_ids=locked_volume_ids,
+                    termination_message=f"Failed to attach volume: {str(e)}",
+                )
+            except Exception:
+                logger.exception("%s: got exception when attaching volume", fmt(job_model))
+                return _VolumeAttachmentResult(
+                    attachments=attachments,
+                    locked_volume_ids=locked_volume_ids,
+                    termination_message="Failed to attach volume: unexpected error",
+                )
         return _VolumeAttachmentResult(
             attachments=attachments,
             locked_volume_ids=locked_volume_ids,
@@ -1989,17 +2031,11 @@ async def _process_volume_attachments(
 
 async def _lock_related_volume_models(
     item: JobSubmittedPipelineItem,
-    volume_model_ids: list[list[uuid.UUID]],
-) -> Optional[list[list[VolumeModel]]]:
+    volume_ids: Sequence[uuid.UUID],
+) -> Optional[list[VolumeModel]]:
     now = get_current_datetime()
-    volume_ids = sorted(
-        {
-            volume_id
-            for mount_point_volume_ids in volume_model_ids
-            for volume_id in mount_point_volume_ids
-        }
-    )
-    if not volume_ids:
+    unique_volume_ids = sorted(set(volume_ids))
+    if not unique_volume_ids:
         return []
 
     related_volume_lock_owner = _get_related_volume_lock_owner(item.id)
@@ -2011,7 +2047,7 @@ async def _lock_related_volume_models(
             res = await session.execute(
                 select(VolumeModel)
                 .where(
-                    VolumeModel.id.in_(volume_ids),
+                    VolumeModel.id.in_(unique_volume_ids),
                     or_(
                         VolumeModel.lock_expires_at.is_(None),
                         and_(
@@ -2020,6 +2056,7 @@ async def _lock_related_volume_models(
                         ),
                     ),
                 )
+                .order_by(VolumeModel.id)
                 .options(joinedload(VolumeModel.project))
                 .options(joinedload(VolumeModel.user).load_only(UserModel.name))
                 .options(
@@ -2031,7 +2068,7 @@ async def _lock_related_volume_models(
                 .with_for_update(skip_locked=True, key_share=True, of=VolumeModel)
             )
             locked_volume_models = list(res.unique().scalars().all())
-            if len(locked_volume_models) != len(volume_ids):
+            if len(locked_volume_models) != len(unique_volume_ids):
                 return None
 
             for volume_model in locked_volume_models:
@@ -2042,10 +2079,7 @@ async def _lock_related_volume_models(
             await session.commit()
 
     volume_models_by_id = {volume_model.id: volume_model for volume_model in locked_volume_models}
-    return [
-        [volume_models_by_id[volume_id] for volume_id in mount_point_volume_ids]
-        for mount_point_volume_ids in volume_model_ids
-    ]
+    return [volume_models_by_id[volume_id] for volume_id in volume_ids]
 
 
 async def _unlock_related_volumes(

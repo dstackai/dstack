@@ -1,5 +1,7 @@
 import asyncio
+import threading
 import uuid
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import cast
 from unittest.mock import AsyncMock, Mock, call, patch
@@ -42,6 +44,7 @@ from dstack._internal.core.models.users import GlobalRole
 from dstack._internal.core.models.volumes import (
     VolumeAttachmentData,
     VolumeMountPoint,
+    VolumeProvisioningData,
     VolumeStatus,
 )
 from dstack._internal.server import settings as server_settings
@@ -88,6 +91,7 @@ from dstack._internal.server.testing.common import (
     get_remote_connection_info,
     get_run_spec,
     get_ssh_fleet_configuration,
+    get_volume_configuration,
     get_volume_provisioning_data,
     list_events,
     mock_lease,
@@ -2991,6 +2995,609 @@ class TestJobSubmittedWorker:
         assert volume.lock_token is None
         assert volume.lock_expires_at is None
         backend_mock.compute.return_value.attach_volume.assert_called_once()
+
+    async def test_attaches_selected_volume_alternative_while_unused_alternative_is_locked(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        gcp_volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="gcp-data",
+                backend=BackendType.GCP,
+                region="us-central1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="gcp-vol-1",
+                backend=BackendType.GCP,
+            ),
+        )
+        aws_volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="aws-data",
+                backend=BackendType.AWS,
+                region="us-east-1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="aws-vol-1",
+                backend=BackendType.AWS,
+            ),
+        )
+        fleet = await create_fleet(session=session, project=project)
+        gcp_instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.BUSY,
+            busy_blocks=1,
+            backend=BackendType.GCP,
+            region="us-central1",
+            instance_num=0,
+        )
+        aws_instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.BUSY,
+            busy_blocks=1,
+            backend=BackendType.AWS,
+            region="us-east-1",
+            instance_num=1,
+        )
+
+        gcp_run_spec = get_run_spec(run_name="gcp-run", repo_id=repo.name)
+        gcp_run_spec.configuration.volumes = [VolumeMountPoint(name="gcp-data", path="/data")]
+        gcp_run = await create_run(
+            session=session,
+            run_name="gcp-run",
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=gcp_run_spec,
+        )
+        gcp_job = await create_job(
+            session=session,
+            run=gcp_run,
+            instance=gcp_instance,
+            instance_assigned=True,
+        )
+
+        aws_run_spec = get_run_spec(run_name="aws-run", repo_id=repo.name)
+        aws_run_spec.configuration.volumes = [
+            VolumeMountPoint(name=["gcp-data", "aws-data"], path="/data")
+        ]
+        aws_run = await create_run(
+            session=session,
+            run_name="aws-run",
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=aws_run_spec,
+        )
+        aws_job = await create_job(
+            session=session,
+            run=aws_run,
+            instance=aws_instance,
+            instance_assigned=True,
+        )
+
+        _lock_job(gcp_job)
+        _lock_job(aws_job)
+        await session.commit()
+        gcp_item = _job_to_pipeline_item(gcp_job)
+        aws_item = _job_to_pipeline_item(aws_job)
+
+        loop = asyncio.get_running_loop()
+        gcp_attach_started = asyncio.Event()
+        release_gcp_attach = threading.Event()
+
+        def gcp_attach_volume(volume, provisioning_data):
+            loop.call_soon_threadsafe(gcp_attach_started.set)
+            assert release_gcp_attach.wait(timeout=5)
+            return VolumeAttachmentData()
+
+        gcp_backend_mock = Mock()
+        gcp_backend_mock.TYPE = BackendType.GCP
+        gcp_backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+        gcp_backend_mock.compute.return_value.attach_volume.side_effect = gcp_attach_volume
+
+        aws_backend_mock = Mock()
+        aws_backend_mock.TYPE = BackendType.AWS
+        aws_backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+        aws_backend_mock.compute.return_value.attach_volume.return_value = VolumeAttachmentData()
+
+        @asynccontextmanager
+        async def lease_backend_by_type(project, backend_type, overrides=False):
+            if backend_type == BackendType.GCP:
+                yield gcp_backend_mock
+            elif backend_type == BackendType.AWS:
+                yield aws_backend_mock
+            else:
+                yield None
+
+        gcp_worker = JobSubmittedWorker(queue=Mock(), heartbeater=Mock(), pipeline_hinter=Mock())
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            lease_backend_by_type,
+        ):
+            gcp_task = asyncio.create_task(gcp_worker.process(gcp_item))
+            try:
+                await asyncio.wait_for(gcp_attach_started.wait(), timeout=5)
+                await session.refresh(gcp_volume)
+                assert gcp_volume.lock_owner == f"{JobSubmittedPipeline.__name__}:{gcp_item.id}"
+                await session.rollback()
+
+                await worker.process(aws_item)
+            finally:
+                release_gcp_attach.set()
+                await gcp_task
+
+        res = await session.execute(
+            select(JobModel)
+            .where(JobModel.id.in_([gcp_item.id, aws_item.id]))
+            .options(
+                joinedload(JobModel.instance)
+                .joinedload(InstanceModel.volume_attachments)
+                .joinedload(VolumeAttachmentModel.volume)
+            )
+            .execution_options(populate_existing=True)
+        )
+        jobs_by_id = {j.id: j for j in res.unique().scalars().all()}
+        gcp_job = jobs_by_id[gcp_item.id]
+        aws_job = jobs_by_id[aws_item.id]
+        await session.refresh(gcp_volume)
+        await session.refresh(aws_volume)
+
+        assert aws_job.status == JobStatus.PROVISIONING
+        assert aws_job.instance is not None
+        assert [va.volume_id for va in aws_job.instance.volume_attachments] == [aws_volume.id]
+        aws_jrd = validate_json_extra_ignore(
+            JobRuntimeData, get_or_error(aws_job.job_runtime_data)
+        )
+        assert aws_jrd.volume_names == ["aws-data"]
+        aws_backend_mock.compute.return_value.attach_volume.assert_called_once()
+        assert (
+            aws_backend_mock.compute.return_value.attach_volume.call_args.kwargs["volume"].name
+            == "aws-data"
+        )
+
+        assert gcp_job.status == JobStatus.PROVISIONING
+        assert gcp_job.instance is not None
+        assert [va.volume_id for va in gcp_job.instance.volume_attachments] == [gcp_volume.id]
+        gcp_backend_mock.compute.return_value.attach_volume.assert_called_once()
+        assert (
+            gcp_backend_mock.compute.return_value.attach_volume.call_args.kwargs["volume"].name
+            == "gcp-data"
+        )
+
+        assert aws_volume.lock_owner is None
+        assert aws_volume.lock_token is None
+        assert aws_volume.lock_expires_at is None
+        assert gcp_volume.lock_owner is None
+        assert gcp_volume.lock_token is None
+        assert gcp_volume.lock_expires_at is None
+
+    async def test_terminates_job_when_selected_volume_alternative_is_locked(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        gcp_volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="gcp-data",
+                backend=BackendType.GCP,
+                region="us-central1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="gcp-vol-1",
+                backend=BackendType.GCP,
+            ),
+        )
+        aws_volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="aws-data",
+                backend=BackendType.AWS,
+                region="us-east-1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="aws-vol-1",
+                backend=BackendType.AWS,
+            ),
+        )
+        aws_volume.lock_expires_at = get_current_datetime() + timedelta(minutes=1)
+        aws_volume.lock_token = uuid.uuid4()
+        aws_volume.lock_owner = "OtherPipeline"
+
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.BUSY,
+            busy_blocks=1,
+            backend=BackendType.AWS,
+            region="us-east-1",
+        )
+        run_spec = get_run_spec(repo_id=repo.name)
+        run_spec.configuration.volumes = [
+            VolumeMountPoint(name=["gcp-data", "aws-data"], path="/data")
+        ]
+        run = await create_run(
+            session=session, project=project, repo=repo, user=user, run_spec=run_spec
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            instance=instance,
+            instance_assigned=True,
+        )
+        await session.commit()
+
+        backend_mock = Mock()
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(backend_mock),
+        ):
+            backend_mock.TYPE = BackendType.AWS
+            backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+
+            await _process_job(session=session, worker=worker, job_model=job)
+
+        await session.refresh(job)
+        await session.refresh(aws_volume)
+        await session.refresh(gcp_volume)
+        assert job.status == JobStatus.TERMINATING
+        assert job.termination_reason == JobTerminationReason.VOLUME_ERROR
+        assert job.termination_reason_message is not None
+        assert "locked for processing" in job.termination_reason_message
+        assert aws_volume.lock_owner == "OtherPipeline"
+        assert gcp_volume.lock_owner is None
+        backend_mock.compute.return_value.attach_volume.assert_not_called()
+
+    async def test_attaches_multiple_mount_points_while_unused_alternatives_are_locked(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        gcp_data = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="gcp-data",
+                backend=BackendType.GCP,
+                region="us-central1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="gcp-vol-1",
+                backend=BackendType.GCP,
+            ),
+        )
+        aws_data = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="aws-data",
+                backend=BackendType.AWS,
+                region="us-east-1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="aws-vol-1",
+                backend=BackendType.AWS,
+            ),
+        )
+        gcp_models = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="gcp-models",
+                backend=BackendType.GCP,
+                region="us-central1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="gcp-vol-2",
+                backend=BackendType.GCP,
+            ),
+        )
+        aws_models = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="aws-models",
+                backend=BackendType.AWS,
+                region="us-east-1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="aws-vol-2",
+                backend=BackendType.AWS,
+            ),
+        )
+        gcp_data.lock_expires_at = get_current_datetime() + timedelta(minutes=1)
+        gcp_data.lock_token = uuid.uuid4()
+        gcp_data.lock_owner = "OtherPipeline"
+
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.BUSY,
+            busy_blocks=1,
+            backend=BackendType.AWS,
+            region="us-east-1",
+        )
+        run_spec = get_run_spec(repo_id=repo.name)
+        run_spec.configuration.volumes = [
+            VolumeMountPoint(name=["gcp-data", "aws-data"], path="/data"),
+            VolumeMountPoint(name=["gcp-models", "aws-models"], path="/models"),
+        ]
+        run = await create_run(
+            session=session, project=project, repo=repo, user=user, run_spec=run_spec
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            instance=instance,
+            instance_assigned=True,
+        )
+        await session.commit()
+
+        backend_mock = Mock()
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(backend_mock),
+        ):
+            backend_mock.TYPE = BackendType.AWS
+            backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+            backend_mock.compute.return_value.attach_volume.return_value = VolumeAttachmentData()
+
+            await _process_job(session=session, worker=worker, job_model=job)
+
+        res = await session.execute(
+            select(JobModel)
+            .where(JobModel.id == job.id)
+            .options(
+                joinedload(JobModel.instance)
+                .joinedload(InstanceModel.volume_attachments)
+                .joinedload(VolumeAttachmentModel.volume)
+            )
+            .execution_options(populate_existing=True)
+        )
+        job = res.unique().scalar_one()
+        for volume in (gcp_data, aws_data, gcp_models, aws_models):
+            await session.refresh(volume)
+
+        assert job.status == JobStatus.PROVISIONING
+        assert job.instance is not None
+        assert {va.volume_id for va in job.instance.volume_attachments} == {
+            aws_data.id,
+            aws_models.id,
+        }
+        jrd = validate_json_extra_ignore(JobRuntimeData, get_or_error(job.job_runtime_data))
+        assert jrd.volume_names == ["aws-data", "aws-models"]
+        assert [
+            c.kwargs["volume"].name
+            for c in backend_mock.compute.return_value.attach_volume.call_args_list
+        ] == ["aws-data", "aws-models"]
+        assert aws_data.lock_owner is None
+        assert aws_models.lock_owner is None
+        assert gcp_data.lock_owner == "OtherPipeline"
+        assert gcp_models.lock_owner is None
+
+    async def test_attaches_matching_zone_volume_alternative_while_other_zone_alternative_is_locked(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        aws_vol_1a = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="aws-data-1a",
+                backend=BackendType.AWS,
+                region="us-east-1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="aws-vol-1a",
+                availability_zone="us-east-1a",
+                backend=BackendType.AWS,
+            ),
+        )
+        aws_vol_1b = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="aws-data-1b",
+                backend=BackendType.AWS,
+                region="us-east-1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="aws-vol-1b",
+                availability_zone="us-east-1b",
+                backend=BackendType.AWS,
+            ),
+        )
+        aws_vol_1a.lock_expires_at = get_current_datetime() + timedelta(minutes=1)
+        aws_vol_1a.lock_token = uuid.uuid4()
+        aws_vol_1a.lock_owner = "OtherPipeline"
+
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.BUSY,
+            busy_blocks=1,
+            backend=BackendType.AWS,
+            region="us-east-1",
+            availability_zone="us-east-1b",
+        )
+        run_spec = get_run_spec(repo_id=repo.name)
+        run_spec.configuration.volumes = [
+            VolumeMountPoint(name=["aws-data-1a", "aws-data-1b"], path="/data")
+        ]
+        run = await create_run(
+            session=session, project=project, repo=repo, user=user, run_spec=run_spec
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            instance=instance,
+            instance_assigned=True,
+        )
+        await session.commit()
+
+        backend_mock = Mock()
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(backend_mock),
+        ):
+            backend_mock.TYPE = BackendType.AWS
+            backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+            backend_mock.compute.return_value.attach_volume.return_value = VolumeAttachmentData()
+
+            await _process_job(session=session, worker=worker, job_model=job)
+
+        res = await session.execute(
+            select(JobModel)
+            .where(JobModel.id == job.id)
+            .options(
+                joinedload(JobModel.instance)
+                .joinedload(InstanceModel.volume_attachments)
+                .joinedload(VolumeAttachmentModel.volume)
+            )
+            .execution_options(populate_existing=True)
+        )
+        job = res.unique().scalar_one()
+        await session.refresh(aws_vol_1a)
+        await session.refresh(aws_vol_1b)
+
+        assert job.status == JobStatus.PROVISIONING
+        assert job.instance is not None
+        assert [va.volume_id for va in job.instance.volume_attachments] == [aws_vol_1b.id]
+        backend_mock.compute.return_value.attach_volume.assert_called_once()
+        assert (
+            backend_mock.compute.return_value.attach_volume.call_args.kwargs["volume"].name
+            == "aws-data-1b"
+        )
+        assert aws_vol_1b.lock_owner is None
+        assert aws_vol_1a.lock_owner == "OtherPipeline"
+
+    async def test_skips_locking_unused_alternative_when_selected_volume_is_not_attachable(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        gcp_volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="gcp-data",
+                backend=BackendType.GCP,
+                region="us-central1",
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id="gcp-vol-1",
+                backend=BackendType.GCP,
+            ),
+        )
+        runpod_volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=get_volume_configuration(
+                name="runpod-data",
+                backend=BackendType.RUNPOD,
+                region="EU-RO-1",
+            ),
+            volume_provisioning_data=VolumeProvisioningData(
+                backend=BackendType.RUNPOD,
+                volume_id="runpod-vol-1",
+                size_gb=100,
+                attachable=False,
+            ),
+        )
+        gcp_volume.lock_expires_at = get_current_datetime() + timedelta(minutes=1)
+        gcp_volume.lock_token = uuid.uuid4()
+        gcp_volume.lock_owner = "OtherPipeline"
+
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.BUSY,
+            busy_blocks=1,
+            backend=BackendType.RUNPOD,
+            region="EU-RO-1",
+        )
+        run_spec = get_run_spec(repo_id=repo.name)
+        run_spec.configuration.volumes = [
+            VolumeMountPoint(name=["gcp-data", "runpod-data"], path="/data")
+        ]
+        run = await create_run(
+            session=session, project=project, repo=repo, user=user, run_spec=run_spec
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            instance=instance,
+            instance_assigned=True,
+        )
+        await session.commit()
+
+        backend_mock = Mock()
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(backend_mock),
+        ):
+            backend_mock.TYPE = BackendType.RUNPOD
+            backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+
+            await _process_job(session=session, worker=worker, job_model=job)
+
+        await session.refresh(job)
+        await session.refresh(gcp_volume)
+        await session.refresh(runpod_volume)
+        assert job.status == JobStatus.PROVISIONING
+        assert gcp_volume.lock_owner == "OtherPipeline"
+        assert runpod_volume.lock_owner is None
+        backend_mock.compute.return_value.attach_volume.assert_not_called()
 
     async def test_run_job_uses_server_default_registry(
         self,
