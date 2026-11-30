@@ -3,9 +3,9 @@ import logging
 from typing import ClassVar, Optional
 from unittest.mock import Mock
 
+import httpx2
 import pytest
 import pytest_asyncio
-import requests
 from gpuhunt import AcceleratorVendor
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1228,7 +1228,7 @@ class TestGetGpuDriver(BaseTestMaybeInstallComponents):
         instance: InstanceModel,
         shim_client_mock: Mock,
     ):
-        shim_client_mock.get_instance_info.side_effect = requests.RequestException("boom")
+        shim_client_mock.get_instance_info.side_effect = httpx2.ConnectError("boom")
 
         assert instances_check._get_gpu_driver(instance, shim_client_mock) is None
 

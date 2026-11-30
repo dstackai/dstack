@@ -1,15 +1,12 @@
-import urllib.parse
 import uuid
 from collections.abc import Generator
 from http import HTTPStatus
 from pathlib import Path
 from typing import BinaryIO, Dict, List, Literal, Optional, Self, TypeVar, Union, overload
 
+import httpx2
 import packaging.version
 import pydantic
-import requests
-import requests.exceptions
-import requests_unixsocket
 
 from dstack._internal.core.consts import DSTACK_PROJECT_ENV
 from dstack._internal.core.errors import DstackError
@@ -51,6 +48,7 @@ from dstack._internal.server.schemas.runner import (
     TaskTerminateRequest,
 )
 from dstack._internal.utils.common import get_or_error
+from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import PathLike
 
@@ -85,7 +83,7 @@ class _ResponseError(DstackError):
     did not get through, repeating the same request is not expected to help.
     """
 
-    def __init__(self, response: requests.Response) -> None:
+    def __init__(self, response: httpx2.Response) -> None:
         super().__init__()
         self.response = response
 
@@ -102,9 +100,9 @@ class _ResponseError(DstackError):
     @property
     def _request_line(self) -> str:
         request = self.response.request
-        # The full URL is noise: the authority is always localhost or a percent-encoded
-        # socket path, since the client always talks to a locally forwarded port.
-        return f"{request.method} {request.path_url}"
+        # The full URL is noise: the authority is always localhost, since the client always
+        # talks to a locally forwarded port or socket.
+        return f"{request.method} {request.url.raw_path.decode()}"
 
     @property
     def _body(self) -> str:
@@ -139,7 +137,7 @@ class _ResponseBodyError(_ResponseError):
     match the expected schema, e.g. because shim or runner is too old or too new.
     """
 
-    def __init__(self, response: requests.Response, error: pydantic.ValidationError) -> None:
+    def __init__(self, response: httpx2.Response, error: pydantic.ValidationError) -> None:
         super().__init__(response)
         self.error = error
 
@@ -211,7 +209,7 @@ class RunnerClient:
         hostname: str = "localhost",
         uds: Optional[PathLike] = None,
     ):
-        self._session, self._base_url = _make_session_and_base_url(port, hostname, uds)
+        self._client = _make_client(port, hostname, uds)
 
     @classmethod
     def from_address(cls, address: LocalAddress) -> Self:
@@ -247,15 +245,15 @@ class RunnerClient:
         """
         try:
             healthcheck_response = self._healthcheck()
-        except requests.exceptions.RequestException:
+        except httpx2.HTTPError:
             return None
         if not self._negotiated:
             self._negotiate(healthcheck_response)
         return healthcheck_response
 
     def get_metrics(self, job_submission_id: uuid.UUID) -> Optional[MetricsResponse]:
-        resp = self._session.get(
-            self._url("/api/metrics"),
+        resp = self._client.get(
+            "/api/metrics",
             params={"job_submission_id": str(job_submission_id)},
             timeout=REQUEST_TIMEOUT,
         )
@@ -302,30 +300,30 @@ class RunnerClient:
             log_quota_hour=quota if quota > 0 else None,
             run_spec=run.run_spec,
         )
-        resp = self._session.post(
-            self._url("/api/submit"),
-            data=body.json_for_runner(),
+        resp = self._client.post(
+            "/api/submit",
+            content=body.json_for_runner(),
             headers={"Content-Type": "application/json"},
             timeout=REQUEST_TIMEOUT,
         )
         self._raise_for_status(resp)
 
     def upload_archive(self, id: uuid.UUID, file: Union[BinaryIO, bytes]):
-        resp = self._session.post(
-            self._url("/api/upload_archive"),
+        resp = self._client.post(
+            "/api/upload_archive",
             files={"archive": (str(id), file)},
             timeout=UPLOAD_CODE_REQUEST_TIMEOUT,
         )
         self._raise_for_status(resp)
 
     def upload_code(self, file: Union[BinaryIO, bytes]):
-        resp = self._session.post(
-            self._url("/api/upload_code"), data=file, timeout=UPLOAD_CODE_REQUEST_TIMEOUT
+        resp = self._client.post(
+            "/api/upload_code", content=file, timeout=UPLOAD_CODE_REQUEST_TIMEOUT
         )
         self._raise_for_status(resp)
 
     def run_job(self) -> Optional[JobInfoResponse]:
-        resp = self._session.post(self._url("/api/run"), timeout=REQUEST_TIMEOUT)
+        resp = self._client.post("/api/run", timeout=REQUEST_TIMEOUT)
         self._raise_for_status(resp)
         if not _is_json_response(resp):
             # Old runner or runner failed to get job info
@@ -333,8 +331,8 @@ class RunnerClient:
         return self._response(JobInfoResponse, resp)
 
     def pull(self, job_submission_id: uuid.UUID, timestamp: int) -> PullResponse:
-        resp = self._session.get(
-            self._url("/api/pull"),
+        resp = self._client.get(
+            "/api/pull",
             params={"job_submission_id": str(job_submission_id), "timestamp": timestamp},
             timeout=REQUEST_TIMEOUT,
         )
@@ -342,34 +340,31 @@ class RunnerClient:
         return self._response(PullResponse, resp)
 
     def stop(self, job_submission_id: uuid.UUID):
-        resp = self._session.post(
-            self._url("/api/stop"),
+        resp = self._client.post(
+            "/api/stop",
             params={"job_submission_id": str(job_submission_id)},
             timeout=REQUEST_TIMEOUT,
         )
         self._raise_for_job_submission_status(resp)
 
-    def _url(self, path: str) -> str:
-        return f"{self._base_url}/{path.lstrip('/')}"
-
-    def _response(self, model_cls: type[_M], response: requests.Response) -> _M:
+    def _response(self, model_cls: type[_M], response: httpx2.Response) -> _M:
         try:
             return validate_json_extra_ignore(model_cls, response.content)
         except pydantic.ValidationError as e:
             raise RunnerResponseBodyError(response, e) from e
 
-    def _raise_for_status(self, response: requests.Response) -> None:
+    def _raise_for_status(self, response: httpx2.Response) -> None:
         if response.status_code >= HTTPStatus.BAD_REQUEST:
             raise RunnerResponseStatusError(response)
 
-    def _raise_for_job_submission_status(self, response: requests.Response) -> None:
+    def _raise_for_job_submission_status(self, response: httpx2.Response) -> None:
         """`_raise_for_status` for the endpoints that take `job_submission_id`."""
         if response.status_code == HTTPStatus.CONFLICT:
             raise RunnerJobSubmissionMismatchError(response)
         self._raise_for_status(response)
 
     def _healthcheck(self) -> HealthcheckResponse:
-        resp = self._session.get(self._url("/api/healthcheck"), timeout=REQUEST_TIMEOUT)
+        resp = self._client.get("/api/healthcheck", timeout=REQUEST_TIMEOUT)
         self._raise_for_status(resp)
         return self._response(HealthcheckResponse, resp)
 
@@ -456,7 +451,7 @@ class ShimClient:
         hostname: str = "localhost",
         uds: Optional[PathLike] = None,
     ):
-        self._session, self._base_url = _make_session_and_base_url(port, hostname, uds)
+        self._client = _make_client(port, hostname, uds)
 
     @classmethod
     def from_address(cls, address: LocalAddress) -> Self:
@@ -505,7 +500,7 @@ class ShimClient:
     def healthcheck(self, unmask_exceptions: bool = False) -> Optional[HealthcheckResponse]:
         try:
             resp = self._request("GET", "/api/healthcheck", raise_for_status=True)
-        except requests.exceptions.RequestException:
+        except httpx2.HTTPError:
             if unmask_exceptions:
                 raise
             return None
@@ -741,28 +736,27 @@ class ShimClient:
         body: Optional[CoreModel] = None,
         *,
         raise_for_status: bool = False,
-    ) -> requests.Response:
-        url = f"{self._base_url}/{path.lstrip('/')}"
+    ) -> httpx2.Response:
         if body is not None:
             json = body.model_dump()
         else:
             json = None
-        resp = self._session.request(method, url, json=json, timeout=REQUEST_TIMEOUT)
+        resp = self._client.request(method, path, json=json, timeout=REQUEST_TIMEOUT)
         if raise_for_status:
             self._raise_for_status(resp)
         return resp
 
-    def _response(self, model_cls: type[_M], response: requests.Response) -> _M:
+    def _response(self, model_cls: type[_M], response: httpx2.Response) -> _M:
         try:
             return validate_json_extra_ignore(model_cls, response.content)
         except pydantic.ValidationError as e:
             raise ShimResponseBodyError(response, e) from e
 
-    def _raise_for_status(self, response: requests.Response) -> None:
+    def _raise_for_status(self, response: httpx2.Response) -> None:
         if response.status_code >= HTTPStatus.BAD_REQUEST:
             raise ShimResponseStatusError(response)
 
-    def _negotiate(self, healthcheck_response: Optional[requests.Response] = None) -> None:
+    def _negotiate(self, healthcheck_response: Optional[httpx2.Response] = None) -> None:
         if healthcheck_response is None:
             healthcheck_response = self._request("GET", "/api/healthcheck", raise_for_status=True)
         version_string = self._response(HealthcheckResponse, healthcheck_response).version
@@ -787,22 +781,20 @@ class ShimClient:
         return statuses
 
 
-def _make_session_and_base_url(
-    port: Optional[int], hostname: str, uds: Optional[PathLike]
-) -> tuple[requests.Session, str]:
+def _make_client(port: Optional[int], hostname: str, uds: Optional[PathLike]) -> HTTPClient:
     """
-    Builds a session and base URL for HTTP over TCP (`port`) or over
-    a Unix domain socket (`uds`). Exactly one of the two must be specified.
+    Builds a client for HTTP over TCP (`port`) or over a Unix domain socket (`uds`).
+    Exactly one of the two must be specified.
     """
     if (port is None) == (uds is None):
         raise ValueError("Either port or uds must be specified, not both")
-    session = requests.Session()
     if uds is not None:
-        base_url = f"http+unix://{urllib.parse.quote(str(uds), safe='')}"
-        session.mount("http+unix://", requests_unixsocket.UnixAdapter())
-    else:
-        base_url = f"http://{hostname}:{port}"
-    return session, base_url
+        return HTTPClient(
+            base_url="http://localhost",
+            follow_redirects=True,
+            transport=httpx2.HTTPTransport(uds=str(uds)),
+        )
+    return HTTPClient(base_url=f"http://{hostname}:{port}", follow_redirects=True)
 
 
 def healthcheck_response_to_instance_check(
@@ -861,7 +853,7 @@ def _memory_to_bytes(memory: Optional[Memory]) -> int:
     return int(memory * 1024**3)
 
 
-def _is_json_response(response: requests.Response) -> bool:
+def _is_json_response(response: httpx2.Response) -> bool:
     content_type = response.headers.get("content-type")
     if not content_type:
         return False

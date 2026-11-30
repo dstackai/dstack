@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Dict, Iterable, List, Optional, Tuple
 from uuid import UUID
 
-import requests
+import httpx2
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
@@ -384,7 +384,7 @@ def _stop_runner(
     except client.RunnerJobSubmissionMismatchError:
         # The runner the job was submitted to is gone, and this one runs no job of ours to stop
         logger.debug("%s: runner no longer runs the job, nothing to stop", fmt(job_model))
-    except (requests.RequestException, client.RunnerError):
+    except (httpx2.HTTPError, client.RunnerError):
         # Stopping the runner is best-effort: the job is being terminated either way.
         logger.exception("%s: failed to stop runner gracefully", fmt(job_model))
 

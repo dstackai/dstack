@@ -84,10 +84,9 @@ def _instrument(app: FastAPI, engine: AsyncEngine) -> None:
     SQLAlchemyInstrumentor().instrument(engine=engine.sync_engine)
     _register_db_span_renaming(engine.sync_engine)
     HTTPX2ClientInstrumentor().instrument()
-    # unixsocket calls to runners should not be instrumented: every runner
-    # tunnel has a unique socket path that becomes the net.peer.name metric
-    # attribute, so the SDK would accumulate state for an unbounded number of series.
-    RequestsInstrumentor().instrument(excluded_urls=r"http\+unix://")
+    # dstack's own HTTP calls use httpx2; requests remains in third-party libraries,
+    # e.g. python-dxf for Docker registries.
+    RequestsInstrumentor().instrument()
     if settings.OTEL_METRICS_ENABLED:
         SystemMetricsInstrumentor(config=otel_utils.PROCESS_METRICS_CONFIG).instrument()
 

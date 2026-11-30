@@ -1,11 +1,11 @@
 import uuid
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
+import httpx2
 import pytest
-import requests
-import requests_mock
 from gpuhunt import AcceleratorVendor
 
 from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT, DSTACK_SHIM_HTTP_PORT
@@ -48,44 +48,41 @@ from dstack._internal.server.testing.common import (
     get_volume,
     get_volume_configuration,
 )
+from tests.http_mock import HTTPMock
+
+RUNNER_URL = f"http://localhost:{DSTACK_RUNNER_HTTP_PORT}"
+SHIM_URL = f"http://localhost:{DSTACK_SHIM_HTTP_PORT}"
 
 
 class BaseShimClientTest:
     @pytest.fixture
-    def adapter(self) -> Generator[requests_mock.Adapter, None, None]:
-        adapter = requests_mock.Adapter()
-        with requests_mock.Mocker(adapter=adapter):
-            yield adapter
-        return
-
-    @pytest.fixture
-    def client(self, request: pytest.FixtureRequest, adapter: requests_mock.Adapter) -> ShimClient:
+    def client(self, request: pytest.FixtureRequest, http_mock: HTTPMock) -> ShimClient:
         shim_version_marker = request.node.get_closest_marker("shim_version")
         if shim_version_marker is not None:
             healthcheck_resp = {"service": "dstack-shim", "version": shim_version_marker.args[0]}
-            adapter.register_uri("GET", "/api/healthcheck", json=healthcheck_resp)
+            http_mock.get(f"{SHIM_URL}/api/healthcheck", json=healthcheck_resp)
         return ShimClient(port=DSTACK_SHIM_HTTP_PORT, hostname="localhost")
 
     def assert_request(
         self,
-        adapter: requests_mock.Adapter,
+        http_mock: HTTPMock,
         index: int,
         method: str,
         path: str,
         json: Optional[dict] = None,
     ):
-        history = adapter.request_history
+        history = http_mock.request_history
         assert index < len(history), "index out of history bounds"
         req = history[index]
         assert req.method == method
-        assert req.path == path
+        assert req.url.path == path
         if json is not None:
             assert req.json() == json
 
 
 class TestRunnerClientSubmitJob(BaseShimClientTest):
-    def test_adds_default_project_for_server_access(self, adapter: requests_mock.Adapter):
-        adapter.register_uri("POST", "/api/submit", json={})
+    def test_adds_default_project_for_server_access(self, http_mock: HTTPMock):
+        http_mock.post(f"{RUNNER_URL}/api/submit", json={})
         run_spec = get_run_spec(
             repo_id="repo", configuration=TaskConfiguration(commands=["true"], dstack=True)
         )
@@ -109,15 +106,15 @@ class TestRunnerClientSubmitJob(BaseShimClientTest):
             repo_credentials=None,
         )
 
-        assert adapter.last_request is not None
-        assert adapter.last_request.json()["job_spec"]["env"] == {
+        assert http_mock.last_request is not None
+        assert http_mock.last_request.json()["job_spec"]["env"] == {
             "DSTACK_PROJECT": "main",
             "DSTACK_TOKEN": "token",
         }
         assert job.job_spec.env == {"DSTACK_TOKEN": "token"}
 
-    def test_preserves_explicit_project_for_server_access(self, adapter: requests_mock.Adapter):
-        adapter.register_uri("POST", "/api/submit", json={})
+    def test_preserves_explicit_project_for_server_access(self, http_mock: HTTPMock):
+        http_mock.post(f"{RUNNER_URL}/api/submit", json={})
         run_spec = get_run_spec(
             repo_id="repo", configuration=TaskConfiguration(commands=["true"], dstack=True)
         )
@@ -141,14 +138,41 @@ class TestRunnerClientSubmitJob(BaseShimClientTest):
             repo_credentials=None,
         )
 
-        assert adapter.last_request is not None
-        assert adapter.last_request.json()["job_spec"]["env"]["DSTACK_PROJECT"] == "other"
+        assert http_mock.last_request is not None
+        assert http_mock.last_request.json()["job_spec"]["env"]["DSTACK_PROJECT"] == "other"
+
+
+class TestRunnerClientUploadCode(BaseShimClientTest):
+    def test_sends_code_as_body(self, http_mock: HTTPMock):
+        http_mock.post(f"{RUNNER_URL}/api/upload_code")
+        client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
+
+        client.upload_code(b"code")
+
+        assert http_mock.last_request.content == b"code"
+        assert http_mock.last_request.timeout["read"] == 60
+
+
+class TestRunnerClientUnixSocket:
+    def test_requests_localhost(self, http_mock: HTTPMock, tmp_path: Path):
+        http_mock.get(
+            "http://localhost/api/healthcheck",
+            json={"service": "dstack-runner", "version": "0.20.0"},
+        )
+        client = RunnerClient.from_address(tmp_path / "runner.sock")
+
+        assert client.healthcheck() == HealthcheckResponse(
+            service="dstack-runner", version="0.20.0"
+        )
 
 
 class TestRunnerClientResponseErrors(BaseShimClientTest):
-    def test_status_error_reports_endpoint_status_and_body(self, adapter: requests_mock.Adapter):
-        adapter.register_uri(
-            "POST", "/api/run", status_code=502, reason="Bad Gateway", text="upstream is down"
+    def test_status_error_reports_endpoint_status_and_body(self, http_mock: HTTPMock):
+        http_mock.post(
+            f"{RUNNER_URL}/api/run",
+            status_code=502,
+            extensions={"reason_phrase": b"Bad Gateway"},
+            text="upstream is down",
         )
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
 
@@ -163,10 +187,10 @@ class TestRunnerClientResponseErrors(BaseShimClientTest):
         assert str(exc) == "POST /api/run: 502: upstream is down"
         assert repr(exc) == "RunnerResponseStatusError(502)"
         # API errors must not be confused with connection errors
-        assert not isinstance(exc, requests.RequestException)
+        assert not isinstance(exc, httpx2.HTTPError)
 
-    def test_status_error_without_body(self, adapter: requests_mock.Adapter):
-        adapter.register_uri("POST", "/api/run", status_code=500, text="")
+    def test_status_error_without_body(self, http_mock: HTTPMock):
+        http_mock.post(f"{RUNNER_URL}/api/run", status_code=500, text="")
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
 
         with pytest.raises(RunnerResponseStatusError) as excinfo:
@@ -174,8 +198,8 @@ class TestRunnerClientResponseErrors(BaseShimClientTest):
 
         assert str(excinfo.value) == "POST /api/run: 500: <empty>"
 
-    def test_status_error_truncates_long_body(self, adapter: requests_mock.Adapter):
-        adapter.register_uri("POST", "/api/run", status_code=500, text="x" * 4096)
+    def test_status_error_truncates_long_body(self, http_mock: HTTPMock):
+        http_mock.post(f"{RUNNER_URL}/api/run", status_code=500, text="x" * 4096)
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
 
         with pytest.raises(RunnerResponseStatusError) as excinfo:
@@ -185,8 +209,8 @@ class TestRunnerClientResponseErrors(BaseShimClientTest):
         assert message.endswith("x" * 512 + "...")
         assert len(message) < 600
 
-    def test_body_error_on_malformed_json(self, adapter: requests_mock.Adapter):
-        adapter.register_uri("GET", "/api/healthcheck", text="<html>not json")
+    def test_body_error_on_malformed_json(self, http_mock: HTTPMock):
+        http_mock.get(f"{RUNNER_URL}/api/healthcheck", text="<html>not json")
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
 
         with pytest.raises(RunnerResponseBodyError) as excinfo:
@@ -196,11 +220,11 @@ class TestRunnerClientResponseErrors(BaseShimClientTest):
         assert str(exc).startswith("GET /api/healthcheck: 1 validation error(s)")
         assert str(exc).endswith("body: <html>not json")
         # Parsing the body with pydantic rather than `Response.json()` keeps this out of the
-        # `requests.RequestException` hierarchy, where the tunnel would read it as transport.
-        assert not isinstance(exc, requests.RequestException)
+        # `httpx2.HTTPError` hierarchy, where the tunnel would read it as transport.
+        assert not isinstance(exc, httpx2.HTTPError)
 
-    def test_body_error_on_schema_mismatch(self, adapter: requests_mock.Adapter):
-        adapter.register_uri("GET", "/api/healthcheck", json={"service": "dstack-runner"})
+    def test_body_error_on_schema_mismatch(self, http_mock: HTTPMock):
+        http_mock.get(f"{RUNNER_URL}/api/healthcheck", json={"service": "dstack-runner"})
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
 
         with pytest.raises(RunnerResponseBodyError) as excinfo:
@@ -210,16 +234,14 @@ class TestRunnerClientResponseErrors(BaseShimClientTest):
         assert "first at version: Field required" in str(exc)
         assert exc.error.error_count() == 1
 
-    def test_healthcheck_returns_none_on_connection_error(self, adapter: requests_mock.Adapter):
-        adapter.register_uri(
-            "GET", "/api/healthcheck", exc=requests.exceptions.ConnectionError("refused")
-        )
+    def test_healthcheck_returns_none_on_connection_error(self, http_mock: HTTPMock):
+        http_mock.get(f"{RUNNER_URL}/api/healthcheck", exc=httpx2.ConnectError("refused"))
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
 
         assert client.healthcheck() is None
 
-    def test_healthcheck_raises_on_error_status(self, adapter: requests_mock.Adapter):
-        adapter.register_uri("GET", "/api/healthcheck", status_code=500)
+    def test_healthcheck_raises_on_error_status(self, http_mock: HTTPMock):
+        http_mock.get(f"{RUNNER_URL}/api/healthcheck", status_code=500)
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
 
         with pytest.raises(RunnerResponseStatusError):
@@ -237,20 +259,20 @@ class TestRunnerClientJobSubmissionScoped(BaseShimClientTest):
     )
     def test_raises_mismatch_error_on_conflict(
         self,
-        adapter: requests_mock.Adapter,
+        http_mock: HTTPMock,
         method: str,
         path: str,
         call: Callable[[RunnerClient, uuid.UUID], object],
     ):
-        adapter.register_uri(method, path, status_code=409, text="no job submitted")
+        http_mock.register(method, RUNNER_URL + path, status_code=409, text="no job submitted")
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
         job_submission_id = uuid.uuid4()
 
         with pytest.raises(RunnerJobSubmissionMismatchError) as excinfo:
             call(client, job_submission_id)
 
-        assert adapter.last_request is not None
-        assert adapter.last_request.qs["job_submission_id"] == [str(job_submission_id)]
+        assert http_mock.last_request is not None
+        assert http_mock.last_request.qs["job_submission_id"] == [str(job_submission_id)]
         assert str(excinfo.value).endswith(": 409: no job submitted")
 
 
@@ -278,7 +300,7 @@ class TestShimClientNegotiate(BaseShimClientTest):
     def test(
         self,
         client: ShimClient,
-        adapter: requests_mock.Adapter,
+        http_mock: HTTPMock,
         expected_shim_version: Optional[tuple[int, int, int]],
         expected_api_version: int,
     ):
@@ -289,14 +311,17 @@ class TestShimClientNegotiate(BaseShimClientTest):
 
         assert client._shim_version_tuple == expected_shim_version
         assert client._api_version == expected_api_version
-        assert adapter.call_count == 1
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
+        assert http_mock.call_count == 1
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
 
 
 class TestShimClientResponseErrors(BaseShimClientTest):
-    def test_status_error(self, client: ShimClient, adapter: requests_mock.Adapter):
-        adapter.register_uri(
-            "GET", "/test/path", status_code=502, reason="Bad Gateway", text="Task not found"
+    def test_status_error(self, client: ShimClient, http_mock: HTTPMock):
+        http_mock.get(
+            f"{SHIM_URL}/test/path",
+            status_code=502,
+            extensions={"reason_phrase": b"Bad Gateway"},
+            text="Task not found",
         )
         response = client._request("GET", "/test/path")
 
@@ -308,8 +333,8 @@ class TestShimClientResponseErrors(BaseShimClientTest):
         assert str(exc) == "GET /test/path: 502: Task not found"
         assert repr(exc) == "ShimResponseStatusError(502)"
 
-    def test_body_error(self, client: ShimClient, adapter: requests_mock.Adapter):
-        adapter.register_uri("GET", "/test/path", json={"service": "dstack-shim"})
+    def test_body_error(self, client: ShimClient, http_mock: HTTPMock):
+        http_mock.get(f"{SHIM_URL}/test/path", json={"service": "dstack-shim"})
         response = client._request("GET", "/test/path")
 
         with pytest.raises(ShimResponseBodyError) as excinfo:
@@ -320,18 +345,18 @@ class TestShimClientResponseErrors(BaseShimClientTest):
 
 @pytest.mark.shim_version("0.18.30")
 class TestShimClientV1(BaseShimClientTest):
-    def test_healthcheck(self, client: ShimClient, adapter: requests_mock.Adapter):
+    def test_healthcheck(self, client: ShimClient, http_mock: HTTPMock):
         resp = client.healthcheck()
 
         assert resp == HealthcheckResponse(service="dstack-shim", version="0.18.30")
-        assert adapter.call_count == 1
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
+        assert http_mock.call_count == 1
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
         # healthcheck() method also performs negotiation to save API calls
         assert client._shim_version_tuple == (0, 18, 30)
         assert client._api_version == 1
 
-    def test_submit(self, client: ShimClient, adapter: requests_mock.Adapter):
-        adapter.register_uri("POST", "/api/submit", json={"state": "pulling"})
+    def test_submit(self, client: ShimClient, http_mock: HTTPMock):
+        http_mock.post(f"{SHIM_URL}/api/submit", json={"state": "pulling"})
         volume = get_volume(
             name="vol",
             volume_id="vol-id",
@@ -363,7 +388,7 @@ class TestShimClientV1(BaseShimClientTest):
         )
 
         assert submitted is True
-        assert adapter.call_count == 1
+        assert http_mock.call_count == 1
         expected_request = {
             "username": "",
             "password": "",
@@ -389,10 +414,10 @@ class TestShimClientV1(BaseShimClientTest):
                 {"instance_path": "/mnt/nfs/home", "path": "/home", "optional": False}
             ],
         }
-        self.assert_request(adapter, 0, "POST", "/api/submit", expected_request)
+        self.assert_request(http_mock, 0, "POST", "/api/submit", expected_request)
 
-    def test_submit_conflict(self, client: ShimClient, adapter: requests_mock.Adapter):
-        adapter.register_uri("POST", "/api/submit", status_code=409)
+    def test_submit_conflict(self, client: ShimClient, http_mock: HTTPMock):
+        http_mock.post(f"{SHIM_URL}/api/submit", status_code=409)
 
         submitted = client.submit(
             username="",
@@ -412,29 +437,28 @@ class TestShimClientV1(BaseShimClientTest):
         )
 
         assert submitted is False
-        assert adapter.call_count == 1
-        self.assert_request(adapter, 0, "POST", "/api/submit")
+        assert http_mock.call_count == 1
+        self.assert_request(http_mock, 0, "POST", "/api/submit")
 
-    def test_stop(self, client: ShimClient, adapter: requests_mock.Adapter):
-        adapter.register_uri("POST", "/api/stop", json={"state": "pending"})
+    def test_stop(self, client: ShimClient, http_mock: HTTPMock):
+        http_mock.post(f"{SHIM_URL}/api/stop", json={"state": "pending"})
 
         client.stop()
 
-        assert adapter.call_count == 1
-        self.assert_request(adapter, 0, "POST", "/api/stop", {"force": False})
+        assert http_mock.call_count == 1
+        self.assert_request(http_mock, 0, "POST", "/api/stop", {"force": False})
 
-    def test_stop_force(self, client: ShimClient, adapter: requests_mock.Adapter):
-        adapter.register_uri("POST", "/api/stop", json={"state": "pending"})
+    def test_stop_force(self, client: ShimClient, http_mock: HTTPMock):
+        http_mock.post(f"{SHIM_URL}/api/stop", json={"state": "pending"})
 
         client.stop(force=True)
 
-        assert adapter.call_count == 1
-        self.assert_request(adapter, 0, "POST", "/api/stop", {"force": True})
+        assert http_mock.call_count == 1
+        self.assert_request(http_mock, 0, "POST", "/api/stop", {"force": True})
 
-    def test_pull(self, client: ShimClient, adapter: requests_mock.Adapter):
-        adapter.register_uri(
-            "GET",
-            "/api/pull",
+    def test_pull(self, client: ShimClient, http_mock: HTTPMock):
+        http_mock.get(
+            f"{SHIM_URL}/api/pull",
             json={
                 "state": "pending",
                 "result": {"reason": "CONTAINER_EXITED_WITH_ERROR", "reason_message": "killed"},
@@ -447,28 +471,25 @@ class TestShimClientV1(BaseShimClientTest):
             state="pending",
             result=JobResult(reason="CONTAINER_EXITED_WITH_ERROR", reason_message="killed"),
         )
-        assert adapter.call_count == 1
-        self.assert_request(adapter, 0, "GET", "/api/pull")
+        assert http_mock.call_count == 1
+        self.assert_request(http_mock, 0, "GET", "/api/pull")
 
 
 @pytest.mark.shim_version("0.18.40")
 class TestShimClientV2(BaseShimClientTest):
-    def test_healthcheck(self, client: ShimClient, adapter: requests_mock.Adapter):
+    def test_healthcheck(self, client: ShimClient, http_mock: HTTPMock):
         resp = client.healthcheck()
 
         assert resp == HealthcheckResponse(service="dstack-shim", version="0.18.40")
-        assert adapter.call_count == 1
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
+        assert http_mock.call_count == 1
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
         # healthcheck() method also performs negotiation to save API calls
         assert client._shim_version_tuple == (0, 18, 40)
         assert client._api_version == 2
 
-    def test_is_safe_to_restart_false_old_shim(
-        self, client: ShimClient, adapter: requests_mock.Adapter
-    ):
-        adapter.register_uri(
-            "GET",
-            "/api/tasks",
+    def test_is_safe_to_restart_false_old_shim(self, client: ShimClient, http_mock: HTTPMock):
+        http_mock.get(
+            f"{SHIM_URL}/api/tasks",
             json={
                 # pre-0.19.26 shim returns ids instead of tasks
                 "tasks": None,
@@ -479,9 +500,9 @@ class TestShimClientV2(BaseShimClientTest):
         res = client.is_safe_to_restart()
 
         assert res is False
-        assert adapter.call_count == 2
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
-        self.assert_request(adapter, 1, "GET", "/api/tasks")
+        assert http_mock.call_count == 2
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
+        self.assert_request(http_mock, 1, "GET", "/api/tasks")
 
     @pytest.mark.parametrize(
         "task_status",
@@ -494,11 +515,10 @@ class TestShimClientV2(BaseShimClientTest):
         ],
     )
     def test_is_safe_to_restart_false_status_not_safe(
-        self, client: ShimClient, adapter: requests_mock.Adapter, task_status: TaskStatus
+        self, client: ShimClient, http_mock: HTTPMock, task_status: TaskStatus
     ):
-        adapter.register_uri(
-            "GET",
-            "/api/tasks",
+        http_mock.get(
+            f"{SHIM_URL}/api/tasks",
             json={
                 "tasks": [
                     {
@@ -517,14 +537,13 @@ class TestShimClientV2(BaseShimClientTest):
         res = client.is_safe_to_restart()
 
         assert res is False
-        assert adapter.call_count == 2
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
-        self.assert_request(adapter, 1, "GET", "/api/tasks")
+        assert http_mock.call_count == 2
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
+        self.assert_request(http_mock, 1, "GET", "/api/tasks")
 
-    def test_is_safe_to_restart_true(self, client: ShimClient, adapter: requests_mock.Adapter):
-        adapter.register_uri(
-            "GET",
-            "/api/tasks",
+    def test_is_safe_to_restart_true(self, client: ShimClient, http_mock: HTTPMock):
+        http_mock.get(
+            f"{SHIM_URL}/api/tasks",
             json={
                 "tasks": [
                     {
@@ -544,16 +563,15 @@ class TestShimClientV2(BaseShimClientTest):
         res = client.is_safe_to_restart()
 
         assert res is True
-        assert adapter.call_count == 2
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
-        self.assert_request(adapter, 1, "GET", "/api/tasks")
+        assert http_mock.call_count == 2
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
+        self.assert_request(http_mock, 1, "GET", "/api/tasks")
 
-    def test_get_task(self, client: ShimClient, adapter: requests_mock.Adapter):
+    def test_get_task(self, client: ShimClient, http_mock: HTTPMock):
         task_id = "d35b6e24-b556-4d6e-81e3-5982d2c34449"
         url = f"/api/tasks/{task_id}"
-        adapter.register_uri(
-            "GET",
-            url,
+        http_mock.get(
+            SHIM_URL + url,
             json={
                 "id": task_id,
                 "status": "terminated",
@@ -579,12 +597,12 @@ class TestShimClientV2(BaseShimClientTest):
                 PortMapping(host=34771, container=10999),
             ],
         )
-        assert adapter.call_count == 2
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
-        self.assert_request(adapter, 1, "GET", url)
+        assert http_mock.call_count == 2
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
+        self.assert_request(http_mock, 1, "GET", url)
 
-    def test_submit_task(self, client: ShimClient, adapter: requests_mock.Adapter):
-        adapter.register_uri("POST", "/api/tasks", status_code=200)
+    def test_submit_task(self, client: ShimClient, http_mock: HTTPMock):
+        http_mock.post(f"{SHIM_URL}/api/tasks", status_code=200)
         volume = get_volume(
             name="vol",
             volume_id="vol-id",
@@ -621,8 +639,8 @@ class TestShimClientV2(BaseShimClientTest):
             instance_id="i-1",
         )
 
-        assert adapter.call_count == 2
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
+        assert http_mock.call_count == 2
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
         expected_request = {
             "id": "c514f4ee-dfe7-472c-99a3-047178aafb5b",
             "name": "test-0-0",
@@ -654,52 +672,50 @@ class TestShimClientV2(BaseShimClientTest):
             "host_ssh_keys": ["host_key"],
             "container_ssh_keys": ["project_key", "user_key"],
         }
-        self.assert_request(adapter, 1, "POST", "/api/tasks", expected_request)
+        self.assert_request(http_mock, 1, "POST", "/api/tasks", expected_request)
 
-    def test_terminate_task(self, client: ShimClient, adapter: requests_mock.Adapter):
+    def test_terminate_task(self, client: ShimClient, http_mock: HTTPMock):
         task_id = "c514f4ee-dfe7-472c-99a3-047178aafb5b"
         url = f"/api/tasks/{task_id}/terminate"
-        adapter.register_uri("POST", url, status_code=200)
+        http_mock.post(SHIM_URL + url, status_code=200)
 
         client.terminate_task(uuid.UUID(task_id), "TEST_REASON", "test message", timeout=5)
 
-        assert adapter.call_count == 2
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
+        assert http_mock.call_count == 2
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
         expected_request = {
             "termination_reason": "TEST_REASON",
             "termination_message": "test message",
             "timeout": 5,
         }
-        self.assert_request(adapter, 1, "POST", url, expected_request)
+        self.assert_request(http_mock, 1, "POST", url, expected_request)
 
-    def test_terminate_task_default_params(
-        self, client: ShimClient, adapter: requests_mock.Adapter
-    ):
+    def test_terminate_task_default_params(self, client: ShimClient, http_mock: HTTPMock):
         task_id = uuid.UUID("c514f4ee-dfe7-472c-99a3-047178aafb5b")
         url = f"/api/tasks/{task_id}/terminate"
-        adapter.register_uri("POST", url, status_code=200)
+        http_mock.post(SHIM_URL + url, status_code=200)
 
         client.terminate_task(task_id)
 
-        assert adapter.call_count == 2
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
+        assert http_mock.call_count == 2
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
         expected_request = {
             "termination_reason": "",
             "termination_message": "",
             "timeout": 10,
         }
-        self.assert_request(adapter, 1, "POST", url, expected_request)
+        self.assert_request(http_mock, 1, "POST", url, expected_request)
 
-    def test_remove_task(self, client: ShimClient, adapter: requests_mock.Adapter):
+    def test_remove_task(self, client: ShimClient, http_mock: HTTPMock):
         task_id = "c514f4ee-dfe7-472c-99a3-047178aafb5b"
         url = f"/api/tasks/{task_id}/remove"
-        adapter.register_uri("POST", url, status_code=200)
+        http_mock.post(SHIM_URL + url, status_code=200)
 
         client.remove_task(uuid.UUID(task_id))
 
-        assert adapter.call_count == 2
-        self.assert_request(adapter, 0, "GET", "/api/healthcheck")
-        self.assert_request(adapter, 1, "POST", url)
+        assert http_mock.call_count == 2
+        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
+        self.assert_request(http_mock, 1, "POST", url)
 
 
 class TestParseVersion:
@@ -770,28 +786,25 @@ class TestInstanceInfoResponseToGpuDriver:
 
 class TestShimClientGetInstanceInfo(BaseShimClientTest):
     @pytest.mark.shim_version("0.21.0")
-    def test_returns_instance_info(self, adapter: requests_mock.Adapter, client: ShimClient):
-        adapter.register_uri(
-            "GET",
-            "/api/instance/info",
+    def test_returns_instance_info(self, http_mock: HTTPMock, client: ShimClient):
+        http_mock.get(
+            f"{SHIM_URL}/api/instance/info",
             json={"gpu_vendor": "nvidia", "gpu_driver_version": "570.86.15"},
         )
         resp = client.get_instance_info()
         assert resp is not None
         assert resp.gpu_vendor == "nvidia"
         assert resp.gpu_driver_version == "570.86.15"
-        self.assert_request(adapter, 1, "GET", "/api/instance/info")
+        self.assert_request(http_mock, 1, "GET", "/api/instance/info")
 
     @pytest.mark.shim_version("0.20.29")
-    def test_returns_none_if_not_supported(
-        self, adapter: requests_mock.Adapter, client: ShimClient
-    ):
+    def test_returns_none_if_not_supported(self, http_mock: HTTPMock, client: ShimClient):
         assert client.get_instance_info() is None
-        assert len(adapter.request_history) == 1  # healthcheck only
+        assert len(http_mock.request_history) == 1  # healthcheck only
 
     @pytest.mark.shim_version("latest")
-    def test_returns_none_if_not_found(self, adapter: requests_mock.Adapter, client: ShimClient):
-        adapter.register_uri("GET", "/api/instance/info", status_code=404, text="Not Found")
+    def test_returns_none_if_not_found(self, http_mock: HTTPMock, client: ShimClient):
+        http_mock.get(f"{SHIM_URL}/api/instance/info", status_code=404, text="Not Found")
         assert client.get_instance_info() is None
         # An unknown shim version is assumed to support the endpoint, so it is requested
-        self.assert_request(adapter, 1, "GET", "/api/instance/info")
+        self.assert_request(http_mock, 1, "GET", "/api/instance/info")
