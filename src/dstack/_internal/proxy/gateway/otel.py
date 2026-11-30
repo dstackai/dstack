@@ -6,7 +6,7 @@ from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
-from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor, HTTPXClientInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from opentelemetry.instrumentation.system_metrics import SystemMetricsInstrumentor
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
@@ -27,7 +27,6 @@ _applied_settings: Optional[OTelSettings] = None
 def instrument(app: FastAPI) -> None:
     """Must be called before the app starts serving. No-op until `apply_settings` is called."""
     FastAPIInstrumentor.instrument_app(app)
-    HTTPXClientInstrumentor().instrument()
     HTTPX2ClientInstrumentor().instrument()
     SystemMetricsInstrumentor(config=otel_utils.PROCESS_METRICS_CONFIG).instrument()
 

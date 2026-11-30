@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 from unittest.mock import patch
 
-import httpx
+import httpx2
 import pytest
 import time_machine
 
@@ -23,10 +23,10 @@ from dstack._internal.server.testing.common import get_ssh_key
 from tests._internal.utils.test_ssh import PRIVATE_KEY, PUBLIC_KEY
 
 
-def make_client(nginx_dir: Path, repo: Optional[GatewayProxyRepo] = None) -> httpx.AsyncClient:
+def make_client(nginx_dir: Path, repo: Optional[GatewayProxyRepo] = None) -> httpx2.AsyncClient:
     (nginx_dir / "sites-enabled").mkdir(exist_ok=True)
     app = make_app(repo=repo or GatewayProxyRepo(), nginx=Nginx(nginx_dir=nginx_dir))
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/")
+    return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test/")
 
 
 def register_service_payload(

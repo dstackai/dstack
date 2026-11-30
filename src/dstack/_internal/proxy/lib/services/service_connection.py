@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Dict, Optional
 
-import httpx2 as httpx
+import httpx2
 from httpx2 import AsyncHTTPTransport
 
 from dstack._internal.core.services.ssh.tunnel import (
@@ -36,13 +36,12 @@ REPLICA_DRAIN_POLL_INTERVAL = 1
 REPLICA_DRAIN_TIMEOUT = 300
 
 
-class ServiceClient(httpx.AsyncClient):
+class ServiceClient(httpx2.AsyncClient):
     """
-    The client that the requests to a service share. An httpx2 client, since a request is
-    cancelled when its client disconnects, and httpx then leaves some connections unreleased.
+    The client that the requests to a service share.
     """
 
-    def build_request(self, *args, **kwargs) -> httpx.Request:
+    def build_request(self, *args, **kwargs) -> httpx2.Request:
         self.cookies.clear()  # the client is shared by all users, don't leak cookies
         return super().build_request(*args, **kwargs)
 
@@ -304,7 +303,7 @@ class ServiceConnectionPool:
                 headers={"Host": domain},
                 timeout=service.read_timeout,
                 # Each request in flight holds a connection, and their number is not limited.
-                limits=httpx.Limits(max_connections=None, max_keepalive_connections=20),
+                limits=httpx2.Limits(max_connections=None, max_keepalive_connections=20),
             )
         return client
 
@@ -316,7 +315,7 @@ class ServiceConnectionPool:
 
 async def get_service_replica_client(
     service: Service, repo: BaseProxyRepo, service_conn_pool: ServiceConnectionPool
-) -> httpx.AsyncClient:
+) -> httpx2.AsyncClient:
     """
     `service` must have at least one replica
     """

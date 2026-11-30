@@ -10,7 +10,7 @@ from uuid import UUID
 
 import grpc
 from google.protobuf.json_format import MessageToDict
-from httpx import AsyncClient, RequestError, Response
+from httpx2 import AsyncClient, RequestError, Response
 from pydantic import FailFast, Field, OnErrorOmit, TypeAdapter, ValidationError
 from smg_grpc_proto import (
     sglang_scheduler_pb2,

@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import List, Optional, Sequence
 
-import httpx
+import httpx2
 from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
@@ -860,7 +860,7 @@ async def wait_for_gateway_replica_app(
             async with connection.client() as client:
                 await client.info()
             break
-        except httpx.RequestError as e:
+        except httpx2.RequestError as e:
             logger.debug(
                 "(attempt %s/%s) Gateway replica %s not yet available: %r",
                 attempt + 1,

@@ -219,10 +219,7 @@ gateway = [
     "uvloop>=0.18.0; sys_platform != 'win32' and platform_python_implementation != 'PyPy'",
     "aiorwlock",
     "aiocache",
-    "httpx>=0.28.0",
-    # Gateway authorization and requests to services need the pool cancellation and recovery
-    # fixes in httpx2 (#4338).
-    "httpx2>=2.13.1",
+    "httpx2>=2.16.2",
     "jinja2",
     # Always installed so that OpenTelemetry can be enabled without reinstalling the gateway.
     "opentelemetry-sdk>=1.39.0",
@@ -238,9 +235,7 @@ server = [
     "uvicorn[standard]",
     "aiorwlock",
     "aiocache",
-    "httpx>=0.28.0",
-    # Requests to services need the pool cancellation and recovery fixes in httpx2 (#4338).
-    "httpx2>=2.13.1",
+    "httpx2>=2.16.2",
     "jinja2",
     "watchfiles",
     "sqlalchemy[asyncio]>=2.0.0",
@@ -324,7 +319,7 @@ otel = [
     "opentelemetry-exporter-prometheus>=0.51b0",
     "opentelemetry-instrumentation-fastapi>=0.51b0",
     "opentelemetry-instrumentation-sqlalchemy>=0.51b0",
-    "opentelemetry-instrumentation-httpx>=0.51b0",
+    "opentelemetry-instrumentation-httpx>=0.65b0",
     "opentelemetry-instrumentation-requests>=0.51b0",
     "opentelemetry-instrumentation-system-metrics>=0.51b0",
     "opentelemetry-instrumentation-logging>=0.61b0",

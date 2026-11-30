@@ -1,7 +1,7 @@
 import json
 from typing import Optional, Union
 
-import httpx
+import httpx2
 
 import dstack._internal.utils.docker as docker
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
@@ -32,7 +32,7 @@ class VastAICreateInstanceError(Exception):
 
 class VastAIAPIClient:
     def __init__(self, api_key: str):
-        self.s = httpx.Client(
+        self.s = httpx2.Client(
             base_url="https://console.vast.ai/api/",
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=30,
@@ -124,5 +124,5 @@ class VastAIAPIClient:
         try:
             self.s.get("/v1/instances/").raise_for_status()
             return True
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return False

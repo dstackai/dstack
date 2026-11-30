@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from typing import cast
 
 import httpcore2 as httpcore
-import httpx2 as httpx
+import httpx2
 import pytest
 from httpcore2._async.connection_pool import AsyncPoolRequest
 
@@ -20,7 +20,7 @@ class TestHTTPMultiClient:
         (tmp_path / "server.sock").touch()
         client = HTTPMultiClient(tmp_path)
         cached = next(client._iter_clients_rand())
-        pool = cast(httpx.AsyncHTTPTransport, cached.client._transport)._pool
+        pool = cast(httpx2.AsyncHTTPTransport, cached.client._transport)._pool
         assert isinstance(pool, httpcore.AsyncConnectionPool)
         pool._max_connections = 1
         # Closing the first response assigns a fresh connection to the queued request.
@@ -53,7 +53,7 @@ class TestHTTPMultiClient:
             if failure == "cancel":
                 second.cancel()
             with pytest.raises(
-                asyncio.CancelledError if failure == "cancel" else httpx.RequestError
+                asyncio.CancelledError if failure == "cancel" else httpx2.RequestError
             ):
                 await second
 
@@ -81,18 +81,18 @@ class TestHTTPMultiClient:
         def first(request):
             requests.append("first")
             if outcome == "connect_error":
-                raise httpx.ConnectError("disconnected", request=request)
+                raise httpx2.ConnectError("disconnected", request=request)
             if outcome == "timeout":
-                raise httpx.PoolTimeout("busy", request=request)
-            return httpx.Response(403)
+                raise httpx2.PoolTimeout("busy", request=request)
+            return httpx2.Response(403)
 
         def second(request):
             requests.append("second")
-            return httpx.Response(200)
+            return httpx2.Response(200)
 
         for info, handler in zip(cached, (first, second)):
             await info.client.aclose()
-            info.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            info.client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
         try:
             response = await client.post("/api/projects/test/get")
             assert response.status_code == (403 if outcome == "forbidden" else 200)

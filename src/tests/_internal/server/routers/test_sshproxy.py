@@ -2,7 +2,7 @@ import os
 from typing import Optional
 
 import pytest
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from pytest_unordered import unordered
 from sqlalchemy.ext.asyncio import AsyncSession
 

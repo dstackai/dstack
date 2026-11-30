@@ -1,7 +1,7 @@
 from typing import AsyncGenerator, AsyncIterator, Optional
 
 import fastapi
-import httpx2 as httpx
+import httpx2
 from fastapi import status
 from starlette.requests import ClientDisconnect
 
@@ -60,11 +60,11 @@ async def proxy(
 
     try:
         upstream_response = await client.send(upstream_request, stream=True)
-    except httpx.RequestError as e:
+    except httpx2.RequestError as e:
         logger.debug(
             "Error requesting %s %s: %r", upstream_request.method, upstream_request.url, e
         )
-        if isinstance(e, httpx.TimeoutException):
+        if isinstance(e, httpx2.TimeoutException):
             raise ProxyError("Timed out requesting upstream", status.HTTP_504_GATEWAY_TIMEOUT)
         raise ProxyError("Error requesting upstream", status.HTTP_502_BAD_GATEWAY)
 
@@ -85,26 +85,26 @@ def _is_whitelisted_path(path: str, whitelisted_paths: tuple[str, ...]) -> bool:
     return False
 
 
-def clean_response_headers(headers: httpx.Headers) -> httpx.Headers:
-    headers = httpx.Headers(headers)  # copy
+def clean_response_headers(headers: httpx2.Headers) -> httpx2.Headers:
+    headers = httpx2.Headers(headers)  # copy
     for header in UVICORN_AUTOMATIC_HEADERS:
         if header in headers:
             del headers[header]
     return headers
 
 
-async def stream_response(response: httpx.Response) -> AsyncGenerator[bytes, None]:
+async def stream_response(response: httpx2.Response) -> AsyncGenerator[bytes, None]:
     try:
         async for chunk in response.aiter_raw():
             yield chunk
-    except httpx.RequestError as e:
+    except httpx2.RequestError as e:
         logger.debug(
             "Error streaming response %s %s: %r", response.request.method, response.request.url, e
         )
 
     try:
         await response.aclose()
-    except httpx.RequestError as e:
+    except httpx2.RequestError as e:
         logger.debug(
             "Error closing response %s %s: %r",
             response.request.method,
@@ -114,9 +114,9 @@ async def stream_response(response: httpx.Response) -> AsyncGenerator[bytes, Non
 
 
 async def build_upstream_request(
-    downstream_request: fastapi.Request, path: str, client: httpx.AsyncClient
-) -> httpx.Request:
-    url = httpx.URL(path=path, query=downstream_request.url.query.encode("utf-8"))
+    downstream_request: fastapi.Request, path: str, client: httpx2.AsyncClient
+) -> httpx2.Request:
+    url = httpx2.URL(path=path, query=downstream_request.url.query.encode("utf-8"))
     request_stream = await FastAPIToHttpxRequestStreamAdaptor(
         downstream_request.stream(), downstream_request.url
     ).get_stream()
@@ -131,8 +131,8 @@ async def build_upstream_request(
 class FastAPIToHttpxRequestStreamAdaptor:
     """
     If a FastAPI request has no body, its stream consists of empty byte sequences (b"").
-    This adaptor detects such streams and replaces them with None, otherwise httpx will
-    considers them actual request bodies, which can lead to unexpected behavior.
+    This adaptor detects such streams and replaces them with None, otherwise httpx2 will
+    consider them actual request bodies, which can lead to unexpected behavior.
     """
 
     def __init__(self, stream: AsyncIterator[bytes], url: fastapi.datastructures.URL) -> None:
