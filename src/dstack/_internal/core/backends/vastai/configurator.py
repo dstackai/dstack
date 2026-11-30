@@ -1,6 +1,8 @@
 import json
 from contextlib import closing
 
+import httpx2
+
 from dstack._internal.core.backends.base.configurator import (
     BackendRecord,
     Configurator,
@@ -15,6 +17,7 @@ from dstack._internal.core.backends.vastai.models import (
     VastAICreds,
     VastAIStoredConfig,
 )
+from dstack._internal.core.errors import ServerClientError
 from dstack._internal.core.models.backends.base import (
     BackendType,
 )
@@ -70,6 +73,9 @@ class VastAIConfigurator(
 
     def _validate_vastai_creds(self, api_key: str):
         with closing(api_client.VastAIAPIClient(api_key=api_key)) as client:
-            is_valid = client.auth_test()
+            try:
+                is_valid = client.auth_test()
+            except httpx2.HTTPError as e:
+                raise ServerClientError(f"Failed to validate Vast.ai credentials: {e!r}") from e
         if not is_valid:
             raise_invalid_credentials_error(fields=[["creds", "api_key"]])
