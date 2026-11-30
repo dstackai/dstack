@@ -327,7 +327,9 @@ class TestPresetsAPIClient:
         # Framed values are read across chunk boundaries, so a chunk size that
         # splits every frame is what proves the reader, not the framing.
         chunks = [stream[i : i + 3] for i in range(0, len(stream), 3)]
-        client, calls = self._client(SimpleNamespace(iter_bytes=lambda chunk_size: iter(chunks)))
+        response = SimpleNamespace(iter_bytes=lambda chunk_size: iter(chunks), closed=False)
+        response.close = lambda: setattr(response, "closed", True)
+        client, calls = self._client(response)
 
         got = list(client.get_files("main", "qwen38"))
 
@@ -335,6 +337,7 @@ class TestPresetsAPIClient:
         assert call.path == "/api/project/main/presets/get_files"
         assert call.kwargs["stream"] is True
         assert got == [("patch/a.txt", b"tar-a"), ("run.sh", b"tar-b")]
+        assert response.closed
 
 
 class TestPushPresetToRegistry:
