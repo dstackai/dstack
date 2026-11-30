@@ -34,6 +34,7 @@ from dstack._internal.server.routers import (
     gpus,
     imports,
     instances,
+    jobs,
     logs,
     metrics,
     projects,
@@ -270,6 +271,7 @@ def register_routes(app: FastAPI, statics_package: Optional[str] = "dstack._inte
     app.include_router(repos.router)
     app.include_router(runs.root_router)
     app.include_router(runs.project_router)
+    app.include_router(jobs.project_router)
     app.include_router(gpus.project_router)
     app.include_router(metrics.router)
     app.include_router(logs.router)

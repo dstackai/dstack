@@ -22,15 +22,7 @@ import {
     getJobTerminationReason,
 } from './helpers';
 
-export const useColumnsDefinitions = ({
-    projectName,
-    runId,
-    runPriority,
-}: {
-    projectName: string;
-    runId: string;
-    runPriority?: number | null;
-}) => {
+export const useColumnsDefinitions = ({ projectName, runPriority }: { projectName: string; runPriority?: number | null }) => {
     const { t } = useTranslation();
 
     const columns = [
@@ -39,7 +31,10 @@ export const useColumnsDefinitions = ({
             header: t('projects.run.job_name'),
             cell: (item: IJob) => (
                 <NavigateLink
-                    href={ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.FORMAT(projectName, runId, item.job_spec.job_name)}
+                    href={ROUTES.PROJECT.DETAILS.JOBS.DETAILS.FORMAT(
+                        projectName,
+                        item.job_submissions[item.job_submissions.length - 1]?.id ?? '',
+                    )}
                 >
                     {item.job_spec.job_name}
                 </NavigateLink>

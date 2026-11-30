@@ -197,6 +197,7 @@ declare type TJobMetricsRequestParams = {
     run_id: string;
     replica_num?: number;
     job_num: number;
+    job_submission_id?: string;
     limit?: number;
     after?: string;
     before?: string;
@@ -328,6 +329,17 @@ declare interface IJob {
     job_spec: IJobSpec;
     job_submissions: IJobSubmission[];
     job_connection_info?: IJobConnectionInfo | null;
+}
+
+declare type TGetJobRequestParams = {
+    project_name: IProject['project_name'];
+    id: IJobSubmission['id'];
+};
+
+declare interface IGetJobResponse {
+    run_id: IRun['id'];
+    run_name: string;
+    job: IJob;
 }
 
 declare interface ISchedule {

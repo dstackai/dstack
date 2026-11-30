@@ -45,6 +45,8 @@ import {
     RunDetails,
     RunDetailsPage,
     RunList,
+    RunLogs,
+    RunMetrics,
 } from 'pages/Runs';
 import { RunInspect } from 'pages/Runs/Details/Inspect';
 import { JobDetailsPage } from 'pages/Runs/Details/Jobs/Details';
@@ -166,11 +168,11 @@ export const router = createBrowserRouter([
                     },
                     {
                         path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.METRICS.TEMPLATE,
-                        element: <JobMetrics />,
+                        element: <RunMetrics />,
                     },
                     {
                         path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.LOGS.TEMPLATE,
-                        element: <JobLogs />,
+                        element: <RunLogs />,
                     },
                     {
                         path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.EVENTS.TEMPLATE,
@@ -183,7 +185,7 @@ export const router = createBrowserRouter([
                 ],
             },
             {
-                path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.TEMPLATE,
+                path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.TEMPLATE,
                 element: <JobDetailsPage />,
                 children: [
                     {
@@ -191,15 +193,15 @@ export const router = createBrowserRouter([
                         element: <JobDetails />,
                     },
                     {
-                        path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.METRICS.TEMPLATE,
+                        path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.METRICS.TEMPLATE,
                         element: <JobMetrics />,
                     },
                     {
-                        path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.LOGS.TEMPLATE,
+                        path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.LOGS.TEMPLATE,
                         element: <JobLogs />,
                     },
                     {
-                        path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.EVENTS.TEMPLATE,
+                        path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.EVENTS.TEMPLATE,
                         element: <JobEvents />,
                     },
                 ],

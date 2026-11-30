@@ -33,6 +33,29 @@ export const ROUTES = {
                 FORMAT: (projectName: string) => buildRoute(ROUTES.PROJECT.DETAILS.EVENTS.TEMPLATE, { projectName }),
             },
 
+            JOBS: {
+                DETAILS: {
+                    TEMPLATE: `/projects/:projectName/jobs/:jobSubmissionId`,
+                    FORMAT: (projectName: string, jobSubmissionId: string) =>
+                        buildRoute(ROUTES.PROJECT.DETAILS.JOBS.DETAILS.TEMPLATE, { projectName, jobSubmissionId }),
+                    METRICS: {
+                        TEMPLATE: `/projects/:projectName/jobs/:jobSubmissionId/metrics`,
+                        FORMAT: (projectName: string, jobSubmissionId: string) =>
+                            buildRoute(ROUTES.PROJECT.DETAILS.JOBS.DETAILS.METRICS.TEMPLATE, { projectName, jobSubmissionId }),
+                    },
+                    LOGS: {
+                        TEMPLATE: `/projects/:projectName/jobs/:jobSubmissionId/logs`,
+                        FORMAT: (projectName: string, jobSubmissionId: string) =>
+                            buildRoute(ROUTES.PROJECT.DETAILS.JOBS.DETAILS.LOGS.TEMPLATE, { projectName, jobSubmissionId }),
+                    },
+                    EVENTS: {
+                        TEMPLATE: `/projects/:projectName/jobs/:jobSubmissionId/events`,
+                        FORMAT: (projectName: string, jobSubmissionId: string) =>
+                            buildRoute(ROUTES.PROJECT.DETAILS.JOBS.DETAILS.EVENTS.TEMPLATE, { projectName, jobSubmissionId }),
+                    },
+                },
+            },
+
             RUNS: {
                 DETAILS: {
                     TEMPLATE: `/projects/:projectName/runs/:runId`,
@@ -57,44 +80,6 @@ export const ROUTES = {
                         TEMPLATE: `/projects/:projectName/runs/:runId/inspect`,
                         FORMAT: (projectName: string, runId: string) =>
                             buildRoute(ROUTES.PROJECT.DETAILS.RUNS.DETAILS.INSPECT.TEMPLATE, { projectName, runId }),
-                    },
-                    JOBS: {
-                        DETAILS: {
-                            TEMPLATE: `/projects/:projectName/runs/:runId/jobs/:jobName`,
-                            FORMAT: (projectName: string, runId: string, jobName: string) =>
-                                buildRoute(ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.TEMPLATE, {
-                                    projectName,
-                                    runId,
-                                    jobName,
-                                }),
-                            METRICS: {
-                                TEMPLATE: `/projects/:projectName/runs/:runId/jobs/:jobName/metrics`,
-                                FORMAT: (projectName: string, runId: string, jobName: string) =>
-                                    buildRoute(ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.METRICS.TEMPLATE, {
-                                        projectName,
-                                        runId,
-                                        jobName,
-                                    }),
-                            },
-                            LOGS: {
-                                TEMPLATE: `/projects/:projectName/runs/:runId/jobs/:jobName/logs`,
-                                FORMAT: (projectName: string, runId: string, jobName: string) =>
-                                    buildRoute(ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.LOGS.TEMPLATE, {
-                                        projectName,
-                                        runId,
-                                        jobName,
-                                    }),
-                            },
-                            EVENTS: {
-                                TEMPLATE: `/projects/:projectName/runs/:runId/jobs/:jobName/events`,
-                                FORMAT: (projectName: string, runId: string, jobName: string) =>
-                                    buildRoute(ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.EVENTS.TEMPLATE, {
-                                        projectName,
-                                        runId,
-                                        jobName,
-                                    }),
-                            },
-                        },
                     },
                 },
             },

@@ -1,13 +1,14 @@
 import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Outlet, useParams } from 'react-router-dom';
+import { Outlet } from 'react-router-dom';
 
 import { ContentLayout, DetailsHeader, Tabs } from 'components';
 
 import { useBreadcrumbs } from 'hooks';
 import { riseRouterException } from 'libs';
 import { ROUTES } from 'routes';
-import { useGetRunQuery } from 'services/run';
+
+import { useJobSubmissionData } from './hooks';
 
 import styles from './styles.module.scss';
 
@@ -20,23 +21,17 @@ enum CodeTab {
 
 export const JobDetailsPage: React.FC = () => {
     const { t } = useTranslation();
-    const params = useParams();
-    const paramProjectName = params.projectName ?? '';
-    const paramRunId = params.runId ?? '';
-    const paramJobName = params.jobName ?? '';
-
-    const { data: runData, error: runError } = useGetRunQuery({
-        project_name: paramProjectName,
-        id: paramRunId,
-    });
+    const { projectName, jobSubmissionId, data, error } = useJobSubmissionData();
+    const jobName = data?.job.job_spec.job_name ?? '';
+    const runUrl = ROUTES.PROJECT.DETAILS.RUNS.DETAILS.FORMAT(projectName, data?.run_id ?? '');
 
     useEffect(() => {
         // eslint-disable-next-line @typescript-eslint/ban-ts-comment
         // @ts-ignore
-        if (runError?.status === 404) {
+        if (error?.status === 404) {
             riseRouterException();
         }
-    }, [runError]);
+    }, [error]);
 
     useBreadcrumbs([
         {
@@ -44,68 +39,52 @@ export const JobDetailsPage: React.FC = () => {
             href: ROUTES.PROJECT.LIST,
         },
         {
-            text: paramProjectName,
-            href: ROUTES.PROJECT.DETAILS.FORMAT(paramProjectName),
+            text: projectName,
+            href: ROUTES.PROJECT.DETAILS.FORMAT(projectName),
         },
         {
             text: t('projects.runs'),
             href: ROUTES.RUNS.LIST,
         },
         {
-            text: runData?.run_spec.run_name ?? '',
-            href: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.FORMAT(paramProjectName, paramRunId),
+            text: data?.run_name ?? '',
+            href: runUrl,
         },
         {
             text: t('projects.run.jobs'),
-            href: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.FORMAT(paramProjectName, paramRunId),
+            href: runUrl,
         },
         {
-            text: paramJobName,
-            href: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.FORMAT(paramProjectName, paramRunId, paramJobName),
+            text: jobName,
+            href: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.FORMAT(projectName, jobSubmissionId),
         },
     ]);
 
     return (
         <div className={styles.page}>
-            <ContentLayout header={<DetailsHeader title={paramJobName} />}>
+            <ContentLayout header={<DetailsHeader title={jobName} />}>
                 <Tabs
                     withNavigation
                     tabs={[
                         {
                             label: 'Details',
                             id: CodeTab.Details,
-                            href: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.FORMAT(
-                                paramProjectName,
-                                paramRunId,
-                                paramJobName,
-                            ),
+                            href: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.FORMAT(projectName, jobSubmissionId),
                         },
                         {
                             label: 'Logs',
                             id: CodeTab.Logs,
-                            href: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.LOGS.FORMAT(
-                                paramProjectName,
-                                paramRunId,
-                                paramJobName,
-                            ),
+                            href: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.LOGS.FORMAT(projectName, jobSubmissionId),
                         },
                         {
                             label: 'Metrics',
                             id: CodeTab.Metrics,
-                            href: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.METRICS.FORMAT(
-                                paramProjectName,
-                                paramRunId,
-                                paramJobName,
-                            ),
+                            href: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.METRICS.FORMAT(projectName, jobSubmissionId),
                         },
                         {
                             label: 'Events',
                             id: CodeTab.Events,
-                            href: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.EVENTS.FORMAT(
-                                paramProjectName,
-                                paramRunId,
-                                paramJobName,
-                            ),
+                            href: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.EVENTS.FORMAT(projectName, jobSubmissionId),
                         },
                     ]}
                 />

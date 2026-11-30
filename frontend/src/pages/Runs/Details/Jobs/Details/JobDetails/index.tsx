@@ -1,11 +1,9 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { useParams } from 'react-router-dom';
 
 import { Box, ColumnLayout, Container, Header, Loader, StatusIndicator } from 'components';
 
 import { getStatusIconType } from 'libs/run';
-import { useGetRunQuery } from 'services/run';
 
 import {
     getJobError,
@@ -21,28 +19,16 @@ import {
     getJobSubmittedAt,
     getJobTerminationReason,
 } from '../../List/helpers';
+import { useJobSubmissionData } from '../hooks';
 
 import styles from './styles.module.scss';
 
 export const JobDetails = () => {
     const { t } = useTranslation();
-    const params = useParams();
-    const paramProjectName = params.projectName ?? '';
-    const paramRunId = params.runId ?? '';
-    const paramJobName = params.jobName ?? '';
+    const { data, isLoading } = useJobSubmissionData();
+    const jobData = data?.job;
 
-    const { data: runData, isLoading: isLoadingRun } = useGetRunQuery({
-        project_name: paramProjectName,
-        id: paramRunId,
-    });
-
-    const jobData = useMemo<IJob | null>(() => {
-        if (!runData) return null;
-
-        return runData.jobs.find((job) => job.job_spec.job_name === paramJobName) ?? null;
-    }, [runData]);
-
-    if (isLoadingRun)
+    if (isLoading)
         return (
             <Container>
                 <Loader />
