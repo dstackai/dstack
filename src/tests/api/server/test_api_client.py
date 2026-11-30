@@ -22,7 +22,7 @@ class TestAPIClient:
         assert request.headers["Authorization"] == "Bearer token"
         assert request.headers["Content-Type"] == "application/json"
         assert request.content == b"{}"
-        assert request.timeout == {"connect": 15, "read": 600, "write": 600, "pool": 600}
+        assert request.timeout == {"connect": 15, "read": 60, "write": 60, "pool": 60}
 
     def test_sends_requests_over_unix_socket(self, http_mock: HTTPMock):
         http_mock.post("http://localhost/prefix/api/users/get_my_user", json={})

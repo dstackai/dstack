@@ -38,8 +38,7 @@ from dstack.api.server._volumes import VolumesAPIClient
 
 _MAX_RETRIES = 3
 _RETRY_INTERVAL = 1
-# Some requests take long, e.g. applying a plan.
-_TIMEOUT = httpx2.Timeout(600, connect=15)
+_TIMEOUT = httpx2.Timeout(60, connect=15)
 
 
 class APIClient:
