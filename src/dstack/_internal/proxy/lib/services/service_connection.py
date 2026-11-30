@@ -19,6 +19,7 @@ from dstack._internal.proxy.lib.errors import UnexpectedProxyError
 from dstack._internal.proxy.lib.models import Project, Replica, Service
 from dstack._internal.proxy.lib.repo import BaseProxyRepo
 from dstack._internal.utils.common import get_or_error, run_async
+from dstack._internal.utils.http import AsyncHTTPClient
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import FileContent
 
@@ -36,7 +37,7 @@ REPLICA_DRAIN_POLL_INTERVAL = 1
 REPLICA_DRAIN_TIMEOUT = 300
 
 
-class ServiceClient(httpx2.AsyncClient):
+class ServiceClient(AsyncHTTPClient):
     """
     The client that the requests to a service share.
     """

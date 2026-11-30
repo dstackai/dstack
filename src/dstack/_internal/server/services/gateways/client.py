@@ -28,6 +28,7 @@ from dstack._internal.proxy.gateway.schemas.registry import (
 from dstack._internal.proxy.gateway.schemas.services import ServiceListItem, ServiceListResponse
 from dstack._internal.proxy.gateway.schemas.state import StateSummaryResponse
 from dstack._internal.proxy.gateway.schemas.stats import ServiceStats
+from dstack._internal.utils.http import AsyncHTTPClient
 
 
 class GatewayClient:
@@ -321,7 +322,7 @@ def gateway_error(data: dict) -> GatewayError:
     return GatewayError(msg=data["detail"])
 
 
-class AsyncClientWrapper(httpx2.AsyncClient):
+class AsyncClientWrapper(AsyncHTTPClient):
     def __del__(self):
         try:
             asyncio.get_running_loop().create_task(self.aclose())

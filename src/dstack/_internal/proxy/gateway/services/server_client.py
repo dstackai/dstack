@@ -7,6 +7,8 @@ from typing import Container, Dict, Generator, List
 
 import httpx2
 
+from dstack._internal.utils.http import AsyncHTTPClient
+
 logger = logging.getLogger(__name__)
 BASE_URL = "http://dstack/"  # any hostname will work
 
@@ -26,7 +28,7 @@ class CachedClientInfo:
         return self.connect_errors[-1] - self.connect_errors[0] >= datetime.timedelta(minutes=2)
 
 
-class HTTPMultiClient(httpx2.AsyncClient):
+class HTTPMultiClient(AsyncHTTPClient):
     """Gateway HTTP client for uncached project-access checks against dstack-server.
 
     GatewayProxyAuthProvider uses this client and owns authorization decisions and
@@ -85,7 +87,7 @@ class HTTPMultiClient(httpx2.AsyncClient):
 
     @staticmethod
     def _make_client(socket: Path) -> CachedClientInfo:
-        client = httpx2.AsyncClient(
+        client = AsyncHTTPClient(
             transport=httpx2.AsyncHTTPTransport(uds=str(socket.absolute())),
             base_url=BASE_URL,
         )
