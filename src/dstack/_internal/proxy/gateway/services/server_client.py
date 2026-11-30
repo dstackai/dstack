@@ -102,7 +102,12 @@ class HTTPMultiClient(AsyncHTTPClient):
         )
 
     async def _evict_clients(self, stems_to_keep: Container[str]) -> None:
-        evicted = [stem for stem in self._clients_cache if stem not in stems_to_keep]
-        for stem in evicted:
+        # Remove all evicted clients before awaiting, so that concurrent calls don't race.
+        evicted = [
+            self._clients_cache.pop(stem)
+            for stem in list(self._clients_cache)
+            if stem not in stems_to_keep
+        ]
+        for info in evicted:
             # The socket is gone, so requests in flight through this client fail anyway.
-            await self._clients_cache.pop(stem).client.aclose()
+            await info.client.aclose()

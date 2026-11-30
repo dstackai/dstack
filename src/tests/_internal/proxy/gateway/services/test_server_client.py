@@ -151,3 +151,27 @@ class TestHTTPMultiClientEviction:
         assert not kept.client.is_closed
         await client.aclose()
         assert kept.client.is_closed
+
+    @pytest.mark.asyncio
+    async def test_concurrent_evictions_do_not_conflict(self, tmp_path, monkeypatch):
+        client = HTTPMultiClient(tmp_path)
+        for name in ("a.sock", "b.sock"):
+            info = client._get_client(tmp_path / name)
+            monkeypatch.setattr(info.client, "aclose", _yielding_aclose(info.client.aclose))
+
+        await asyncio.gather(
+            client._evict_clients(stems_to_keep=()),
+            client._evict_clients(stems_to_keep=()),
+        )
+
+        assert client._clients_cache == {}
+        await client.aclose()
+
+
+def _yielding_aclose(aclose):
+    async def wrapper() -> None:
+        # Closing open connections suspends, letting other coroutines run in between.
+        await asyncio.sleep(0)
+        await aclose()
+
+    return wrapper
