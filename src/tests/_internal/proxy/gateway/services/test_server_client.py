@@ -167,6 +167,39 @@ class TestHTTPMultiClientEviction:
         assert client._clients_cache == {}
         await client.aclose()
 
+    @pytest.mark.asyncio
+    async def test_defers_closing_evicted_client_until_request_completes(self, tmp_path):
+        (tmp_path / "a.sock").touch()
+        client = HTTPMultiClient(tmp_path)
+        info = client._get_client(tmp_path / "a.sock")
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def handler(request):
+            started.set()
+            await release.wait()
+            return httpx2.Response(200)
+
+        await info.client.aclose()
+        info.client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+        request = asyncio.create_task(client.post("/api/projects/test/get"))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1)
+            (tmp_path / "a.sock").unlink()
+            await client._evict_clients(stems_to_keep=())
+            assert not info.client.is_closed
+
+            release.set()
+            response = await request
+
+            assert response.status_code == 200
+            assert info.client.is_closed
+        finally:
+            release.set()
+            await asyncio.gather(request, return_exceptions=True)
+            await info.client.aclose()
+            await client.aclose()
+
 
 def _yielding_aclose(aclose):
     async def wrapper() -> None:

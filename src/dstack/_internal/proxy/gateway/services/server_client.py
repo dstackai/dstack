@@ -21,6 +21,9 @@ class CachedClientInfo:
     client: httpx2.AsyncClient
     socket: Path
     connect_errors: List[datetime.datetime] = field(default_factory=lambda: [])
+    requests_in_flight: int = 0
+    evicted: bool = False
+    """Set once removed from the cache. The client is closed when no requests are in flight."""
 
     def seems_disconnected(self) -> bool:
         # Only ConnectError is recorded; a returned HTTP response clears this history.
@@ -53,6 +56,7 @@ class HTTPMultiClient(AsyncHTTPClient):
         # Try another replica after request errors; HTTP error responses are returned.
         for socket in sockets:
             client = self._get_client(socket)
+            client.requests_in_flight += 1
             try:
                 resp = await client.client.send(request, *args, **kwargs)
                 client.connect_errors = []
@@ -68,6 +72,9 @@ class HTTPMultiClient(AsyncHTTPClient):
             except httpx2.RequestError as e:
                 errors.append(e)
                 logger.warning("Request failed with socket %s: %r", client.socket, e)
+            finally:
+                client.requests_in_flight -= 1
+                await self._close_client_if_unused(client)
 
         msg = f"Cannot request {request.url.path}: "
         if not sockets:
@@ -109,5 +116,12 @@ class HTTPMultiClient(AsyncHTTPClient):
             if stem not in stems_to_keep
         ]
         for info in evicted:
-            # The socket is gone, so requests in flight through this client fail anyway.
+            info.evicted = True
+            await self._close_client_if_unused(info)
+
+    @staticmethod
+    async def _close_client_if_unused(info: CachedClientInfo) -> None:
+        # Closing a client under an in-flight request can fail that request with an error
+        # other than httpx2.RequestError, which would bypass failover to other replicas.
+        if info.evicted and info.requests_in_flight == 0:
             await info.client.aclose()
