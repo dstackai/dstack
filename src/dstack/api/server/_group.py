@@ -1,7 +1,7 @@
 from logging import Logger
 from typing import Optional, Protocol, Union
 
-import requests
+import httpx2
 
 
 class APIRequest(Protocol):
@@ -11,8 +11,9 @@ class APIRequest(Protocol):
         body: Optional[Union[str, bytes]] = None,
         raise_for_status: bool = True,
         method: str = "POST",
+        stream: bool = False,
         **kwargs,
-    ) -> requests.Response: ...
+    ) -> httpx2.Response: ...
 
 
 class APIClientGroup:

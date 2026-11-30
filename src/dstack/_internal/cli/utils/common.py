@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-import requests
+import httpx2
 from rich.console import Console
 from rich.file_proxy import FileProxy
 from rich.prompt import Confirm
@@ -18,6 +18,7 @@ from dstack._internal.core.errors import CLIError, DstackError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.instances import InstanceAvailability
 from dstack._internal.utils.common import get_dstack_dir, parse_since
+from dstack._internal.utils.http import HTTPClient
 
 _colors = {
     "secondary": "grey58",
@@ -173,14 +174,11 @@ def resolve_url(url: str, timeout: float = 5.0) -> str:
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "http://" + url
     try:
-        response = requests.get(
-            url,
-            allow_redirects=True,
-            timeout=timeout,
-        )
-    except requests.exceptions.ConnectionError as e:
+        with HTTPClient(timeout=timeout, follow_redirects=True) as client:
+            response = client.get(url)
+    except (httpx2.ConnectError, httpx2.ConnectTimeout) as e:
         raise ValueError(f"Failed to resolve url {url}") from e
-    return response.url
+    return str(response.url)
 
 
 def format_entity_reference(name: str, project: str, current_project: str) -> str:

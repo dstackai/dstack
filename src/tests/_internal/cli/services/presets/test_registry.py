@@ -1,5 +1,4 @@
 import io
-import json
 import logging
 import tarfile
 from datetime import datetime
@@ -9,7 +8,6 @@ from typing import Optional, cast
 from uuid import uuid4
 
 import pytest
-import requests
 import yaml
 
 from dstack._internal.cli.models.presets import PulledPreset
@@ -329,7 +327,7 @@ class TestPresetsAPIClient:
         # Framed values are read across chunk boundaries, so a chunk size that
         # splits every frame is what proves the reader, not the framing.
         chunks = [stream[i : i + 3] for i in range(0, len(stream), 3)]
-        client, calls = self._client(SimpleNamespace(iter_content=lambda chunk_size: iter(chunks)))
+        client, calls = self._client(SimpleNamespace(iter_bytes=lambda chunk_size: iter(chunks)))
 
         got = list(client.get_files("main", "qwen38"))
 
@@ -466,7 +464,9 @@ class TestPullPresetFromRegistry:
         ],
         ids=["no-config", "local-default"],
     )
-    def test_pulls_from_sky_without_registry_credentials(self, tmp_path, monkeypatch, projects):
+    def test_pulls_from_sky_without_registry_credentials(
+        self, tmp_path, monkeypatch, http_mock, projects
+    ):
         base_url = registry_module.SKY_BASE_URL
         dstack_dir = tmp_path / ".dstack"
         dstack_dir.mkdir()
@@ -479,8 +479,6 @@ class TestPullPresetFromRegistry:
         monkeypatch.setenv("DSTACK_SERVER_URL", "http://local-server")
         monkeypatch.setenv("DSTACK_PROJECT", "local")
         monkeypatch.setenv("DSTACK_TOKEN", "local-environment-token")
-        # Request preparation must not read the developer's own netrc credentials.
-        monkeypatch.setenv("NETRC", str(tmp_path / "no-netrc"))
         remote = _registry_preset(
             file_archives=[FileArchiveMapping(id=uuid4(), path="/app/a.txt")],
             file_mappings=[FilePathMapping(local_path="patch/a.txt", path="/app/a.txt")],
@@ -491,32 +489,21 @@ class TestPullPresetFromRegistry:
         stream = (
             len(file_path).to_bytes(4, "big") + file_path + len(blob).to_bytes(8, "big") + blob
         )
-        requests_sent = []
-
-        def send(session, request, **kwargs):
-            # Inspect fully prepared requests, after session headers/environment
-            # handling, while keeping both real API calls off the network.
-            requests_sent.append(request)
-            assert request.method == "POST"
-            assert request.headers.get("Authorization") is None
-            response = requests.Response()
-            response.status_code = 200
-            response.request = request
-            if request.url == f"{base_url}/api/project/dstack/presets/get":
-                assert json.loads(request.body) == {"name_or_id": "qwen38"}
-                response.raw = io.BytesIO(remote.model_dump_json().encode())
-            else:
-                assert request.url == f"{base_url}/api/project/dstack/presets/get_files"
-                assert json.loads(request.body) == {"name_or_id": str(remote.id)}
-                response.raw = io.BytesIO(stream)
-            return response
-
-        monkeypatch.setattr(requests.Session, "send", send)
+        get_url = f"{base_url}/api/project/dstack/presets/get"
+        get_files_url = f"{base_url}/api/project/dstack/presets/get_files"
+        http_mock.post(get_url, content=remote.model_dump_json().encode())
+        http_mock.post(get_files_url, content=stream)
         store = PresetStore(tmp_path / "presets")
 
         pull_preset_from_registry(store, "dstack/qwen38")
 
-        assert len(requests_sent) == 2
+        get_request, get_files_request = http_mock.request_history
+        assert str(get_request.url) == get_url
+        assert get_request.json() == {"name_or_id": "qwen38"}
+        assert str(get_files_request.url) == get_files_url
+        assert get_files_request.json() == {"name_or_id": str(remote.id)}
+        assert get_request.headers.get("Authorization") is None
+        assert get_files_request.headers.get("Authorization") is None
         pulled = get_or_error(store.get(str(remote.id)))
         assert pulled.name == "dstack/qwen38"
         assert Path(pulled.service.files[0].local_path).read_text() == "public preset file"

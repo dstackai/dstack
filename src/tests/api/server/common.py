@@ -1,8 +1,7 @@
-import json
 from dataclasses import dataclass, field
 from typing import Any, Optional, Union
 
-import requests
+import httpx2
 
 
 @dataclass
@@ -18,12 +17,10 @@ class RequestRecorder:
         body: Optional[Union[str, bytes]] = None,
         raise_for_status: bool = True,
         method: str = "POST",
+        stream: bool = False,
         **kwargs,
-    ) -> requests.Response:
+    ) -> httpx2.Response:
         self.last_path = path
         self.last_body = body
         self.last_kwargs = kwargs
-        resp = requests.Response()
-        resp.status_code = 200
-        resp._content = json.dumps(self.payload).encode("utf-8")
-        return resp
+        return httpx2.Response(200, json=self.payload)
