@@ -88,13 +88,12 @@ class TestAPIClient:
         assert exc_info.value.__cause__ is exc
         assert http_mock.call_count == 1
 
-    def test_raises_client_error_for_url_without_scheme(self, http_mock: HTTPMock):
+    def test_raises_client_error_for_url_without_scheme(self):
+        # Without http_mock: httpx2's transport rejects the URL before any network access.
         client = APIClient("localhost:3000")
 
-        with pytest.raises(ClientError, match="Failed to request"):
+        with pytest.raises(ClientError, match="UnsupportedProtocol"):
             client._request("/api/users/get_my_user")
-
-        assert not http_mock.called
 
     def test_maps_error_statuses(self, http_mock: HTTPMock):
         http_mock.post("https://server.test/api/missing", status_code=404)
