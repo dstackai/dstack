@@ -14,6 +14,7 @@ from dstack._internal.server.testing.conf import (  # noqa: F401
 from dstack._internal.settings import FeatureFlags
 from dstack._internal.utils import crypto
 from dstack._internal.utils import ssh as ssh_utils
+from tests.http_mock import HTTPMock
 
 
 def pytest_configure(config):
@@ -113,3 +114,11 @@ def disable_feature_flags():
             if not isinstance(value, bool):
                 raise RuntimeError(f"FeatureFlags.{name}: only bool values are supported")
             setattr(FeatureFlags, name, False)
+
+
+@pytest.fixture
+def http_mock(monkeypatch: pytest.MonkeyPatch) -> HTTPMock:
+    """Mocks the responses of httpx2 clients. See `HTTPMock`."""
+    mock = HTTPMock()
+    mock.install(monkeypatch)
+    return mock
