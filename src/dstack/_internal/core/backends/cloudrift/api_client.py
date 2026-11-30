@@ -1,4 +1,3 @@
-import json
 import os
 import re
 from typing import Any, Dict, List, Mapping, Optional, Union
@@ -220,7 +219,7 @@ class RiftClient:
                         response_json["version"],
                     )
                 return response_json["data"]
-            except json.JSONDecodeError:
+            except ValueError:  # JSONDecodeError or UnicodeDecodeError
                 return response
         except httpx2.HTTPStatusError as e:
             if e.response.status_code in (

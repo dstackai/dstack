@@ -66,6 +66,17 @@ class TestRiftClient:
         with pytest.raises(BackendInvalidCredentialsError, match="invalid key"):
             RiftClient("test-key")._make_request("auth/me")
 
+    @pytest.mark.parametrize(
+        "content", [b"not json", "<html>caf\xe9</html>".encode("latin-1")], ids=["text", "latin-1"]
+    )
+    def test_returns_non_json_response(self, http_mock, content):
+        http_mock.post(f"{API_ROOT}/auth/me", content=content)
+
+        response = RiftClient("key")._make_request("auth/me")
+
+        assert isinstance(response, httpx2.Response)
+        assert response.content == content
+
     def test_preserves_http_errors(self, http_mock):
         http_mock.post(f"{API_ROOT}/recipes/list", status_code=400, text="unsupported version")
 
