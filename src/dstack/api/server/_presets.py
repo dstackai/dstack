@@ -52,6 +52,8 @@ def _iter_chunks(resp: httpx2.Response) -> Iterator[bytes]:
         yield from resp.iter_bytes(chunk_size=_STREAM_CHUNK_SIZE)
     except httpx2.RequestError as e:
         raise ClientError(f"Failed to read preset files: {e!r}") from e
+    finally:
+        resp.close()
 
 
 def _iter_archives(chunks: Iterator[bytes]) -> Iterator[Tuple[str, bytes]]:
