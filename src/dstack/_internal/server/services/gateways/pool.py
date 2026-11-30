@@ -32,7 +32,13 @@ class GatewayConnectionsPool:
             return self._connections[hostname]
         except Exception:
             async with self._lock:
-                self._connections.pop(hostname, None)
+                connection = self._connections.pop(hostname, None)
+            if connection is not None:
+                # Opening may have failed after starting the SSH tunnel.
+                try:
+                    await connection.close()
+                except Exception:
+                    logger.exception("Failed to close the gateway connection to %s", hostname)
             raise
 
     async def remove(self, hostname: str) -> bool:
