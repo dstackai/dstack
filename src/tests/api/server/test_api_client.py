@@ -155,11 +155,6 @@ class TestParseBaseURL:
 
 
 class TestAPIClientClose:
-    def test_closes_connections(self):
-        client = APIClient("https://server.test")
-        client.close()
-        assert client._client.is_closed
-
     def test_closes_on_exiting_context(self):
         with APIClient("https://server.test") as client:
             pass

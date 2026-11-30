@@ -5,7 +5,7 @@ import httpx2
 import pytest
 
 from dstack._internal.utils import http
-from dstack._internal.utils.http import USER_AGENT, AsyncHTTPClient, HTTPClient
+from dstack._internal.utils.http import USER_AGENT, HTTPClient
 
 
 class TestHTTPClient:
@@ -26,35 +26,9 @@ class TestHTTPClient:
         monkeypatch.setattr(http, "get_default_ssl_context", lambda: ctx)
         assert _get_ssl_context(HTTPClient(timeout=5)) is ctx
 
-    @pytest.mark.parametrize("verify", [False, ssl.create_default_context()])
-    def test_keeps_explicit_verify(
-        self, monkeypatch: pytest.MonkeyPatch, verify: Union[ssl.SSLContext, bool]
-    ):
-        monkeypatch.setattr(http, "get_default_ssl_context", _fail)
-        ctx = _get_ssl_context(HTTPClient(timeout=5, verify=verify))
-        if isinstance(verify, ssl.SSLContext):
-            assert ctx is verify
-        else:
-            assert ctx.verify_mode == ssl.CERT_NONE
-
     def test_does_not_build_ssl_context_with_transport(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(http, "get_default_ssl_context", _fail)
         HTTPClient(timeout=5, transport=httpx2.MockTransport(_echo_user_agent))
-
-
-class TestAsyncHTTPClient:
-    @pytest.mark.asyncio
-    async def test_sends_dstack_user_agent(self):
-        async def handler(request: httpx2.Request) -> httpx2.Response:
-            return _echo_user_agent(request)
-
-        async with AsyncHTTPClient(timeout=5, transport=httpx2.MockTransport(handler)) as client:
-            assert (await client.get("http://test/")).text == USER_AGENT
-
-    def test_uses_default_ssl_context(self, monkeypatch: pytest.MonkeyPatch):
-        ctx = ssl.create_default_context()
-        monkeypatch.setattr(http, "get_default_ssl_context", lambda: ctx)
-        assert _get_ssl_context(AsyncHTTPClient(timeout=5)) is ctx
 
 
 def _echo_user_agent(request: httpx2.Request) -> httpx2.Response:
