@@ -31,14 +31,18 @@ class GatewayConnectionsPool:
             return connection
         except Exception:
             async with self._lock:
-                # The connection may have been removed and replaced while opening.
-                if self._connections.get(hostname) is connection:
+                # The connection may have been removed (and closed) while opening.
+                removed_here = self._connections.get(hostname) is connection
+                if removed_here:
                     del self._connections[hostname]
-            # Opening may have failed after starting the SSH tunnel.
-            try:
-                await connection.close()
-            except Exception:
-                logger.exception("Failed to close the gateway connection to %s", hostname)
+            if removed_here:
+                # Opening may have failed after starting the SSH tunnel. Only close it here
+                # if nothing else removed it: connections to the same gateway share their
+                # SSH control socket, so closing twice can close a replacement's tunnel.
+                try:
+                    await connection.close()
+                except Exception:
+                    logger.exception("Failed to close the gateway connection to %s", hostname)
             raise
 
     async def remove(self, hostname: str) -> bool:

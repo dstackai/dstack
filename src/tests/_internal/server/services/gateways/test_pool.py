@@ -53,5 +53,6 @@ class TestGatewayConnectionsPoolGetOrAdd:
         with pytest.raises(RuntimeError, match="ssh failed"):
             await pool.get_or_add("gateway.test", "key")
 
+        failed.close.assert_awaited_once()  # by remove(), not again after the failed open
         replacement.close.assert_not_awaited()
         assert await pool.all() == [replacement]
