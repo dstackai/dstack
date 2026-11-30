@@ -1,8 +1,6 @@
 import json
 from typing import Optional, Union
 
-import httpx2
-
 import dstack._internal.utils.docker as docker
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
 from dstack._internal.core.errors import ComputeError
@@ -122,8 +120,11 @@ class VastAIAPIClient:
         return data["instances"]
 
     def auth_test(self) -> bool:
-        try:
-            self.s.get("/v1/instances/").raise_for_status()
-            return True
-        except httpx2.HTTPError:
+        """
+        Returns `False` if the API key is rejected. Raises on other errors, e.g. network errors.
+        """
+        resp = self.s.get("/v1/instances/")
+        if resp.status_code in (401, 403):
             return False
+        resp.raise_for_status()
+        return True
