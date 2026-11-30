@@ -16,7 +16,7 @@ def get_default_ssl_context() -> ssl.SSLContext:
     """
     Returns a new SSL context to verify HTTPS servers with. It is the httpx2 default
     (`SSL_CERT_FILE` / `SSL_CERT_DIR` if set, the OS verifier on macOS and Windows,
-    the system CA certificates on Linux), except on Linux systems without CA certificates,
+    the system CA certificates elsewhere), except on systems without CA certificates,
     such as containers from images without `ca-certificates`, where it trusts the certifi bundle.
 
     Give each client its own context: httpx2 modifies the context on every connection
@@ -30,7 +30,8 @@ def get_default_ssl_context() -> ssl.SSLContext:
 @functools.cache
 def _should_use_certifi() -> bool:
     if (
-        platform.system() != "Linux"
+        # httpx2 uses the OS verifier on these, which always has a store.
+        platform.system() in ("Windows", "Darwin")
         or os.environ.get("SSL_CERT_FILE")
         or os.environ.get("SSL_CERT_DIR")
         or _has_ca_certificates(httpx2.create_ssl_context())
@@ -46,7 +47,8 @@ def _should_use_certifi() -> bool:
 def _has_ca_certificates(ctx: ssl.SSLContext) -> bool:
     # Relies on httpx2 loading the CA file when it creates the context, so that the count
     # reflects the system store it found. This holds for the stdlib `SSLContext` that httpx2
-    # builds on Linux; it would not if loading were deferred to the first handshake.
+    # builds outside macOS and Windows; it would not if loading were deferred to the first
+    # handshake.
     if ctx.cert_store_stats()["x509_ca"] > 0:
         return True
     # Certificates from a CA directory are loaded on demand, so they are not counted above.

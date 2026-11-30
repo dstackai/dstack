@@ -28,13 +28,16 @@ class TestGetDefaultSSLContext:
         monkeypatch.setattr(tls.httpx2, "create_ssl_context", lambda: ctx)
         return ctx
 
+    @pytest.mark.parametrize("system", ["Linux", "FreeBSD"])
     def test_falls_back_to_certifi_without_system_store(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
         empty_context: ssl.SSLContext,
         caplog: pytest.LogCaptureFixture,
+        system: str,
     ):
+        monkeypatch.setattr(tls.platform, "system", lambda: system)
         caplog.set_level(logging.WARNING)
         self._set_openssl_capath(monkeypatch, tmp_path / "missing")
         ctx = get_default_ssl_context()
@@ -76,7 +79,7 @@ class TestGetDefaultSSLContext:
         assert get_default_ssl_context() is empty_context
 
     @pytest.mark.parametrize("system", ["Darwin", "Windows"])
-    def test_does_not_fall_back_outside_linux(
+    def test_does_not_fall_back_on_macos_and_windows(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
