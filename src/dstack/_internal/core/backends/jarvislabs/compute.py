@@ -81,6 +81,9 @@ class JarvisLabsCompute(
         self._catalog = gpuhunt.Catalog(balance_resources=False, auto_reload=False)
         self._catalog.add_provider(JarvisLabsProvider(api_key=self.config.creds.api_key))
 
+    def close(self) -> None:
+        self.api_client.close()
+
     def get_all_offers_with_availability(
         self, unallocated_resources: bool
     ) -> List[InstanceOfferWithAvailability]:

@@ -2,9 +2,10 @@ import re
 from typing import Any, Optional
 from urllib.parse import quote
 
-import requests
+import httpx2
 
 from dstack._internal.core.errors import ComputeError
+from dstack._internal.utils.http import HTTPClient
 
 API_URL = "https://lium.io/api"
 REQUEST_TIMEOUT_SECONDS = 30
@@ -27,6 +28,10 @@ class LiumAPIError(ComputeError):
 class LiumAPIClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
+        self._client = HTTPClient(follow_redirects=True)
+
+    def close(self) -> None:
+        self._client.close()
 
     def get_user(self) -> dict[str, Any]:
         return _object(self._make_request("GET", "/users/me"))
@@ -118,18 +123,18 @@ class LiumAPIClient:
         params: Optional[dict[str, Any]] = None,
     ) -> Any:
         try:
-            response = requests.request(
+            response = self._client.request(
                 method=method,
                 url=API_URL + path,
                 headers={"X-API-Key": self.api_key, **(headers or {})},
                 json=json,
                 params=params,
                 timeout=REQUEST_TIMEOUT_SECONDS,
-                allow_redirects=False,
+                follow_redirects=False,
             )
-        except requests.Timeout:
+        except httpx2.TimeoutException:
             raise LiumAPIError("Lium API request timed out") from None
-        except requests.RequestException:
+        except httpx2.HTTPError:
             raise LiumAPIError("Lium API request failed") from None
         if not 200 <= response.status_code < 300:
             code = None

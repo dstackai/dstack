@@ -1,9 +1,10 @@
 from typing import Any, Dict, Optional
 
-import requests
+import httpx2
 
 from dstack._internal.core.backends.base.configurator import raise_invalid_credentials_error
 from dstack._internal.core.errors import BackendError, NoCapacityError
+from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 
 API_URL = "https://admin.hotaisle.app/api"
@@ -15,23 +16,26 @@ class HotAisleAPIClient:
     def __init__(self, api_key: str, team_handle: str):
         self.api_key = api_key
         self.team_handle = team_handle
+        self._client = HTTPClient(follow_redirects=True)
+
+    def close(self) -> None:
+        self._client.close()
 
     def validate_api_key(self) -> bool:
         url = f"{API_URL}/user/"
         try:
             response = self._make_request("GET", url)
             response.raise_for_status()
-        except requests.HTTPError as e:
-            if e.response is not None:
-                if e.response.status_code == 401:
-                    raise_invalid_credentials_error(
-                        fields=[["creds", "api_key"]], details="Invalid API key"
-                    )
-                if e.response.status_code == 403:
-                    raise_invalid_credentials_error(
-                        fields=[["creds", "api_key"]],
-                        details="Authenticated user does not have required permissions",
-                    )
+        except httpx2.HTTPStatusError as e:
+            if e.response.status_code == 401:
+                raise_invalid_credentials_error(
+                    fields=[["creds", "api_key"]], details="Invalid API key"
+                )
+            if e.response.status_code == 403:
+                raise_invalid_credentials_error(
+                    fields=[["creds", "api_key"]],
+                    details="Authenticated user does not have required permissions",
+                )
             raise
 
         user_data = response.json()
@@ -128,7 +132,7 @@ class HotAisleAPIClient:
         json: Optional[dict[str, Any]] = None,
         params: Optional[dict[str, str]] = None,
         timeout: int = 30,
-    ) -> requests.Response:
+    ) -> httpx2.Response:
         headers = {
             "accept": "application/json",
             "Authorization": f"Token {self.api_key}",
@@ -136,7 +140,7 @@ class HotAisleAPIClient:
         if json is not None:
             headers["Content-Type"] = "application/json"
 
-        return requests.request(
+        return self._client.request(
             method=method,
             url=url,
             headers=headers,

@@ -83,6 +83,9 @@ class RunpodCompute(
         self.catalog = gpuhunt.Catalog(balance_resources=False, auto_reload=False)
         self.catalog.add_provider(RunpodProvider(api_key=config.creds.api_key))
 
+    def close(self) -> None:
+        self.api_client.close()
+
     def get_offers_by_requirements(
         self, requirements: Requirements, full_offers: bool, unallocated_resources: bool
     ) -> List[InstanceOfferWithAvailability]:

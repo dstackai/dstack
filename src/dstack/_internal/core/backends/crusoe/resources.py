@@ -5,10 +5,11 @@ import hmac
 import time
 from typing import Any, Dict, List, Optional
 
-import requests
+import httpx2
 
 from dstack._internal.core.backends.crusoe.models import CrusoeAccessKeyCreds
 from dstack._internal.core.errors import BackendError, NoCapacityError, ProvisioningError
+from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -24,6 +25,10 @@ class CrusoeClient:
         self.access_key = creds.access_key
         self.secret_key = creds.secret_key
         self.project_id = project_id
+        self._client = HTTPClient(follow_redirects=True)
+
+    def close(self) -> None:
+        self._client.close()
 
     def _request(
         self,
@@ -31,7 +36,7 @@ class CrusoeClient:
         path: str,
         params: Optional[dict] = None,
         body: Optional[dict] = None,
-    ) -> requests.Response:
+    ) -> httpx2.Response:
         dt = str(datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0))
         dt = dt.replace(" ", "T")
 
@@ -55,7 +60,7 @@ class CrusoeClient:
             headers["Content-Type"] = "application/json"
 
         url = f"{API_URL}{API_VERSION}{path}"
-        resp = requests.request(
+        resp = self._client.request(
             method, url, headers=headers, params=params, json=body, timeout=REQUEST_TIMEOUT
         )
         if resp.status_code >= 400:
@@ -187,7 +192,7 @@ class CrusoeClient:
             time.sleep(interval)
 
 
-def _raise_api_error(resp: requests.Response) -> None:
+def _raise_api_error(resp: httpx2.Response) -> None:
     try:
         data = resp.json()
         message = data.get("message", data.get("error", str(data)))

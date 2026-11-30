@@ -20,8 +20,8 @@ class TestLiumConfigurator:
         client.assert_called_once_with("test-key")
         client.return_value.get_user.assert_called_once_with()
 
-    def test_invalid_credentials(self, requests_mock):
-        requests_mock.get(f"{API_URL}/users/me", status_code=401)
+    def test_invalid_credentials(self, http_mock):
+        http_mock.get(f"{API_URL}/users/me", status_code=401)
         config = LiumBackendConfigWithCreds(creds=LiumCreds(api_key="invalid"))
 
         with pytest.raises(BackendInvalidCredentialsError) as exc:
@@ -29,8 +29,8 @@ class TestLiumConfigurator:
 
         assert exc.value.fields == [["creds", "api_key"]]
 
-    def test_server_error_is_not_invalid_credentials(self, requests_mock):
-        requests_mock.get(f"{API_URL}/users/me", status_code=503)
+    def test_server_error_is_not_invalid_credentials(self, http_mock):
+        http_mock.get(f"{API_URL}/users/me", status_code=503)
         config = LiumBackendConfigWithCreds(creds=LiumCreds(api_key="test-key"))
 
         with pytest.raises(LiumAPIError):

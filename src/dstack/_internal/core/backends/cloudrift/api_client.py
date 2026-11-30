@@ -1,12 +1,13 @@
+import json
 import os
 import re
 from typing import Any, Dict, List, Mapping, Optional, Union
 
-import requests
+import httpx2
 from packaging import version
-from requests import Response
 
 from dstack._internal.core.errors import BackendError, BackendInvalidCredentialsError
+from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -20,6 +21,10 @@ class RiftClient:
     def __init__(self, api_key: Optional[str] = None):
         self.public_api_root = os.path.join(CLOUDRIFT_SERVER_ADDRESS, "api/v1")
         self.api_key = api_key
+        self._client = HTTPClient(follow_redirects=True)
+
+    def close(self) -> None:
+        self._client.close()
 
     def validate_api_key(self) -> bool:
         """
@@ -185,7 +190,7 @@ class RiftClient:
         data: Optional[Mapping[str, Any]] = None,
         method: str = "POST",
         **kwargs,
-    ) -> Union[Mapping[str, Any], str, Response]:
+    ) -> Union[Mapping[str, Any], str, httpx2.Response]:
         headers = {}
         if self.api_key is not None:
             headers["X-API-Key"] = self.api_key
@@ -194,7 +199,7 @@ class RiftClient:
         full_url = f"{self.public_api_root}/{endpoint}"
 
         try:
-            response = requests.request(
+            response = self._client.request(
                 method,
                 full_url,
                 headers=headers,
@@ -203,7 +208,7 @@ class RiftClient:
                 **kwargs,
             )
 
-            if not response.ok:
+            if response.is_error:
                 response.raise_for_status()
             try:
                 response_json = response.json()
@@ -216,12 +221,12 @@ class RiftClient:
                         response_json["version"],
                     )
                 return response_json["data"]
-            except requests.exceptions.JSONDecodeError:
+            except json.JSONDecodeError:
                 return response
-        except requests.HTTPError as e:
-            if e.response is not None and e.response.status_code in (
-                requests.codes.forbidden,
-                requests.codes.unauthorized,
+        except httpx2.HTTPStatusError as e:
+            if e.response.status_code in (
+                httpx2.codes.FORBIDDEN,
+                httpx2.codes.UNAUTHORIZED,
             ):
                 raise BackendInvalidCredentialsError(e.response.text)
             raise

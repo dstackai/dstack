@@ -2,12 +2,13 @@ from typing import Optional, TypeVar, Union
 from urllib.parse import quote
 from uuid import UUID
 
-import requests
+import httpx2
 from pydantic import AwareDatetime, Field, ValidationError
 from typing_extensions import TypedDict
 
 from dstack._internal.core.errors import BackendAuthError, ComputeError
 from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
+from dstack._internal.utils.http import HTTPClient
 
 API_URL = "https://vm.massedcompute.com/api/v1"
 _T = TypeVar("_T", bound=CoreModel)
@@ -47,6 +48,10 @@ class _TerminateRequest(TypedDict, closed=True):
 class MassedComputeAPIClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
+        self._client = HTTPClient(follow_redirects=True)
+
+    def close(self) -> None:
+        self._client.close()
 
     def validate_api_key(self) -> bool:
         try:
@@ -99,17 +104,17 @@ class MassedComputeAPIClient:
         method: str,
         path: str,
         payload: Optional[Union[_LaunchRequest, _TerminateRequest]] = None,
-    ) -> requests.Response:
+    ) -> httpx2.Response:
         try:
-            response = requests.request(
+            response = self._client.request(
                 method,
                 API_URL + path,
                 json=payload,
                 timeout=30,
-                allow_redirects=False,  # A redirect can replay a launch POST.
+                follow_redirects=False,  # A redirect can replay a launch POST.
                 headers={"Authorization": f"Bearer {self.api_key}"},
             )
-        except requests.RequestException as e:
+        except httpx2.HTTPError as e:
             raise ComputeError(f"MassedCompute {method} {path}: {type(e).__name__}") from None
         if response.status_code == 401:
             raise BackendAuthError("Invalid MassedCompute API key")
@@ -118,7 +123,7 @@ class MassedComputeAPIClient:
         return response
 
 
-def _parse_response(model: type[_T], response: requests.Response) -> _T:
+def _parse_response(model: type[_T], response: httpx2.Response) -> _T:
     try:
         return validate_json_extra_ignore(model, response.content)
     except ValidationError:
