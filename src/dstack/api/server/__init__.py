@@ -181,7 +181,7 @@ class APIClient:
         **kwargs,
     ) -> httpx2.Response:
         """
-        Raises only dstack errors. With `stream=True`, the caller reads the response body,
+        With `stream=True`, the caller reads the response body,
         e.g. with `iter_bytes()`, and handles `httpx2.RequestError` while reading it.
         """
         path = path.lstrip("/")
