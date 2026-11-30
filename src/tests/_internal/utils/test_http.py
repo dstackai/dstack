@@ -74,5 +74,6 @@ class TestMakeUDSTransport:
         sync_ctx = http.make_uds_transport("/tmp/test.sock")._pool._ssl_context  # type: ignore[attr-defined]
         async_ctx = http.make_async_uds_transport("/tmp/test.sock")._pool._ssl_context  # type: ignore[attr-defined]
         for ctx in (sync_ctx, async_ctx):
+            assert ctx is not None
             assert ctx.verify_mode == ssl.CERT_NONE
             assert ctx.cert_store_stats()["x509_ca"] == 0
