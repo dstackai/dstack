@@ -42,7 +42,7 @@ When all job's commands are executed, the runner marks job as done, the containe
 
 ## Project structure
 
-The server is a FastAPI app backend by SQLite or Postgres. The runner and shim are written in Go. HTTP clients use [httpx2](https://github.com/pydantic/httpx2); create them with `HTTPClient` and `AsyncHTTPClient` from `dstack._internal.utils.http`.
+The server is a FastAPI app backend by SQLite or Postgres. The runner and shim are written in Go.
 
 * `docker/` – Dockefiles for `dstack` images
 * `docs/` – source files for mkdocs generated documentation
@@ -84,3 +84,7 @@ The server is a FastAPI app backend by SQLite or Postgres. The runner and shim a
   * `openai/` - OpenAI API proxy
   * `registry/` - gateway services registry
   * `systemd/` - systemd service files
+
+## Misc
+
+* HTTP clients use [httpx2](https://github.com/pydantic/httpx2). Create them with `HTTPClient` and `AsyncHTTPClient` from `dstack._internal.utils.http`.
