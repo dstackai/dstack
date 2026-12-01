@@ -44,6 +44,7 @@ from dstack._internal.server.models import (
     GatewayModel,
     GatewayReplicaModel,
     ImportModel,
+    JobModel,
     ProjectModel,
     RunModel,
     ServiceRegistrationModel,
@@ -56,7 +57,6 @@ from dstack._internal.server.services.gateways import (
     get_gateway_configuration,
 )
 from dstack._internal.server.testing.common import (
-    AsyncContextManager,
     ComputeMockSpec,
     create_backend,
     create_export,
@@ -2847,6 +2847,39 @@ class TestGatewayReplicaWorkerRunningImportsSync:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
 class TestGatewayReplicaWorkerProvisioning:
+    @pytest.fixture
+    def client_mock(self, mock_gateway_connection: AsyncMock) -> AsyncMock:
+        """The client of a freshly installed gateway app, with no services and no config."""
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = StateSummaryResponse(
+            services=[], config_hash=None
+        )
+        return client_mock
+
+    async def _create_service_run_and_job(
+        self, session: AsyncSession, project: ProjectModel, gateway: GatewayModel
+    ) -> tuple[RunModel, JobModel]:
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_service_run(
+            session=session, project=project, repo=repo, user=user, gateway=gateway
+        )
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session, project=project, status=InstanceStatus.BUSY, fleet=fleet
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+            registered=True,
+            ready=True,
+        )
+        return run, job
+
     @pytest.mark.parametrize("legacy_replica", [False, True])
     @pytest.mark.parametrize("populate_configuration", [True, False])
     async def test_provisioning_to_running(
@@ -2854,6 +2887,8 @@ class TestGatewayReplicaWorkerProvisioning:
         test_db,
         session: AsyncSession,
         worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        client_mock: AsyncMock,
         legacy_replica: bool,
         populate_configuration: bool,
     ):
@@ -2885,20 +2920,16 @@ class TestGatewayReplicaWorkerProvisioning:
         _lock_replica(replica)
         await session.commit()
 
-        with patch(
-            "dstack._internal.server.services.gateways.gateway_connections_pool.get_or_add"
-        ) as pool_add:
-            pool_add.return_value = MagicMock()
-            pool_add.return_value.client.return_value = MagicMock(AsyncContextManager())
-            await worker.process(_replica_to_pipeline_item(replica))
-            pool_add.assert_called_once()
+        await worker.process(_replica_to_pipeline_item(replica))
 
+        mock_gateway_connection.assert_called_once()
+        client_mock.submit_gateway_config.assert_awaited_once()
         await session.refresh(replica)
         assert replica.status == GatewayReplicaStatus.RUNNING
         assert replica.active is True
 
     async def test_provisioning_to_running_registers_with_load_balancer(
-        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
     ):
         project = await create_project(session=session)
         backend = await create_backend(session=session, project_id=project.id)
@@ -2921,17 +2952,10 @@ class TestGatewayReplicaWorkerProvisioning:
         await session.commit()
 
         backend_mock = Mock()
-        with (
-            patch(
-                "dstack._internal.server.services.gateways.gateway_connections_pool.get_or_add"
-            ) as pool_add,
-            patch(
-                "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
-                mock_lease(backend_mock),
-            ),
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
+            mock_lease(backend_mock),
         ):
-            pool_add.return_value = MagicMock()
-            pool_add.return_value.client.return_value = MagicMock(AsyncContextManager())
             backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
 
             await worker.process(_replica_to_pipeline_item(replica))
@@ -2950,7 +2974,7 @@ class TestGatewayReplicaWorkerProvisioning:
         assert replica.active is True
 
     async def test_provisioning_skips_load_balancer_registration_without_hostname(
-        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
     ):
         project = await create_project(session=session)
         backend = await create_backend(session=session, project_id=project.id)
@@ -2969,17 +2993,9 @@ class TestGatewayReplicaWorkerProvisioning:
         _lock_replica(replica)
         await session.commit()
 
-        with (
-            patch(
-                "dstack._internal.server.services.gateways.gateway_connections_pool.get_or_add"
-            ) as pool_add,
-            patch(
-                "dstack._internal.server.services.backends.cache.lease_project_backend_by_id"
-            ) as get_backends_mock,
-        ):
-            pool_add.return_value = MagicMock()
-            pool_add.return_value.client.return_value = MagicMock(AsyncContextManager())
-
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id"
+        ) as get_backends_mock:
             await worker.process(_replica_to_pipeline_item(replica))
 
             get_backends_mock.assert_not_called()
@@ -2989,7 +3005,7 @@ class TestGatewayReplicaWorkerProvisioning:
         assert replica.active is True
 
     async def test_provisioning_to_terminating_when_load_balancer_registration_fails(
-        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
     ):
         project = await create_project(session=session)
         backend = await create_backend(session=session, project_id=project.id)
@@ -3012,17 +3028,10 @@ class TestGatewayReplicaWorkerProvisioning:
         await session.commit()
 
         backend_mock = Mock()
-        with (
-            patch(
-                "dstack._internal.server.services.gateways.gateway_connections_pool.get_or_add"
-            ) as pool_add,
-            patch(
-                "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
-                mock_lease(backend_mock),
-            ),
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
+            mock_lease(backend_mock),
         ):
-            pool_add.return_value = MagicMock()
-            pool_add.return_value.client.return_value = MagicMock(AsyncContextManager())
             backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
             backend_mock.compute.return_value.register_gateway_replica_with_load_balancer.side_effect = Exception(
                 "boom"
@@ -3036,7 +3045,7 @@ class TestGatewayReplicaWorkerProvisioning:
         assert replica.status_message == "Error registering with load balancer"
 
     async def test_provisioning_to_terminating_when_backend_does_not_support_load_balancer(
-        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
     ):
         project = await create_project(session=session)
         backend = await create_backend(session=session, project_id=project.id)
@@ -3059,17 +3068,10 @@ class TestGatewayReplicaWorkerProvisioning:
         await session.commit()
 
         backend_mock = Mock()
-        with (
-            patch(
-                "dstack._internal.server.services.gateways.gateway_connections_pool.get_or_add"
-            ) as pool_add,
-            patch(
-                "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
-                mock_lease(backend_mock),
-            ),
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
+            mock_lease(backend_mock),
         ):
-            pool_add.return_value = MagicMock()
-            pool_add.return_value.client.return_value = MagicMock(AsyncContextManager())
             backend_mock.compute.return_value = Mock(spec=ComputeWithGatewaySupport)
 
             await worker.process(_replica_to_pipeline_item(replica))
@@ -3078,6 +3080,154 @@ class TestGatewayReplicaWorkerProvisioning:
         assert replica.status == GatewayReplicaStatus.TERMINATING
         assert replica.active is False
         assert replica.status_message == "Backend does not support load balancer operations"
+
+    @pytest.mark.usefixtures("image_config_mock")
+    async def test_provisioning_registers_services_before_registering_with_load_balancer(
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+            wildcard_domain="example.com",
+            certificate=ACMGatewayCertificate(arn="arn:aws:acm:us:1:certificate/x"),
+            hostname="gateway-lb.example.com",
+            backend_data="lb-backend-data",
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.PROVISIONING,
+        )
+        run, job = await self._create_service_run_and_job(session, project, gateway)
+        _lock_replica(replica)
+        await session.commit()
+
+        calls = []
+        client_mock.register_service.side_effect = lambda **_: calls.append("register_service")
+        client_mock.register_replica.side_effect = lambda **_: calls.append("register_replica")
+        backend_mock = Mock()
+        backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+        backend_mock.compute.return_value.register_gateway_replica_with_load_balancer.side_effect = (
+            lambda *_: calls.append("register_with_load_balancer")
+        )
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
+            mock_lease(backend_mock),
+        ):
+            await worker.process(_replica_to_pipeline_item(replica))
+
+        # The load balancer sends traffic only to a replica that serves the services
+        assert calls == ["register_service", "register_replica", "register_with_load_balancer"]
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.RUNNING
+        assert replica.active is True
+        service_registration = (
+            await session.execute(
+                select(ServiceRegistrationModel).where(
+                    ServiceRegistrationModel.run_id == run.id,
+                    ServiceRegistrationModel.gateway_replica_id == replica.id,
+                )
+            )
+        ).scalar_one()
+        assert service_registration.is_registered is True
+        replica_registration = (
+            await session.execute(
+                select(ServiceReplicaRegistrationModel).where(
+                    ServiceReplicaRegistrationModel.job_id == job.id,
+                    ServiceReplicaRegistrationModel.gateway_replica_id == replica.id,
+                )
+            )
+        ).scalar_one()
+        assert replica_registration.is_registered is True
+        events = await list_events(session)
+        assert {"Service registered", "Service replica registered"} <= {e.message for e in events}
+
+    @pytest.mark.parametrize("failing_method", ["get_state_summary", "submit_gateway_config"])
+    async def test_provisioning_to_terminating_if_state_sync_fails(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        client_mock: AsyncMock,
+        failing_method: str,
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+            certificate=ACMGatewayCertificate(arn="arn:aws:acm:us:1:certificate/x"),
+            hostname="gateway-lb.example.com",
+            backend_data="lb-backend-data",
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.PROVISIONING,
+        )
+        _lock_replica(replica)
+        await session.commit()
+        getattr(client_mock, failing_method).side_effect = RuntimeError("gateway unavailable")
+
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id"
+        ) as get_backends_mock:
+            await worker.process(_replica_to_pipeline_item(replica))
+
+            get_backends_mock.assert_not_called()
+
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.TERMINATING
+        assert replica.active is False
+        assert replica.status_message == "Failed to sync gateway replica state"
+
+    @pytest.mark.usefixtures("image_config_mock")
+    async def test_provisioning_to_running_if_service_registration_fails(
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+            wildcard_domain="example.com",
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.PROVISIONING,
+        )
+        run, _ = await self._create_service_run_and_job(session, project, gateway)
+        _lock_replica(replica)
+        await session.commit()
+        client_mock.register_service.side_effect = GatewayError("registration failed")
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        # Failed registrations are retried by later syncs, as on any running replica
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.RUNNING
+        service_registration = (
+            await session.execute(
+                select(ServiceRegistrationModel).where(
+                    ServiceRegistrationModel.run_id == run.id,
+                    ServiceRegistrationModel.gateway_replica_id == replica.id,
+                )
+            )
+        ).scalar_one()
+        assert service_registration.is_registered is False
+        assert service_registration.register_status_message == "registration failed"
 
     async def test_provisioning_waits_for_pending_acm_gateway_migration(
         self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
