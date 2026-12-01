@@ -12,7 +12,7 @@ from dstack._internal.core.consts import (
     DSTACK_SHIM_SOCKET_PATH,
 )
 from dstack._internal.core.errors import SSHError
-from dstack._internal.core.services.ssh.tunnel import IPSocket, UnixSocket
+from dstack._internal.core.services.ssh.tunnel import IPSocket, SocketPair, UnixSocket
 from dstack._internal.server.schemas.runner import HealthcheckResponse
 from dstack._internal.server.services.runner.client import (
     LocalAddress,
@@ -21,9 +21,9 @@ from dstack._internal.server.services.runner.client import (
     ShimResponseError,
     ShimResponseStatusError,
 )
-from dstack._internal.server.services.runner.pool import InstanceConnection, InstanceConnectionKey
+from dstack._internal.server.services.runner.pool import InstanceConnection
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
-from dstack._internal.server.testing.common import get_job_provisioning_data
+from dstack._internal.server.testing.common import get_job_provisioning_data, get_job_runtime_data
 
 FORWARDED_PATHS = {DSTACK_SHIM_HTTP_PORT: Path("/tmp/shim.sock")}
 
@@ -32,17 +32,39 @@ class TestInstanceConnection:
     def test_private_shim_control_uses_a_distinct_tunnel(self):
         ordinary = get_job_provisioning_data(dockerized=True)
         mounted = ordinary.model_copy(update={"shim_unix_socket": True})
-        assert InstanceConnectionKey.from_jpd(mounted, None) != InstanceConnectionKey.from_jpd(
-            ordinary, None
+        # On a private-socket VM, Docker may publish the runner on the unused shim TCP port.
+        runtime = get_job_runtime_data(
+            network_mode="bridge", ports={DSTACK_RUNNER_HTTP_PORT: DSTACK_SHIM_HTTP_PORT}
         )
-        ports = {**FORWARDED_PATHS, DSTACK_RUNNER_HTTP_PORT: Path("/tmp/runner.sock")}
-        private, runner = InstanceConnection._get_forwarded_sockets(
-            ports, mounted.shim_unix_socket
-        )
-        assert private.remote == UnixSocket(path=DSTACK_SHIM_SOCKET_PATH)
-        assert runner.remote == IPSocket(host="localhost", port=DSTACK_RUNNER_HTTP_PORT)
-        public, _ = InstanceConnection._get_forwarded_sockets(ports, ordinary.shim_unix_socket)
-        assert public.remote == IPSocket(host="localhost", port=DSTACK_SHIM_HTTP_PORT)
+        target = "dstack._internal.server.services.runner.pool.SSHTunnel"
+        with patch(target) as tunnel:
+            private = InstanceConnection("key", mounted, runtime, ephemeral=True)
+            forwards = tunnel.call_args.kwargs["forwarded_sockets"]
+            paths = private.forwarded_paths()
+            assert paths[DSTACK_SHIM_HTTP_PORT] != paths[DSTACK_RUNNER_HTTP_PORT]
+            assert (
+                SocketPair(
+                    local=UnixSocket(path=paths[DSTACK_SHIM_HTTP_PORT]),
+                    remote=UnixSocket(path=DSTACK_SHIM_SOCKET_PATH),
+                )
+                in forwards
+            )
+            assert (
+                SocketPair(
+                    local=UnixSocket(path=paths[DSTACK_RUNNER_HTTP_PORT]),
+                    remote=IPSocket(host="localhost", port=DSTACK_SHIM_HTTP_PORT),
+                )
+                in forwards
+            )
+            public = InstanceConnection("key", ordinary, None, ephemeral=True)
+            assert private.key != public.key
+            assert (
+                SocketPair(
+                    local=UnixSocket(path=public.forwarded_paths()[DSTACK_SHIM_HTTP_PORT]),
+                    remote=IPSocket(host="localhost", port=DSTACK_SHIM_HTTP_PORT),
+                )
+                in tunnel.call_args.kwargs["forwarded_sockets"]
+            )
 
 
 def _shim_response(status_code: int, content: bytes) -> httpx2.Response:

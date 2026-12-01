@@ -58,7 +58,7 @@ class InstanceConnectionKey:
             hostname=jpd.hostname,
             port=jpd.ssh_port,
             ports_to_forward=tuple(container_to_host_port_map.values()),
-            shim_unix_socket=jpd.shim_unix_socket,
+            shim_unix_socket=jpd.dockerized and jpd.shim_unix_socket,
         )
 
 
@@ -208,21 +208,31 @@ class InstanceConnection:
         )
         self._control_socket_path = self._effective_conn_dir / "control.sock"
         self._real_control_socket_path = self._real_conn_dir / "control.sock"
-        self._container_to_host_port_map = InstanceConnection.get_container_to_host_port_map(
-            jpd, jrd
-        )
-        self._host_port_to_uds_map = InstanceConnection._get_host_port_to_uds_map(
+        port_map = InstanceConnection.get_container_to_host_port_map(jpd, jrd)
+        host_port_to_uds_map = InstanceConnection._get_host_port_to_uds_map(
             conn_dir=self._effective_conn_dir,
             ports_to_forward=self._key.ports_to_forward,
         )
+        self._forwarded_paths = {
+            container_port: host_port_to_uds_map[host_port]
+            for container_port, host_port in port_map.items()
+        }
+        forwarded_sockets = self._get_forwarded_sockets(host_port_to_uds_map)
+        if self._key.shim_unix_socket:
+            shim_path = self._effective_conn_dir / "shim.sock"
+            self._forwarded_paths[DSTACK_SHIM_HTTP_PORT] = shim_path
+            forwarded_sockets.append(
+                SocketPair(
+                    local=UnixSocket(path=shim_path),
+                    remote=UnixSocket(path=DSTACK_SHIM_SOCKET_PATH),
+                )
+            )
         self._tunnel = SSHTunnel(
             destination=f"{jpd.username}@{jpd.hostname}",
             port=jpd.ssh_port,
             identity=InstanceConnection._get_identity(ssh_private_key),
             control_sock_path=self._control_socket_path,
-            forwarded_sockets=self._get_forwarded_sockets(
-                self._host_port_to_uds_map, self._key.shim_unix_socket
-            ),
+            forwarded_sockets=forwarded_sockets,
             ssh_proxies=InstanceConnection._get_proxies(ssh_private_key, jpd),
             options={
                 **SSH_DEFAULT_OPTIONS,
@@ -285,10 +295,7 @@ class InstanceConnection:
 
     def forwarded_paths(self) -> dict[int, Path]:
         """Returns a mapping from container port to the local UDS path."""
-        return {
-            container_port: self._host_port_to_uds_map[host_port]
-            for container_port, host_port in self._container_to_host_port_map.items()
-        }
+        return self._forwarded_paths.copy()
 
     def close(self) -> None:
         self._tunnel.close()
@@ -312,7 +319,7 @@ class InstanceConnection:
         if jrd is not None and jrd.ports is not None:
             runner_host_port = jrd.ports.get(DSTACK_RUNNER_HTTP_PORT, runner_host_port)
         port_map = {DSTACK_RUNNER_HTTP_PORT: runner_host_port}
-        if jpd.dockerized:
+        if jpd.dockerized and not jpd.shim_unix_socket:
             port_map[DSTACK_SHIM_HTTP_PORT] = DSTACK_SHIM_HTTP_PORT
         return port_map
 
@@ -353,17 +360,11 @@ class InstanceConnection:
         return {port: conn_dir / f"{port}.sock" for port in ports_to_forward}
 
     @staticmethod
-    def _get_forwarded_sockets(
-        host_port_to_uds_map: dict[int, Path], shim_unix_socket: bool = False
-    ) -> list[SocketPair]:
+    def _get_forwarded_sockets(host_port_to_uds_map: dict[int, Path]) -> list[SocketPair]:
         return [
             SocketPair(
                 local=UnixSocket(path=path),
-                remote=(
-                    UnixSocket(path=DSTACK_SHIM_SOCKET_PATH)
-                    if shim_unix_socket and port == DSTACK_SHIM_HTTP_PORT
-                    else IPSocket(host="localhost", port=port)
-                ),
+                remote=IPSocket(host="localhost", port=port),
             )
             for port, path in host_port_to_uds_map.items()
         ]
