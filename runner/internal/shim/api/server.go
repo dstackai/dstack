@@ -130,7 +130,8 @@ func (s *ShimServer) listen(controlPath string) (net.Listener, error) {
 	if username := s.runner.VolumeFlushUser(); username != "" {
 		return listenControlSocket(controlPath, username)
 	}
-	return net.Listen("tcp", s.httpServer.Addr)
+	var config net.ListenConfig
+	return config.Listen(s.ctx, "tcp", s.httpServer.Addr)
 }
 
 // processTasks processes tasks periodically until ctx is cancelled by Shutdown()

@@ -217,7 +217,7 @@ var readBootID = sync.OnceValues(func() (string, error) {
 	if value := strings.TrimSpace(string(id)); value != "" {
 		return value, nil
 	}
-	return "", errors.New("Linux boot ID is unavailable")
+	return "", errors.New("guest boot ID is unavailable")
 })
 
 const volumeFlushSealName = ".terminal-volume-flush.json"
@@ -288,7 +288,7 @@ func (d *DockerRunner) saveVolumeFlushSeal(seal *volumeFlushSeal) error {
 	if err := unix.Unlinkat(dirFD, tmp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
 		return err
 	}
-	fd, err := unix.Openat(dirFD, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0600)
+	fd, err := unix.Openat(dirFD, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return err
 	}

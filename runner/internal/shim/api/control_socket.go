@@ -63,7 +63,7 @@ func listenControlSocket(path, username string) (listener net.Listener, err erro
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(staging)
+	defer func() { _ = os.RemoveAll(staging) }()
 	tmp := filepath.Join(staging, "s")
 	sock, err := net.ListenUnix("unix", &net.UnixAddr{Name: tmp, Net: "unix"})
 	if err != nil {
