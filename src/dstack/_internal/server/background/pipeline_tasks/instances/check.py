@@ -1,6 +1,7 @@
 import logging
 import uuid
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Optional
 
@@ -13,6 +14,7 @@ from sqlalchemy.orm import joinedload
 
 from dstack._internal import settings
 from dstack._internal.core.backends.base.compute import (
+    ComputeWithVolumeFlushSupport,
     get_dstack_runner_download_url,
     get_dstack_runner_version,
     get_dstack_shim_download_url,
@@ -36,6 +38,7 @@ from dstack._internal.server.background.pipeline_tasks.instances.common import (
     can_terminate_fleet_instances_on_idle_duration,
     get_instance_idle_duration,
     get_provisioning_deadline,
+    run_instance_call,
     set_gpu_driver_update,
     set_health_update,
     set_status_update,
@@ -106,7 +109,12 @@ async def process_idle_timeout(
     return result
 
 
-async def check_instance(instance_model: InstanceModel) -> ProcessResult:
+async def check_instance(
+    instance_model: InstanceModel,
+    volume_executor: Optional[ThreadPoolExecutor] = None,
+    *,
+    job_provisioning_data: Optional[JobProvisioningData] = None,
+) -> ProcessResult:
     result = ProcessResult()
     if (
         instance_model.status == InstanceStatus.BUSY
@@ -131,11 +139,13 @@ async def check_instance(instance_model: InstanceModel) -> ProcessResult:
         )
         return result
 
-    job_provisioning_data = get_or_error(get_instance_provisioning_data(instance_model))
+    if job_provisioning_data is None:
+        job_provisioning_data = get_or_error(get_instance_provisioning_data(instance_model))
     if job_provisioning_data.hostname is None:
         return await _process_wait_for_instance_provisioning_data(
             instance_model=instance_model,
             job_provisioning_data=job_provisioning_data,
+            volume_executor=volume_executor,
         )
 
     if not job_provisioning_data.dockerized:
@@ -316,6 +326,7 @@ def _log_instance_check_result(
 async def _process_wait_for_instance_provisioning_data(
     instance_model: InstanceModel,
     job_provisioning_data: JobProvisioningData,
+    volume_executor: Optional[ThreadPoolExecutor],
 ) -> ProcessResult:
     result = ProcessResult()
     logger.debug("Waiting for instance %s to become running", instance_model.name)
@@ -352,16 +363,21 @@ async def _process_wait_for_instance_provisioning_data(
             return result
 
         try:
-            await run_async(
-                backend.compute().update_provisioning_data,
+            compute = backend.compute()
+            await run_instance_call(
+                volume_executor,
+                compute.update_provisioning_data,
                 job_provisioning_data,
                 instance_model.project.ssh_public_key,
                 instance_model.project.ssh_private_key,
             )
             if job_provisioning_data.hostname and job_provisioning_data.volume_mounts:
+                if volume_executor is None:
+                    raise ProvisioningError("The backend must declare its volume mounts at launch")
                 # Publishing the SSH address admits jobs. Keep it unset while any mount is
                 # missing so a VM that times out before admission can be deleted without a flush.
-                conn = await run_async(
+                conn = await run_instance_call(
+                    volume_executor,
                     instance_connection_pool.get_or_open,
                     get_instance_ssh_private_keys(instance_model),
                     job_provisioning_data,
@@ -370,8 +386,28 @@ async def _process_wait_for_instance_provisioning_data(
                 if conn is None:
                     return result
                 if not await conn.has_volume_mounts(job_provisioning_data.volume_mounts.values()):
-                    await run_async(instance_connection_pool.drop_by_jpd, job_provisioning_data)
+                    await run_instance_call(
+                        volume_executor,
+                        instance_connection_pool.drop_by_jpd,
+                        job_provisioning_data,
+                    )
                     return result
+                if isinstance(compute, ComputeWithVolumeFlushSupport):
+                    shim = runner_client.ShimClient.from_address(
+                        conn.forwarded_paths()[DSTACK_SHIM_HTTP_PORT]
+                    )
+                    health = await run_instance_call(volume_executor, shim.healthcheck)
+                    if health is None:
+                        return result
+                    if (
+                        health.service != "dstack-shim"
+                        or not health.supports_volume_flush
+                        or not health.boot_id
+                    ):
+                        raise ProvisioningError(
+                            "The shim must be upgraded to flush mounted volumes"
+                        )
+                    job_provisioning_data.volume_mount_boot_id = uuid.UUID(health.boot_id)
             result.instance_update_map["job_provisioning_data"] = (
                 job_provisioning_data.model_dump_json()
             )

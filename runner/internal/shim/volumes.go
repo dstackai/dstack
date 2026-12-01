@@ -93,15 +93,8 @@ func bindMountedVolume(source, target string) error {
 		return err
 	}
 	defer func() { _ = unix.Close(fd) }()
-	var dir, parent unix.Statx_t
-	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &dir); err != nil {
+	if _, err := verifiedMountID(fd, source); err != nil {
 		return err
-	}
-	if err := unix.Statx(fd, "..", 0, unix.STATX_MNT_ID, &parent); err != nil {
-		return err
-	}
-	if dir.Mask&unix.STATX_MNT_ID == 0 || parent.Mask&unix.STATX_MNT_ID == 0 || dir.Mnt_id == parent.Mnt_id {
-		return fmt.Errorf("%s is not a verified mount point", source)
 	}
 	// Build a private bind mount before publishing it to Docker. Failure drops the
 	// detached mount when its file descriptor closes.
@@ -122,6 +115,21 @@ func bindMountedVolume(source, target string) error {
 	}
 	defer func() { _ = unix.Close(targetFD) }()
 	return unix.MoveMount(tree, "", targetFD, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
+}
+
+// verifiedMountID compares the pinned directory with its parent across the mount boundary.
+func verifiedMountID(fd int, source string) (uint64, error) {
+	var dir, parent unix.Statx_t
+	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &dir); err != nil {
+		return 0, err
+	}
+	if err := unix.Statx(fd, "..", 0, unix.STATX_MNT_ID, &parent); err != nil {
+		return 0, err
+	}
+	if dir.Mask&unix.STATX_MNT_ID == 0 || parent.Mask&unix.STATX_MNT_ID == 0 || dir.Mnt_id == parent.Mnt_id {
+		return 0, fmt.Errorf("%s is not a verified mount point", source)
+	}
+	return dir.Mnt_id, nil
 }
 
 func taskVolumeMountPoint(taskID string, volume VolumeInfo) (string, error) {

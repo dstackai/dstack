@@ -228,7 +228,6 @@ class TestCheckInstance:
         await process_instance(session, worker, instance)
         await session.refresh(instance)
         backend.compute.return_value.terminate_instance.assert_called_once()
-        conn.sync_volume_mounts.assert_not_awaited()
         assert instance.status == InstanceStatus.TERMINATED
 
     async def test_check_shim_transitions_provisioning_on_busy(

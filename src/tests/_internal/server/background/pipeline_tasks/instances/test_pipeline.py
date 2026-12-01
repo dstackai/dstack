@@ -1,11 +1,14 @@
+import asyncio
 import datetime as dt
 import uuid
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.instances import InstanceStatus
+from dstack._internal.server.background.pipeline_tasks import instances
 from dstack._internal.server.background.pipeline_tasks.fleets import FleetPipeline
 from dstack._internal.server.background.pipeline_tasks.instances import (
     InstanceFetcher,
@@ -13,12 +16,14 @@ from dstack._internal.server.background.pipeline_tasks.instances import (
     InstanceWorker,
 )
 from dstack._internal.server.background.pipeline_tasks.instances import check as instances_check
+from dstack._internal.server.background.pipeline_tasks.instances.common import ProcessResult
 from dstack._internal.server.schemas.instances import InstanceCheck
 from dstack._internal.server.testing.common import (
     create_compute_group,
     create_fleet,
     create_instance,
     create_project,
+    get_job_provisioning_data,
 )
 from dstack._internal.utils.common import get_current_datetime
 from tests._internal.server.background.pipeline_tasks.instances.helpers import (
@@ -282,6 +287,49 @@ class TestInstanceFetcher:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
 class TestInstanceWorker:
+    @pytest.mark.parametrize("status", [InstanceStatus.PROVISIONING, InstanceStatus.TERMINATING])
+    async def test_mount_check_releases_worker_before_it_finishes(
+        self, test_db, session: AsyncSession, worker: InstanceWorker, monkeypatch, status
+    ):
+        project = await create_project(session)
+        data = get_job_provisioning_data(backend=BackendType.MASSEDCOMPUTE)
+        data.volume_mounts = {uuid.uuid4(): "/persistent/checkpoints"}
+        if status == InstanceStatus.PROVISIONING:
+            data.hostname = None
+        mounted = await create_instance(
+            session, project, status=status, job_provisioning_data=data
+        )
+        other = await create_instance(
+            session, project, name="other", status=InstanceStatus.PENDING
+        )
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def wait_for_mount(instance, volume_executor=None, **kwargs):
+            assert volume_executor is worker.volume_operations._executor
+            entered.set()
+            await release.wait()
+            return ProcessResult()
+
+        monkeypatch.setattr(instances, "check_instance", wait_for_mount)
+        monkeypatch.setattr(instances, "terminate_instance", wait_for_mount)
+        monkeypatch.setattr(
+            instances, "create_cloud_instance", AsyncMock(return_value=ProcessResult())
+        )
+        lock_instance(mounted)
+        lock_instance(other)
+        await session.commit()
+        try:
+            await asyncio.wait_for(worker.process(instance_to_pipeline_item(mounted)), timeout=2)
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            await worker.process(instance_to_pipeline_item(other))
+            await session.refresh(other)
+            assert other.lock_token is None
+            await session.refresh(mounted)
+            assert mounted.lock_token is not None
+        finally:
+            release.set()
+            await asyncio.gather(*worker.volume_operations._tasks)
+
     async def test_process_skips_when_lock_token_changes(
         self,
         test_db,

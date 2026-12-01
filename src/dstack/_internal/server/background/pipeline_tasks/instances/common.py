@@ -1,8 +1,13 @@
+import asyncio
 import datetime
 import uuid
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Optional, TypedDict, Union
+from functools import partial
+from typing import Optional, ParamSpec, TypedDict, TypeVar, Union
 
 from paramiko.pkey import PKey
 from sqlalchemy import func, select
@@ -24,13 +29,31 @@ from dstack._internal.server.background.pipeline_tasks.base import (
 from dstack._internal.server.background.pipeline_tasks.common import get_provisioning_timeout
 from dstack._internal.server.models import FleetModel, InstanceModel, PlacementGroupModel
 from dstack._internal.server.services.fleets import get_fleet_spec
-from dstack._internal.utils.common import UNSET, Unset, get_current_datetime
+from dstack._internal.utils.common import UNSET, Unset, get_current_datetime, run_async
 from dstack._internal.utils.ssh import pkey_from_str
 
 TERMINATION_DEADLINE_OFFSET = timedelta(minutes=20)
 TERMINATION_RETRY_TIMEOUT = timedelta(seconds=30)
 TERMINATION_RETRY_MAX_DURATION = timedelta(minutes=15)
 PROVISIONING_TIMEOUT_SECONDS = 10 * 60  # 10 minutes in seconds
+
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+async def run_instance_call(
+    executor: Optional[ThreadPoolExecutor],
+    func: Callable[_P, _R],
+    /,
+    *args: _P.args,
+    **kwargs: _P.kwargs,
+) -> _R:
+    """Use the dedicated executor for mounted instances and preserve the pipeline tracing context."""
+    if executor is None:
+        return await run_async(func, *args, **kwargs)
+    call = partial(copy_context().run, func, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(executor, call)
 
 
 class InstanceUpdateMap(ItemUpdateMap, total=False):

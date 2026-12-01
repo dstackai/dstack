@@ -249,15 +249,6 @@ class InstanceConnection:
             return False
         return True
 
-    async def sync_volume_mounts(self, paths: Collection[str]) -> None:
-        """Request a flush on each mounted filesystem before releasing its VM."""
-        commands = [
-            # Keep a reference to the directory across the check and fsync.
-            f"(cd -P -- {shlex.quote(path)} && mountpoint -q -- . && sync -- .)"
-            for path in paths
-        ]
-        await self._tunnel.aexec(" && ".join(commands), timeout=60)
-
     def is_alive(self) -> bool:
         """
         Verifies that the connection's SSH master process is alive:

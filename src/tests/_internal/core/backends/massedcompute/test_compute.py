@@ -98,6 +98,7 @@ def launch_volume_vm(compute, http_mock, offer, volume_config, storage):
             "ip": "192.0.2.1",
         }
         assert http_mock.last_request.json()["volumeIds"] == [VOLUME_ID]
+        assert 'export "DSTACK_SHIM_VOLUME_FLUSH=1"' in http_mock.last_request.json()["command"]
         assert data.volume_mounts == {volume_config.volumes[0].id: storage["mountPath"]}
         http_mock.get(f"{API_URL}/instance/{VM_ID}", json={"runningInstances": [vm]})
         return data, vm
@@ -110,6 +111,7 @@ class TestCreateInstance:
         http_mock.post(f"{API_URL}/instance/launch", json={"response": VM_ID})
         data = compute.create_instance(offer, get_instance_configuration(), None)
         assert "volumeIds" not in http_mock.last_request.json()
+        assert "DSTACK_SHIM_VOLUME_FLUSH" not in http_mock.last_request.json()["command"]
         assert data.instance_id == VM_ID
         assert data.backend_data is None and data.volume_mounts is None
 

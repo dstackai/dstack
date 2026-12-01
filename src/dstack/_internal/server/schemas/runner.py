@@ -1,6 +1,6 @@
 from base64 import b64decode
 from enum import Enum
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import Field, field_validator
 
@@ -134,6 +134,18 @@ class HealthcheckResponse(CoreModel):
     service: str
     version: str
     supports_volume_mount_path: bool = False
+    supports_volume_flush: bool = False
+    boot_id: Optional[str] = None
+
+
+class FlushVolumesRequest(CoreModel):
+    boot_id: str
+    paths: list[str]
+
+
+class FlushVolumesResponse(CoreModel):
+    status: Literal["pending", "done", "failed"]
+    error: Optional[str] = None
 
 
 class InstanceHealthResponse(CoreModel):

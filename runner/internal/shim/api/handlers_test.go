@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ func TestHealthcheck(t *testing.T) {
 		t.Errorf("Want status '%d', got '%d'", 200, responseRecorder.Code)
 	}
 
-	expected := "{\"service\":\"dstack-shim\",\"version\":\"0.0.1.dev2\",\"supports_volume_mount_path\":true}"
+	expected := `{"service":"dstack-shim","version":"0.0.1.dev2","supports_volume_mount_path":true,"supports_volume_flush":false}`
 
 	if strings.TrimSpace(responseRecorder.Body.String()) != expected {
 		t.Errorf("Want '%s', got '%s'", expected, responseRecorder.Body.String())
@@ -53,6 +54,39 @@ func TestInstanceInfo(t *testing.T) {
 
 	if strings.TrimSpace(responseRecorder.Body.String()) != expected {
 		t.Errorf("Want '%s', got '%s'", expected, responseRecorder.Body.String())
+	}
+}
+
+func TestFlushVolumesRoute(t *testing.T) {
+	runner := NewDummyRunner()
+	server := NewShimServer(t.Context(), ":12346", "test", runner, nil, nil, nil, nil)
+	response := httptest.NewRecorder()
+	server.httpServer.Handler.ServeHTTP(response, httptest.NewRequest("POST", "/api/instance/flush-volumes", nil))
+	if response.Code != 404 {
+		t.Fatalf("disabled flush returned %d", response.Code)
+	}
+	runner.bootID = "5aa2c153-6803-4bcf-a6f7-f1ba65f7c092"
+	server = NewShimServer(t.Context(), ":12346", "test", runner, nil, nil, nil, nil)
+	response = httptest.NewRecorder()
+	server.httpServer.Handler.ServeHTTP(response, httptest.NewRequest("GET", "/api/healthcheck", nil))
+	expected := fmt.Sprintf(`{"service":"dstack-shim","version":"test","supports_volume_mount_path":true,"supports_volume_flush":true,"boot_id":"%s"}`, runner.bootID)
+	if response.Code != 200 || strings.TrimSpace(response.Body.String()) != expected {
+		t.Fatalf("enabled healthcheck returned %d %s", response.Code, response.Body.String())
+	}
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{fmt.Sprintf(`{"boot_id":"%s","paths":["/vol"]}`, runner.bootID), 200},
+		{`{"boot_id":"wrong","paths":["/vol"]}`, 409},
+		{`{"paths":["/vol"]}`, 400},
+	} {
+		request := httptest.NewRequest("POST", "/api/instance/flush-volumes", strings.NewReader(tc.body))
+		response := httptest.NewRecorder()
+		server.httpServer.Handler.ServeHTTP(response, request)
+		if response.Code != tc.code || (tc.code == 200 && strings.TrimSpace(response.Body.String()) != `{"status":"pending"}`) {
+			t.Errorf("flush %s: got %d %s", tc.body, response.Code, response.Body.String())
+		}
 	}
 }
 

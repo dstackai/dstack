@@ -1,7 +1,10 @@
 import asyncio
 import uuid
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 from typing import Optional, Sequence
 
 from sqlalchemy import and_, delete, not_, or_, select, update
@@ -51,6 +54,7 @@ from dstack._internal.server.services import events
 from dstack._internal.server.services.fleets import skip_fleet_min_processing_interval
 from dstack._internal.server.services.instances import (
     emit_instance_status_change_event,
+    get_instance_provisioning_data,
     is_ssh_instance,
 )
 from dstack._internal.server.services.locking import get_locker
@@ -109,14 +113,22 @@ class InstancePipeline(Pipeline[InstancePipelineItem]):
             lock_timeout=self._lock_timeout,
             heartbeater=self._heartbeater,
         )
+        self.volume_operations = InstanceVolumeOperations(
+            lock_timeout, heartbeat_trigger, pipeline_hinter
+        )
         self.__workers = [
             InstanceWorker(
+                volume_operations=self.volume_operations,
                 queue=self._queue,
                 heartbeater=self._heartbeater,
                 pipeline_hinter=pipeline_hinter,
             )
             for _ in range(self._workers_num)
         ]
+
+    async def drain(self):
+        await super().drain()
+        await self.volume_operations.drain()
 
     @property
     def hint_fetch_model_name(self) -> str:
@@ -278,6 +290,7 @@ class InstanceWorker(Worker[InstancePipelineItem]):
         queue: asyncio.Queue[InstancePipelineItem],
         heartbeater: Heartbeater[InstancePipelineItem],
         pipeline_hinter: PipelineHinterProtocol,
+        volume_operations: "InstanceVolumeOperations",
     ) -> None:
         super().__init__(
             queue=queue,
@@ -285,38 +298,39 @@ class InstanceWorker(Worker[InstancePipelineItem]):
             pipeline_hinter=pipeline_hinter,
         )
 
+        self.volume_operations = volume_operations
+
     @tracing.instrument_pipeline_task("InstanceWorker.process")
     async def process(self, item: InstancePipelineItem):
         process_context: Optional[_ProcessContext] = None
         if item.status == InstanceStatus.PENDING:
             process_context = await _process_pending_item(item)
-        elif item.status == InstanceStatus.PROVISIONING:
-            process_context = await _process_provisioning_item(item)
+        elif item.status in (InstanceStatus.PROVISIONING, InstanceStatus.BUSY):
+            process_context = await _process_check_item(item, self.volume_operations)
         elif item.status == InstanceStatus.IDLE:
-            process_context = await _process_idle_item(item)
-        elif item.status == InstanceStatus.BUSY:
-            process_context = await _process_busy_item(item)
+            process_context = await _process_idle_item(item, self.volume_operations)
         elif item.status == InstanceStatus.TERMINATING:
-            process_context = await _process_terminating_item(item)
+            process_context = await _process_terminating_item(item, self.volume_operations)
         if process_context is None:
             return
 
-        # Keep apply centralized here because every instance path returns the same
-        # `ProcessResult` shape for one primary model, with only a small set of
-        # optional side effects such as health checks or placement-group scheduling.
-        await _apply_process_result(
-            item=item,
-            instance_model=process_context.instance_model,
-            result=process_context.result,
-        )
-        if process_context.result.wake_fleet_id is not None:
-            self._pipeline_hinter.hint_fetch(FleetModel.__name__)
+        await _apply_and_hint(item, process_context, self._pipeline_hinter)
 
 
 @dataclass
 class _ProcessContext:
     instance_model: InstanceModel
     result: ProcessResult
+
+
+async def _apply_and_hint(
+    item: InstancePipelineItem, context: _ProcessContext, hinter: PipelineHinterProtocol
+) -> None:
+    await _apply_process_result(
+        item=item, instance_model=context.instance_model, result=context.result
+    )
+    if context.result.wake_fleet_id is not None:
+        hinter.hint_fetch(FleetModel.__name__)
 
 
 async def _process_pending_item(item: InstancePipelineItem) -> Optional[_ProcessContext]:
@@ -335,17 +349,20 @@ async def _process_pending_item(item: InstancePipelineItem) -> Optional[_Process
     return _ProcessContext(instance_model=instance_model, result=result)
 
 
-async def _process_provisioning_item(item: InstancePipelineItem) -> Optional[_ProcessContext]:
+async def _process_check_item(
+    item: InstancePipelineItem, volume_operations: "InstanceVolumeOperations"
+) -> Optional[_ProcessContext]:
     async with get_session_ctx() as session:
         instance_model = await _refetch_locked_instance_for_check(session=session, item=item)
         if instance_model is None:
             log_lock_token_mismatch(logger, item)
             return None
-    result = await check_instance(instance_model)
-    return _ProcessContext(instance_model=instance_model, result=result)
+    return await _check_or_terminate_instance(item, instance_model, volume_operations)
 
 
-async def _process_idle_item(item: InstancePipelineItem) -> Optional[_ProcessContext]:
+async def _process_idle_item(
+    item: InstancePipelineItem, volume_operations: "InstanceVolumeOperations"
+) -> Optional[_ProcessContext]:
     async with get_session_ctx() as session:
         instance_model = await _refetch_locked_instance_for_idle(session=session, item=item)
         if instance_model is None:
@@ -357,21 +374,12 @@ async def _process_idle_item(item: InstancePipelineItem) -> Optional[_ProcessCon
         )
         if idle_result is not None:
             return _ProcessContext(instance_model=instance_model, result=idle_result)
-    result = await check_instance(instance_model)
-    return _ProcessContext(instance_model=instance_model, result=result)
+    return await _check_or_terminate_instance(item, instance_model, volume_operations)
 
 
-async def _process_busy_item(item: InstancePipelineItem) -> Optional[_ProcessContext]:
-    async with get_session_ctx() as session:
-        instance_model = await _refetch_locked_instance_for_check(session=session, item=item)
-        if instance_model is None:
-            log_lock_token_mismatch(logger, item)
-            return None
-    result = await check_instance(instance_model)
-    return _ProcessContext(instance_model=instance_model, result=result)
-
-
-async def _process_terminating_item(item: InstancePipelineItem) -> Optional[_ProcessContext]:
+async def _process_terminating_item(
+    item: InstancePipelineItem, volume_operations: "InstanceVolumeOperations"
+) -> Optional[_ProcessContext]:
     async with get_session_ctx() as session:
         instance_model = await _refetch_locked_instance_for_pending_or_terminating(
             session=session,
@@ -380,8 +388,97 @@ async def _process_terminating_item(item: InstancePipelineItem) -> Optional[_Pro
         if instance_model is None:
             log_lock_token_mismatch(logger, item)
             return None
-    result = await terminate_instance(instance_model)
-    return _ProcessContext(instance_model=instance_model, result=result)
+    return await _check_or_terminate_instance(item, instance_model, volume_operations)
+
+
+async def _check_or_terminate_instance(
+    item: InstancePipelineItem,
+    instance: InstanceModel,
+    volume_operations: "InstanceVolumeOperations",
+) -> Optional[_ProcessContext]:
+    data = get_instance_provisioning_data(instance)
+    terminating = item.status == InstanceStatus.TERMINATING
+    operation = partial(
+        terminate_instance if terminating else check_instance, instance, job_provisioning_data=data
+    )
+    if (
+        data is not None
+        and data.volume_mounts
+        and (
+            (terminating and data.hostname is not None)
+            or (not terminating and data.hostname is None)
+        )
+    ):
+        if await volume_operations.try_start(item, instance, operation):
+            return None
+        # All dedicated requests are busy. Release the row for the normal next pass.
+        return _ProcessContext(instance, ProcessResult())
+    return _ProcessContext(instance, await operation())
+
+
+class InstanceVolumeOperations:
+    """Check mounts before publishing an instance's hostname and flush them before deletion.
+
+    Keep guest and provider calls outside shared provisioning workers and their executor.
+    Each pass retains its original database lease. When all four are busy, the instance
+    stays eligible for a later pass. The guest owns the outcome of the flush.
+    """
+
+    def __init__(
+        self, lock_timeout: timedelta, heartbeat_trigger: timedelta, hinter: PipelineHinterProtocol
+    ) -> None:
+        self._limit = 4
+        self._executor = ThreadPoolExecutor(
+            max_workers=self._limit, thread_name_prefix="instance-volumes"
+        )
+        self._tasks: set[asyncio.Task[None]] = set()
+        # The dispatching worker stops heartbeating its copy when process() returns.
+        self._heartbeater = Heartbeater[InstancePipelineItem](
+            model_type=InstanceModel,
+            lock_timeout=lock_timeout,
+            heartbeat_trigger=heartbeat_trigger,
+        )
+        self._heartbeat_task: Optional[asyncio.Task] = None
+        self._hinter = hinter
+
+    async def try_start(
+        self,
+        item: InstancePipelineItem,
+        instance: InstanceModel,
+        operation: Callable[[ThreadPoolExecutor], Awaitable[ProcessResult]],
+    ) -> bool:
+        if len(self._tasks) >= self._limit:
+            return False
+        if self._heartbeat_task is None:
+            self._heartbeat_task = asyncio.create_task(self._heartbeater.start())
+        await self._heartbeater.track(item)
+        task = asyncio.create_task(self._process(item, instance, operation))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return True
+
+    async def _process(
+        self,
+        item: InstancePipelineItem,
+        instance: InstanceModel,
+        operation: Callable[[ThreadPoolExecutor], Awaitable[ProcessResult]],
+    ) -> None:
+        try:
+            result = await operation(self._executor)
+            await _apply_and_hint(item, _ProcessContext(instance, result), self._hinter)
+        except Exception:
+            logger.exception("Failed to process instance %s with mounted volumes", instance.id)
+        finally:
+            await self._heartbeater.untrack(item)
+
+    async def drain(self) -> None:
+        # Keep the lease and backend client alive until each outstanding HTTP/SSH call returns.
+        await asyncio.gather(*self._tasks)
+        if self._heartbeat_task is not None:
+            self._heartbeater.stop()
+            self._heartbeat_task.cancel()
+            await asyncio.gather(self._heartbeat_task, return_exceptions=True)
+        self._executor.shutdown()
 
 
 async def _refetch_locked_instance_for_pending_or_terminating(

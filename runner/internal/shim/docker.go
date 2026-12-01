@@ -157,6 +157,7 @@ type DockerRunner struct {
 	gpuVendor    gpu.GpuVendor
 	gpuLock      *GpuLock
 	tasks        TaskStorage
+	flush        *terminalVolumeFlush
 	// stateMu serializes task state file updates, see saveTaskState()
 	stateMu sync.Mutex
 	// authorizedKeysMu serializes authorized_keys updates, covering the whole
@@ -207,6 +208,11 @@ func NewDockerRunner(ctx context.Context, dockerParams DockerParameters) (*Docke
 		gpuLock:      gpuLock,
 		tasks:        NewTaskStorage(),
 		userLookup:   user.Lookup,
+	}
+
+	// A terminally sealed VM must reject new submissions even after a shim restart.
+	if err := runner.initVolumeFlush(); err != nil {
+		return nil, fmt.Errorf("restore terminal volume flush: %w", err)
 	}
 
 	// The task dirs are scanned once: the tasks whose dirs are claimed by a container
@@ -431,6 +437,13 @@ func (d *DockerRunner) TaskInfo(taskID string) TaskInfo {
 }
 
 func (d *DockerRunner) Submit(ctx context.Context, cfg TaskConfig) error {
+	if f := d.flush; f != nil {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.seal != nil {
+			return fmt.Errorf("%w: instance is terminating", ErrRequest)
+		}
+	}
 	task := NewTaskFromConfig(cfg)
 	if ok := d.tasks.Add(task); !ok {
 		return fmt.Errorf("%w: task %s is already submitted", ErrRequest, task.ID)
@@ -479,6 +492,19 @@ func (d *DockerRunner) commitTerminated(ctx context.Context, task *Task) {
 // before returning, except for the resources that cannot be released while the
 // container may be running -- those are left to ProcessTasks() as well.
 func (d *DockerRunner) Start(ctx context.Context, taskID string) (err error) {
+	// A task can be removed while its Docker start request is still in flight.
+	// Fence the entire operation, independent of its entry in TaskStorage.
+	if f := d.flush; f != nil {
+		f.mu.Lock()
+		if f.seal != nil {
+			f.mu.Unlock()
+			return fmt.Errorf("%w: instance is terminating", ErrRequest)
+		}
+		f.starts.Add(1)
+		f.mu.Unlock()
+		defer f.starts.Done()
+	}
+
 	task, ok := d.tasks.Get(taskID)
 	if !ok {
 		log.Error(ctx, "cannot start: not found", "task", taskID)

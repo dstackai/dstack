@@ -1,7 +1,8 @@
 import datetime as dt
+import uuid
 from contextlib import contextmanager
 from typing import Optional, cast
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 import time_machine
@@ -10,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.errors import (
     BackendError,
+    ComputeError,
     NotYetTerminated,
-    SSHError,
 )
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import OrphanCleanupMode
@@ -282,6 +283,7 @@ class TestTermination:
         )
         jpd = get_job_provisioning_data(backend=BackendType.MASSEDCOMPUTE)
         jpd.volume_mounts = {volume.id: "/persistent/checkpoints"}
+        jpd.volume_mount_boot_id = uuid.uuid4()
         instance = await create_instance(
             session,
             project,
@@ -304,16 +306,13 @@ class TestTermination:
         compute.terminate_instance.side_effect = NotYetTerminated("Deletion submitted")
         backend = Mock()
         backend.compute.return_value = compute
-        conn = AsyncMock()
-        conn.sync_volume_mounts.side_effect = [SSHError("flush failed"), None]
+        flush = Mock(side_effect=[ComputeError("flush failed"), None])
         with (
             patch(
                 "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
                 mock_lease(backend),
             ),
-            patch.object(
-                instances_termination.instance_connection_pool, "get_or_open", return_value=conn
-            ),
+            patch.object(instances_termination, "_check_volume_flush", flush),
         ):
             with time_machine.travel(now, tick=False):
                 await process_instance(session, worker, instance)
@@ -333,7 +332,7 @@ class TestTermination:
             with time_machine.travel(now + dt.timedelta(minutes=2), tick=False):
                 await process_instance(session, worker, instance)
             compute.terminate_instance.assert_called_once()
-            assert conn.sync_volume_mounts.await_count == 2
+            assert flush.call_count == 2
             assert list(await session.scalars(attachment)) == [other_volume.id]
             await session.refresh(instance)
             assert instance.status == InstanceStatus.TERMINATED

@@ -1,3 +1,4 @@
+import asyncio
 import datetime as dt
 import uuid
 
@@ -38,3 +39,4 @@ async def process_instance(
     lock_instance(instance_model)
     await session.commit()
     await worker.process(instance_to_pipeline_item(instance_model))
+    await asyncio.gather(*worker.volume_operations._tasks)

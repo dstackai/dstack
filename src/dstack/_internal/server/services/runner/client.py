@@ -28,6 +28,8 @@ from dstack._internal.server.schemas.runner import (
     ComponentInstallRequest,
     ComponentListResponse,
     ComponentName,
+    FlushVolumesRequest,
+    FlushVolumesResponse,
     GPUDevice,
     HealthcheckResponse,
     InstanceHealthResponse,
@@ -532,6 +534,16 @@ class ShimClient:
             return None
         self._raise_for_status(resp)
         return self._response(InstanceInfoResponse, resp)
+
+    def flush_volumes(self, boot_id: uuid.UUID, paths: list[str]) -> FlushVolumesResponse:
+        """Start or check the terminal flush for these mounts on the admitted guest boot."""
+        body = FlushVolumesRequest(boot_id=str(boot_id), paths=paths)
+        response = self._request(
+            "POST", "/api/instance/flush-volumes", body, raise_for_status=True
+        )
+        if response.status_code != HTTPStatus.OK:
+            raise ShimResponseStatusError(response)
+        return self._response(FlushVolumesResponse, response)
 
     def shutdown(self, *, force: bool) -> bool:
         if not self.is_shutdown_supported():

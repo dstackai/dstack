@@ -14,6 +14,7 @@ type DummyRunner struct {
 	gpus      []host.GpuInfo
 	processed atomic.Int64
 	mu        sync.Mutex
+	bootID    string
 }
 
 func (ds *DummyRunner) Submit(ctx context.Context, cfg shim.TaskConfig) error {
@@ -48,6 +49,18 @@ func (ds *DummyRunner) TaskList() []*shim.TaskListItem {
 
 func (ds *DummyRunner) TaskInfo(taskID string) shim.TaskInfo {
 	return shim.TaskInfo{}
+}
+
+func (ds *DummyRunner) VolumeFlushBootID() string { return ds.bootID }
+
+func (ds *DummyRunner) FlushVolumes(_ context.Context, bootID string, paths []string) (shim.VolumeFlushResult, error) {
+	if len(paths) == 0 || bootID == "" {
+		return shim.VolumeFlushResult{}, shim.ErrRequest
+	}
+	if bootID != ds.bootID {
+		return shim.VolumeFlushResult{}, shim.ErrFlushBootMismatch
+	}
+	return shim.VolumeFlushResult{Status: "pending"}, nil
 }
 
 func (ds *DummyRunner) Resources(context.Context) shim.Resources {

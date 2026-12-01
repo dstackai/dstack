@@ -14,6 +14,7 @@ from dstack._internal.core.backends.base.compute import (
     ComputeWithInstanceVolumesSupport,
     ComputeWithPrivilegedSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithVolumeFlushSupport,
     ComputeWithVolumeSupport,
     generate_unique_instance_name,
     get_shim_commands,
@@ -61,6 +62,7 @@ class MassedComputeCompute(
     ComputeWithInstanceVolumesSupport,
     ComputeWithPrivilegedSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithVolumeFlushSupport,
     ComputeWithVolumeSupport,
     Compute,
 ):
@@ -91,9 +93,13 @@ class MassedComputeCompute(
         # The image's SSH user is case-sensitive. The startup command runs as root.
         key_script = get_add_authorized_keys_script(instance_config.get_public_keys())
         install_keys = shlex.join(["sudo", "-H", "-u", "Ubuntu", "sh", "-c", key_script])
-        command = " && ".join(
-            [install_keys, *get_shim_commands(arch=instance_offer.instance.resources.cpu_arch)]
+        shim_commands = get_shim_commands(
+            arch=instance_offer.instance.resources.cpu_arch,
+            backend_shim_env={"DSTACK_SHIM_VOLUME_FLUSH": "1"}
+            if instance_config.volumes
+            else None,
         )
+        command = " && ".join([install_keys, *shim_commands])
         if not instance_config.volumes:
             name = generate_unique_instance_name(instance_config, with_provider_ref=True)
             instance_id = self.api_client.launch(name, instance_offer.instance.name, command)

@@ -10,6 +10,13 @@ type HealthcheckResponse struct {
 	Service                 string `json:"service"`
 	Version                 string `json:"version"`
 	SupportsVolumeMountPath bool   `json:"supports_volume_mount_path"`
+	SupportsVolumeFlush     bool   `json:"supports_volume_flush"`
+	BootID                  string `json:"boot_id,omitempty"`
+}
+
+type FlushVolumesRequest struct {
+	BootID string   `json:"boot_id"`
+	Paths  []string `json:"paths"`
 }
 
 type ShutdownRequest struct {

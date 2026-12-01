@@ -26,6 +26,7 @@ from dstack._internal.core.backends.base.compute import (
     ComputeWithPrivateGatewaySupport,
     ComputeWithPrivilegedSupport,
     ComputeWithReservationSupport,
+    ComputeWithVolumeFlushSupport,
     ComputeWithVolumeSupport,
 )
 from dstack._internal.core.models.backends.base import BackendType
@@ -1531,6 +1532,7 @@ class ComputeMockSpec(
     ComputeWithGatewaySupport,
     ComputeWithGatewayLoadBalancerSupport,
     ComputeWithPrivateGatewaySupport,
+    ComputeWithVolumeFlushSupport,
     ComputeWithVolumeSupport,
 ):
     """

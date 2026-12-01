@@ -1,9 +1,14 @@
-from dstack._internal.core.backends.base.compute import ComputeWithVolumeSupport
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from typing import Optional
+from uuid import UUID
+
+from dstack._internal.core.backends.base.compute import Compute, ComputeWithVolumeFlushSupport
 from dstack._internal.core.backends.features import get_backends_with_resource_listing_support
+from dstack._internal.core.consts import DSTACK_SHIM_HTTP_PORT
 from dstack._internal.core.errors import (
     BackendError,
     NotYetTerminated,
-    SSHError,
 )
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import OrphanCleanupMode
@@ -15,6 +20,7 @@ from dstack._internal.server.background.pipeline_tasks.instances.common import (
     ProcessResult,
     get_termination_deadline,
     next_termination_retry_at,
+    run_instance_call,
     set_status_update,
 )
 from dstack._internal.server.models import InstanceModel
@@ -23,16 +29,23 @@ from dstack._internal.server.services.instances import (
     get_instance_provisioning_data,
     get_instance_ssh_private_keys,
 )
+from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.pool import (
     instance_connection_pool,
 )
+from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
 from dstack._internal.utils.common import get_current_datetime, run_async
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 
-async def terminate_instance(instance_model: InstanceModel) -> ProcessResult:
+async def terminate_instance(
+    instance_model: InstanceModel,
+    volume_executor: Optional[ThreadPoolExecutor] = None,
+    *,
+    job_provisioning_data: Optional[JobProvisioningData] = None,
+) -> ProcessResult:
     result = ProcessResult()
     now = get_current_datetime()
     if (
@@ -41,10 +54,11 @@ async def terminate_instance(instance_model: InstanceModel) -> ProcessResult:
     ):
         return result
 
-    job_provisioning_data = get_instance_provisioning_data(instance_model)
+    if job_provisioning_data is None:
+        job_provisioning_data = get_instance_provisioning_data(instance_model)
     if job_provisioning_data is not None and job_provisioning_data.backend != BackendType.REMOTE:
         try:
-            await _terminate_in_backend(instance_model, job_provisioning_data)
+            await _terminate_in_backend(instance_model, job_provisioning_data, volume_executor)
             result.release_volume_attachments = list(job_provisioning_data.volume_mounts or ())
         except Exception as exc:
             first_retry_at = instance_model.first_termination_retry_at
@@ -97,7 +111,12 @@ async def terminate_instance(instance_model: InstanceModel) -> ProcessResult:
             )
 
     if job_provisioning_data is not None:
-        instance_connection_pool.drop_by_jpd(job_provisioning_data)
+        if volume_executor is None:
+            instance_connection_pool.drop_by_jpd(job_provisioning_data)
+        else:
+            await run_instance_call(
+                volume_executor, instance_connection_pool.drop_by_jpd, job_provisioning_data
+            )
 
     result.instance_update_map["deleted"] = True
     result.instance_update_map["deleted_at"] = NOW_PLACEHOLDER
@@ -113,8 +132,10 @@ async def terminate_instance(instance_model: InstanceModel) -> ProcessResult:
 
 
 async def _terminate_in_backend(
-    instance_model: InstanceModel, job_provisioning_data: JobProvisioningData
-):
+    instance_model: InstanceModel,
+    job_provisioning_data: JobProvisioningData,
+    volume_executor: Optional[ThreadPoolExecutor],
+) -> None:
     async with backends_cache.lease_project_backend_by_type(
         project=instance_model.project,
         backend_type=job_provisioning_data.backend,
@@ -130,14 +151,16 @@ async def _terminate_in_backend(
             return
         compute = backend.compute()
         if job_provisioning_data.volume_mounts and job_provisioning_data.hostname:
-            assert isinstance(compute, ComputeWithVolumeSupport)
-            paths = await run_async(compute.get_volume_mounts_to_sync, job_provisioning_data)
-            if paths is None:
-                # Disappearance was confirmed without a guest. A second lookup could
-                # observe a running VM and delete it without ever flushing its mounts.
-                return
-            if paths:
-                await _sync_volume_mounts(instance_model, job_provisioning_data, paths)
+            if volume_executor is None:
+                raise BackendError("Mounted instance termination requires a volume flush")
+            await run_instance_call(
+                volume_executor,
+                _terminate_with_volumes,
+                compute,
+                job_provisioning_data,
+                get_instance_ssh_private_keys(instance_model),
+            )
+            return
         logger.debug("Terminating runner instance %s", job_provisioning_data.hostname)
         await run_async(
             compute.terminate_instance,
@@ -147,21 +170,40 @@ async def _terminate_in_backend(
         )
 
 
-async def _sync_volume_mounts(
-    instance_model: InstanceModel, job_provisioning_data: JobProvisioningData, paths: list[str]
+def _terminate_with_volumes(
+    compute: Compute,
+    data: JobProvisioningData,
+    ssh_private_keys: tuple[str, Optional[str]],
 ) -> None:
-    conn = await run_async(
-        instance_connection_pool.get_or_open,
-        get_instance_ssh_private_keys(instance_model),
-        job_provisioning_data,
-        None,
-    )
-    if conn is None:
-        raise BackendError("Could not connect to the VM to flush its volumes")
-    try:
-        await conn.sync_volume_mounts(paths)
-    except SSHError as e:
-        raise BackendError("Could not flush the VM's volume mounts") from e
+    if isinstance(compute, ComputeWithVolumeFlushSupport):
+        paths = compute.get_volume_mounts_to_sync(data)
+        if paths is None:
+            # The provider confirmed this VM is gone. Never issue a second lookup or DELETE.
+            return
+        if paths:
+            if data.volume_mount_boot_id is None:
+                raise BackendError(
+                    "Cannot confirm the guest boot on which the volumes were mounted"
+                )
+            try:
+                _check_volume_flush(ssh_private_keys, data, None, data.volume_mount_boot_id, paths)
+            except (client.PeerConnectionError, client.ShimError) as e:
+                raise BackendError(f"Cannot confirm the volume flush: {e}") from e
+    elif data.volume_mount_boot_id is not None:
+        raise BackendError("The backend no longer supports the required volume flush")
+    compute.terminate_instance(data.instance_id, data.region, data.backend_data)
+
+
+@runner_ssh_tunnel
+def _check_volume_flush(
+    addresses: Mapping[int, client.LocalAddress], boot_id: UUID, paths: list[str]
+) -> None:
+    shim = client.ShimClient.from_address(addresses[DSTACK_SHIM_HTTP_PORT])
+    result = shim.flush_volumes(boot_id, paths)
+    if result.status == "pending":
+        raise NotYetTerminated("Waiting for the instance to flush its mounted volumes")
+    if result.status != "done" or result.error is not None:
+        raise BackendError(result.error or "The instance could not flush its mounted volumes")
 
 
 def _format_error(exc: Exception) -> str:

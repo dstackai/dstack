@@ -355,6 +355,8 @@ class JobProvisioningData(CoreModel):
     """`backend_data` stores backend-specific data in JSON."""
     volume_mounts: Optional[dict[UUID, str]] = Field(default=None, exclude_if=lambda v: v is None)
     """Host mount paths by dstack volume ID. The backend confirms them before publishing hostname."""
+    volume_mount_boot_id: Optional[UUID] = Field(default=None, exclude_if=lambda v: v is None)
+    """Guest boot on which the volume mounts were admitted. Required before flushing them."""
     gpu_driver: Optional[GpuDriverInfo] = None
     """`gpu_driver` is the accelerator driver installed on the host, when known.
     Detected via the shim for VM-based backends and SSH fleets; taken from the

@@ -27,6 +27,8 @@ type TaskRunner interface {
 	Terminate(ctx context.Context, taskID string, timeout uint, reason string, message string) error
 	Remove(ctx context.Context, taskID string) error
 	ProcessTasks(ctx context.Context)
+	VolumeFlushBootID() string
+	FlushVolumes(ctx context.Context, bootID string, paths []string) (shim.VolumeFlushResult, error)
 
 	Resources(context.Context) shim.Resources
 	Gpus(context.Context) []host.GpuInfo
@@ -94,6 +96,9 @@ func NewShimServer(
 	r.AddHandler("POST", "/api/shutdown", s.ShutdownHandler)
 	r.AddHandler("GET", "/api/instance/health", s.InstanceHealthHandler)
 	r.AddHandler("GET", "/api/instance/info", s.InstanceInfoHandler)
+	if runner.VolumeFlushBootID() != "" {
+		r.AddHandler("POST", "/api/instance/flush-volumes", s.FlushVolumesHandler)
+	}
 	r.AddHandler("GET", "/api/components", s.ComponentListHandler)
 	r.AddHandler("POST", "/api/components/install", s.ComponentInstallHandler)
 	r.AddHandler("GET", "/api/tasks", s.TaskListHandler)

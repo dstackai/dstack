@@ -318,6 +318,14 @@ class TestShimClientNegotiate(BaseShimClientTest):
 
 
 class TestShimClientResponseErrors(BaseShimClientTest):
+    def test_flush_requires_completed_http_response(self, client: ShimClient, http_mock: HTTPMock):
+        # A 202 acknowledges receipt. Its body must never authorize instance deletion.
+        http_mock.post(
+            f"{SHIM_URL}/api/instance/flush-volumes", status_code=202, json={"status": "done"}
+        )
+        with pytest.raises(ShimResponseStatusError):
+            client.flush_volumes(uuid.uuid4(), ["/persistent/checkpoints"])
+
     def test_status_error(self, client: ShimClient, http_mock: HTTPMock):
         http_mock.get(
             f"{SHIM_URL}/test/path",

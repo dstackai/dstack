@@ -3,11 +3,12 @@ import datetime as dt
 from unittest.mock import Mock
 
 import pytest
+import pytest_asyncio
 
 from dstack._internal.core.backends.base.compute import GoArchType
 from dstack._internal.server.background.pipeline_tasks.instances import (
     InstanceFetcher,
-    InstanceWorker,
+    InstancePipeline,
 )
 from dstack._internal.server.background.pipeline_tasks.instances import (
     ssh_deploy as instances_ssh_deploy,
@@ -32,9 +33,11 @@ def fetcher() -> InstanceFetcher:
     )
 
 
-@pytest.fixture
-def worker() -> InstanceWorker:
-    return InstanceWorker(queue=asyncio.Queue(), heartbeater=Mock(), pipeline_hinter=Mock())
+@pytest_asyncio.fixture
+async def worker():
+    pipeline = InstancePipeline(workers_num=1, pipeline_hinter=Mock())
+    yield pipeline._workers[0]
+    await pipeline.volume_operations.drain()
 
 
 @pytest.fixture
