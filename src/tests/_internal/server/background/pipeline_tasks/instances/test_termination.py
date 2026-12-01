@@ -284,6 +284,7 @@ class TestTermination:
         jpd = get_job_provisioning_data(backend=BackendType.MASSEDCOMPUTE)
         jpd.volume_mounts = {volume.id: "/persistent/checkpoints"}
         jpd.volume_mount_boot_id = uuid.uuid4()
+        jpd.shim_unix_socket = True
         instance = await create_instance(
             session,
             project,

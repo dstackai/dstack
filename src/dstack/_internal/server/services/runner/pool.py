@@ -9,7 +9,11 @@ from tempfile import TemporaryDirectory
 from typing import Collection, Optional, Union
 from weakref import WeakValueDictionary
 
-from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT, DSTACK_SHIM_HTTP_PORT
+from dstack._internal.core.consts import (
+    DSTACK_RUNNER_HTTP_PORT,
+    DSTACK_SHIM_HTTP_PORT,
+    DSTACK_SHIM_SOCKET_PATH,
+)
 from dstack._internal.core.errors import SSHError
 from dstack._internal.core.models.instances import SSHConnectionParams
 from dstack._internal.core.models.runs import JobProvisioningData, JobRuntimeData
@@ -42,6 +46,7 @@ class InstanceConnectionKey:
     hostname: str
     port: int
     ports_to_forward: tuple[int, ...]
+    shim_unix_socket: bool = False
 
     @staticmethod
     def from_jpd(
@@ -53,6 +58,7 @@ class InstanceConnectionKey:
             hostname=jpd.hostname,
             port=jpd.ssh_port,
             ports_to_forward=tuple(container_to_host_port_map.values()),
+            shim_unix_socket=jpd.shim_unix_socket,
         )
 
 
@@ -214,7 +220,9 @@ class InstanceConnection:
             port=jpd.ssh_port,
             identity=InstanceConnection._get_identity(ssh_private_key),
             control_sock_path=self._control_socket_path,
-            forwarded_sockets=self._get_forwarded_sockets(self._host_port_to_uds_map),
+            forwarded_sockets=self._get_forwarded_sockets(
+                self._host_port_to_uds_map, self._key.shim_unix_socket
+            ),
             ssh_proxies=InstanceConnection._get_proxies(ssh_private_key, jpd),
             options={
                 **SSH_DEFAULT_OPTIONS,
@@ -324,6 +332,8 @@ class InstanceConnection:
             _get_connections_dir()
             / f"{key.hostname}:{key.port},{','.join(map(str, key.ports_to_forward))}"
         )
+        if key.shim_unix_socket:
+            conn_dir = conn_dir.with_name(conn_dir.name + ",shim-unix")
         conn_dir.mkdir(parents=True, exist_ok=True)
         # Connection_dir can have a long path that won't be accepted by the ssh command,
         # so we create a short temporary symlink.
@@ -343,11 +353,17 @@ class InstanceConnection:
         return {port: conn_dir / f"{port}.sock" for port in ports_to_forward}
 
     @staticmethod
-    def _get_forwarded_sockets(host_port_to_uds_map: dict[int, Path]) -> list[SocketPair]:
+    def _get_forwarded_sockets(
+        host_port_to_uds_map: dict[int, Path], shim_unix_socket: bool = False
+    ) -> list[SocketPair]:
         return [
             SocketPair(
                 local=UnixSocket(path=path),
-                remote=IPSocket(host="localhost", port=port),
+                remote=(
+                    UnixSocket(path=DSTACK_SHIM_SOCKET_PATH)
+                    if shim_unix_socket and port == DSTACK_SHIM_HTTP_PORT
+                    else IPSocket(host="localhost", port=port)
+                ),
             )
             for port, path in host_port_to_uds_map.items()
         ]

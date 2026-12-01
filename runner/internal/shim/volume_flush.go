@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,8 +20,9 @@ import (
 )
 
 var (
-	ErrFlushPathsChanged = errors.New("instance was sealed for a different set of volume mounts")
-	ErrFlushBootMismatch = errors.New("instance boot ID differs from the admitted VM")
+	ErrVolumeConflict   = errors.New("volume admission conflict")
+	ErrMountNotReady    = errors.New("volume mounts are not ready")
+	ErrMountUnsupported = errors.New("volume mount cannot be admitted")
 )
 
 type VolumeFlushResult struct {
@@ -29,24 +31,26 @@ type VolumeFlushResult struct {
 }
 
 type terminalVolumeFlush struct {
-	mu       sync.Mutex
-	starts   sync.WaitGroup
-	seal     *volumeFlushSeal
-	recorded bool
-	restored bool
-	attempt  *volumeFlushAttempt
-	// The worker keeps these descriptors until the shim exits. A regular mount ID
-	// cannot be recycled while its original mount is pinned.
-	pins map[string]*pinnedVolume
+	user      string
+	mu        sync.Mutex
+	admission sync.Mutex
+	starts    sync.WaitGroup
+	seal      *volumeFlushSeal
+	attempt   *volumeFlushAttempt
 }
 
+const (
+	volumesAdmitted = "admitted"
+	volumesFlushing = "flushing"
+	volumesFlushed  = "flushed"
+)
+
+// A record is immutable once published. MountIDs are unique on the recorded boot.
 type volumeFlushSeal struct {
-	BootID string   `json:"boot_id"`
-	Paths  []string `json:"paths"`
-	// Unique mount IDs survive a shim restart on this boot (Linux 6.8+).
-	// A zero entry means that only the current shim's live pins can prove identity.
-	MountIDs []uint64 `json:"mount_ids,omitempty"`
-	Complete bool     `json:"complete,omitempty"`
+	BootID   string   `json:"boot_id"`
+	Paths    []string `json:"paths"`
+	MountIDs []uint64 `json:"mount_ids"`
+	Phase    string   `json:"phase"`
 }
 
 type volumeFlushAttempt struct {
@@ -54,24 +58,91 @@ type volumeFlushAttempt struct {
 	err  error
 }
 
-type pinnedVolume struct {
-	*os.File
-	mountID  uint64
-	uniqueID uint64
-}
-
-// VolumeFlushBootID is empty on instances that did not opt in or lack a Linux boot ID.
-func (d *DockerRunner) VolumeFlushBootID() string {
+func (d *DockerRunner) VolumeFlushUser() string {
 	if d.flush == nil {
 		return ""
 	}
-	id, _ := readBootID()
-	return id
+	return d.flush.user
 }
 
-// FlushVolumes seals the VM, then starts or polls one flush. The local seal must
-// be durable before acknowledging the first request. Docker and volume I/O is
-// done by the worker; disconnecting the caller does not cancel it.
+// AdmitVolumeMounts fixes the filesystem identities before this VM accepts any tasks.
+// A replay after a lost reply verifies the original identities without replacing them.
+func (d *DockerRunner) AdmitVolumeMounts(paths []string) (string, error) {
+	f := d.flush
+	if f == nil {
+		return "", fmt.Errorf("%w: volume admission is disabled", ErrRequest)
+	}
+	paths, err := canonicalFlushPaths(paths)
+	if err != nil {
+		return "", err
+	}
+	bootID, err := readBootID()
+	if err != nil {
+		return "", err
+	}
+	// A stalled provider mount must not tie up subsequent callers or unrelated shim requests.
+	if !f.admission.TryLock() {
+		return "", fmt.Errorf("%w: verification in progress", ErrMountNotReady)
+	}
+	defer f.admission.Unlock()
+	f.mu.Lock()
+	seal := f.seal
+	f.mu.Unlock()
+	if seal != nil {
+		if err := seal.matches(bootID, paths); err != nil {
+			return "", err
+		}
+		if seal.Phase != volumesAdmitted {
+			return "", fmt.Errorf("%w: instance is terminating", ErrVolumeConflict)
+		}
+	}
+	ids := make([]uint64, len(paths))
+	for i, path := range paths {
+		file, id, err := openVolumeMount(path)
+		if err != nil {
+			if errors.Is(err, errUniqueMountIDUnavailable) || errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.ELOOP) {
+				return "", fmt.Errorf("%w: %w", ErrMountUnsupported, err)
+			}
+			return "", fmt.Errorf("%w: %w", ErrMountNotReady, err)
+		}
+		defer file.Close()
+		if seal != nil && seal.MountIDs[i] != id {
+			return "", fmt.Errorf("%w: volume mount %q changed since admission", ErrVolumeConflict, path)
+		}
+		ids[i] = id
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.seal != seal {
+		return "", fmt.Errorf("%w: instance is terminating", ErrVolumeConflict)
+	}
+	if seal == nil {
+		if err := d.saveVolumeFlushSeal(&volumeFlushSeal{BootID: bootID, Paths: paths, MountIDs: ids, Phase: volumesAdmitted}); err != nil {
+			return "", err
+		}
+	}
+	return bootID, nil
+}
+
+func (s *volumeFlushSeal) matches(bootID string, paths []string) error {
+	if s == nil {
+		return fmt.Errorf("%w: no volume mounts were admitted", ErrVolumeConflict)
+	}
+	if s.BootID != bootID {
+		return fmt.Errorf("%w: VM boot changed since admission", ErrVolumeConflict)
+	}
+	if !slices.Equal(s.Paths, paths) {
+		return fmt.Errorf("%w: different set of admitted mount paths", ErrVolumeConflict)
+	}
+	return nil
+}
+
+// canStart must be checked under mu together with accepting the submission/start.
+func (f *terminalVolumeFlush) canStart() bool {
+	id, err := readBootID()
+	return err == nil && f.seal != nil && f.seal.BootID == id && f.seal.Phase == volumesAdmitted
+}
+
 func (d *DockerRunner) FlushVolumes(ctx context.Context, expectedBootID string, paths []string) (VolumeFlushResult, error) {
 	f := d.flush
 	if f == nil {
@@ -85,7 +156,7 @@ func (d *DockerRunner) FlushVolumes(ctx context.Context, expectedBootID string, 
 		return VolumeFlushResult{}, err
 	}
 	if expectedBootID != bootID {
-		return VolumeFlushResult{}, ErrFlushBootMismatch
+		return VolumeFlushResult{}, fmt.Errorf("%w: unexpected VM boot ID", ErrVolumeConflict)
 	}
 	paths, err = canonicalFlushPaths(paths)
 	if err != nil {
@@ -93,36 +164,31 @@ func (d *DockerRunner) FlushVolumes(ctx context.Context, expectedBootID string, 
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.seal == nil {
-		f.seal = &volumeFlushSeal{BootID: bootID, Paths: paths}
-	} else if !slices.Equal(f.seal.Paths, paths) {
-		return VolumeFlushResult{}, ErrFlushPathsChanged
+	if err := f.seal.matches(bootID, paths); err != nil {
+		return VolumeFlushResult{}, err
 	}
-	if !f.recorded {
-		if err := d.saveVolumeFlushSeal(); err != nil {
+	if f.seal.Phase == volumesFlushed {
+		return VolumeFlushResult{Status: "done"}, nil
+	}
+	if f.seal.Phase == volumesAdmitted {
+		if err := d.setVolumePhase(volumesFlushing); err != nil {
 			return VolumeFlushResult{}, err
 		}
-		f.recorded = true
 	}
 	if attempt := f.attempt; attempt != nil {
 		select {
 		case <-attempt.done:
-			if attempt.err != nil {
-				f.attempt = nil // Deliver the failure once before starting a retry.
-				return VolumeFlushResult{Status: "failed", Error: attempt.err.Error()}, nil
-			}
-			return VolumeFlushResult{Status: "done"}, nil
+			f.attempt = nil
+			return VolumeFlushResult{Status: "failed", Error: attempt.err.Error()}, nil
 		default:
 			return VolumeFlushResult{Status: "pending"}, nil
 		}
 	}
-	if f.seal.Complete && f.seal.BootID == bootID {
-		return VolumeFlushResult{Status: "done"}, nil
-	}
 	attempt := &volumeFlushAttempt{done: make(chan struct{})}
+	seal := f.seal
 	f.attempt = attempt
 	go func() {
-		attempt.err = d.flushStoppedVolumes(ctx)
+		attempt.err = d.flushStoppedVolumes(ctx, seal)
 		close(attempt.done)
 	}()
 	return VolumeFlushResult{Status: "pending"}, nil
@@ -157,15 +223,28 @@ var readBootID = sync.OnceValues(func() (string, error) {
 const volumeFlushSealName = ".terminal-volume-flush.json"
 
 func (d *DockerRunner) initVolumeFlush() error {
-	if os.Getenv("DSTACK_SHIM_VOLUME_FLUSH") != "1" {
+	user := os.Getenv("DSTACK_SHIM_VOLUME_FLUSH_USER")
+	if user == "" {
 		return nil
 	}
-	d.flush = &terminalVolumeFlush{}
-	path := filepath.Join(d.dockerParams.TasksDir(), volumeFlushSealName)
-	data, err := os.ReadFile(path)
+	d.flush = &terminalVolumeFlush{user: user}
+	dir, err := openVolumeState(unix.AT_FDCWD, d.dockerParams.TasksDir(), unix.S_IFDIR)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	marker, err := openVolumeState(int(dir.Fd()), volumeFlushSealName, unix.S_IFREG)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer marker.Close()
+	data, err := io.ReadAll(marker)
 	if err != nil {
 		return err
 	}
@@ -175,143 +254,133 @@ func (d *DockerRunner) initVolumeFlush() error {
 	}
 	paths, err := canonicalFlushPaths(seal.Paths)
 	if err != nil || !slices.Equal(paths, seal.Paths) || seal.BootID == "" ||
-		(len(seal.MountIDs) != 0 && len(seal.MountIDs) != len(paths)) {
+		len(seal.MountIDs) != len(paths) || slices.Contains(seal.MountIDs, 0) ||
+		(seal.Phase != volumesAdmitted && seal.Phase != volumesFlushing && seal.Phase != volumesFlushed) {
 		return errors.New("invalid terminal volume flush seal")
 	}
 	d.flush.seal = &seal
-	d.flush.recorded = true
-	d.flush.restored = true
 	return nil
 }
 
-func (d *DockerRunner) saveVolumeFlushSeal() error {
-	dir := d.dockerParams.TasksDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// setVolumePhase and saveVolumeFlushSeal publish a new immutable record under flush.mu.
+func (d *DockerRunner) setVolumePhase(phase string) error {
+	next := *d.flush.seal
+	next.Phase = phase
+	return d.saveVolumeFlushSeal(&next)
+}
+
+func (d *DockerRunner) saveVolumeFlushSeal(seal *volumeFlushSeal) error {
+	path := d.dockerParams.TasksDir()
+	if err := os.MkdirAll(path, 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(d.flush.seal)
+	dir, err := openVolumeState(unix.AT_FDCWD, path, unix.S_IFDIR)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, volumeFlushSealName)
-	if err := writeFileSync(path+".tmp", data, 0o600); err != nil {
+	defer dir.Close()
+	data, err := json.Marshal(seal)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(path+".tmp", path); err != nil {
+	dirFD := int(dir.Fd())
+	const tmp = volumeFlushSealName + ".tmp"
+	if err := unix.Unlinkat(dirFD, tmp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
 		return err
 	}
-	// Persist both the rename and a newly created tasks directory.
-	for _, directory := range []string{dir, filepath.Dir(dir)} {
-		file, err := os.Open(directory)
-		if err != nil {
-			return err
-		}
-		if err := errors.Join(file.Sync(), file.Close()); err != nil {
-			return err
-		}
+	fd, err := unix.Openat(dirFD, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0600)
+	if err != nil {
+		return err
 	}
+	file := os.NewFile(uintptr(fd), tmp)
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	if err := unix.Renameat(dirFD, tmp, dirFD, volumeFlushSealName); err != nil {
+		return err
+	}
+	if err := dir.Sync(); err != nil {
+		return err
+	}
+	parent, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(parent.Sync(), parent.Close()); err != nil {
+		return err
+	}
+	d.flush.seal = seal
 	return nil
 }
 
-func (d *DockerRunner) flushStoppedVolumes(ctx context.Context) error {
-	f := d.flush
-	bootID, err := readBootID()
+// Only shim-owned state can authorize a bind or replay a completed flush.
+func openVolumeState(dirFD int, path string, kind uint32) (*os.File, error) {
+	fd, err := unix.Openat2(dirFD, path, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NONBLOCK, Resolve: unix.RESOLVE_NO_SYMLINKS})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if bootID != f.seal.BootID {
-		return errors.New("VM rebooted after the termination seal; original mounts cannot be confirmed")
+	var st unix.Stat_t
+	if err = unix.Fstat(fd, &st); err == nil && (st.Mode&unix.S_IFMT != kind || st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0) {
+		err = fmt.Errorf("unsafe ownership, permissions, or file type for volume state %q", path)
 	}
-	if f.restored && (len(f.seal.MountIDs) == 0 || slices.Contains(f.seal.MountIDs, 0)) {
-		return errors.New("shim restarted without persistent mount identities; manual recovery is required")
+	if err != nil {
+		_ = unix.Close(fd)
+		return nil, err
 	}
-	// Pin the original mounts and persist their identities before starting the
-	// flush, so a retry cannot certify a replacement filesystem at the same path.
-	if f.pins == nil {
-		f.pins = make(map[string]*pinnedVolume)
-	}
-	for i, path := range f.seal.Paths {
-		mount, err := openFlushMount(path)
-		if err != nil {
-			return err
-		}
-		if prior := f.pins[path]; prior != nil {
-			_ = mount.Close()
-			if mount.mountID != prior.mountID {
-				return fmt.Errorf("volume mount %q changed since termination started", path)
-			}
-			continue
-		}
-		if f.restored && f.seal.MountIDs[i] != mount.uniqueID {
-			_ = mount.Close()
-			return fmt.Errorf("volume mount %q changed since the shim restarted", path)
-		}
-		f.pins[path] = mount
-	}
-	if len(f.seal.MountIDs) == 0 {
-		ids := make([]uint64, len(f.seal.Paths))
-		for i, path := range f.seal.Paths {
-			ids[i] = f.pins[path].uniqueID
-		}
-		f.seal.MountIDs = ids
-		if err := d.saveVolumeFlushSeal(); err != nil {
-			f.seal.MountIDs = nil
-			return err
-		}
-	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+func (d *DockerRunner) flushStoppedVolumes(ctx context.Context, seal *volumeFlushSeal) error {
 	if err := d.stopVolumeWriters(ctx); err != nil {
 		return err
 	}
-	// fsync each pinned mount root, mirroring GNU sync -- <directory>.
-	for _, path := range f.seal.Paths {
-		if err := f.pins[path].Sync(); err != nil {
-			return fmt.Errorf("flush volume mount %q: %w", path, err)
-		}
-	}
-	// A mount can change while another remote filesystem is flushing.
-	for _, path := range f.seal.Paths {
-		current, err := openFlushMount(path)
+	for i, path := range seal.Paths {
+		f, id, err := openVolumeMount(path)
 		if err != nil {
 			return err
 		}
-		_ = current.Close()
-		if current.mountID != f.pins[path].mountID {
+		if id != seal.MountIDs[i] {
+			_ = f.Close()
+			return fmt.Errorf("volume mount %q changed since admission", path)
+		}
+		// fsync the same verified directory descriptor, mirroring GNU sync -- <directory>.
+		err = f.Sync()
+		closeErr := f.Close()
+		if err := errors.Join(err, closeErr); err != nil {
+			return fmt.Errorf("flush volume mount %q: %w", path, err)
+		}
+	}
+	for i, path := range seal.Paths {
+		f, id, err := openVolumeMount(path)
+		if err != nil {
+			return err
+		}
+		_ = f.Close()
+		if id != seal.MountIDs[i] {
 			return fmt.Errorf("volume mount %q changed during flush", path)
 		}
 	}
-	// The same sealed guest can replay a lost acknowledgment after shim restart,
-	// including on kernels without persistent unique mount IDs.
-	f.seal.Complete = true
-	if err := d.saveVolumeFlushSeal(); err != nil {
-		f.seal.Complete = false
-		return err
-	}
-	return nil
+	d.flush.mu.Lock()
+	defer d.flush.mu.Unlock()
+	return d.setVolumePhase(volumesFlushed)
 }
 
-func openFlushMount(path string) (*pinnedVolume, error) {
+func openVolumeMount(path string) (*os.File, uint64, error) {
 	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
 		Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("open volume mount %q: %w", path, err)
+		return nil, 0, fmt.Errorf("open volume mount %q: %w", path, err)
 	}
-	id, err := verifiedMountID(fd, path)
+	id, err := verifiedMountID(fd, path, unix.STATX_MNT_ID_UNIQUE)
 	if err != nil {
 		_ = unix.Close(fd)
-		return nil, err
+		return nil, 0, err
 	}
-	var st unix.Statx_t
-	err = unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID_UNIQUE, &st)
-	if err != nil && !errors.Is(err, unix.EINVAL) {
-		_ = unix.Close(fd)
-		return nil, err
-	}
-	var uniqueID uint64
-	if st.Mask&unix.STATX_MNT_ID_UNIQUE != 0 {
-		uniqueID = st.Mnt_id
-	}
-	return &pinnedVolume{File: os.NewFile(uintptr(fd), path), mountID: id, uniqueID: uniqueID}, nil
+	return os.NewFile(uintptr(fd), path), id, nil
 }
 
 func (d *DockerRunner) stopVolumeWriters(ctx context.Context) error {

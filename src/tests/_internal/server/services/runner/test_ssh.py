@@ -6,8 +6,13 @@ import httpx2
 import pydantic
 import pytest
 
-from dstack._internal.core.consts import DSTACK_SHIM_HTTP_PORT
+from dstack._internal.core.consts import (
+    DSTACK_RUNNER_HTTP_PORT,
+    DSTACK_SHIM_HTTP_PORT,
+    DSTACK_SHIM_SOCKET_PATH,
+)
 from dstack._internal.core.errors import SSHError
+from dstack._internal.core.services.ssh.tunnel import IPSocket, UnixSocket
 from dstack._internal.server.schemas.runner import HealthcheckResponse
 from dstack._internal.server.services.runner.client import (
     LocalAddress,
@@ -16,10 +21,28 @@ from dstack._internal.server.services.runner.client import (
     ShimResponseError,
     ShimResponseStatusError,
 )
+from dstack._internal.server.services.runner.pool import InstanceConnection, InstanceConnectionKey
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
 from dstack._internal.server.testing.common import get_job_provisioning_data
 
 FORWARDED_PATHS = {DSTACK_SHIM_HTTP_PORT: Path("/tmp/shim.sock")}
+
+
+class TestInstanceConnection:
+    def test_private_shim_control_uses_a_distinct_tunnel(self):
+        ordinary = get_job_provisioning_data(dockerized=True)
+        mounted = ordinary.model_copy(update={"shim_unix_socket": True})
+        assert InstanceConnectionKey.from_jpd(mounted, None) != InstanceConnectionKey.from_jpd(
+            ordinary, None
+        )
+        ports = {**FORWARDED_PATHS, DSTACK_RUNNER_HTTP_PORT: Path("/tmp/runner.sock")}
+        private, runner = InstanceConnection._get_forwarded_sockets(
+            ports, mounted.shim_unix_socket
+        )
+        assert private.remote == UnixSocket(path=DSTACK_SHIM_SOCKET_PATH)
+        assert runner.remote == IPSocket(host="localhost", port=DSTACK_RUNNER_HTTP_PORT)
+        public, _ = InstanceConnection._get_forwarded_sockets(ports, ordinary.shim_unix_socket)
+        assert public.remote == IPSocket(host="localhost", port=DSTACK_SHIM_HTTP_PORT)
 
 
 def _shim_response(status_code: int, content: bytes) -> httpx2.Response:

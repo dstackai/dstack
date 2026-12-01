@@ -440,8 +440,8 @@ func (d *DockerRunner) Submit(ctx context.Context, cfg TaskConfig) error {
 	if f := d.flush; f != nil {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if f.seal != nil {
-			return fmt.Errorf("%w: instance is terminating", ErrRequest)
+		if !f.canStart() {
+			return fmt.Errorf("%w: instance has no active volume admission", ErrRequest)
 		}
 	}
 	task := NewTaskFromConfig(cfg)
@@ -496,9 +496,9 @@ func (d *DockerRunner) Start(ctx context.Context, taskID string) (err error) {
 	// Fence the entire operation, independent of its entry in TaskStorage.
 	if f := d.flush; f != nil {
 		f.mu.Lock()
-		if f.seal != nil {
+		if !f.canStart() {
 			f.mu.Unlock()
-			return fmt.Errorf("%w: instance is terminating", ErrRequest)
+			return fmt.Errorf("%w: instance has no active volume admission", ErrRequest)
 		}
 		f.starts.Add(1)
 		f.mu.Unlock()
@@ -598,7 +598,7 @@ func (d *DockerRunner) Start(ctx context.Context, taskID string) (err error) {
 	}
 
 	// Volumes mounted by a failed prepareVolumes() call are unmounted by cleanupLocked()
-	err = prepareVolumes(ctx, cfg)
+	err = d.prepareVolumes(ctx, cfg)
 	if err != nil {
 		errMessage := fmt.Sprintf("prepareVolumes error: %s", err.Error())
 		log.Error(ctx, errMessage)

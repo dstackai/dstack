@@ -23,6 +23,10 @@ info:
       we call the older one “Legacy API” and the newer one “Future API”. These versions are not exposed
       via API, clients should figure out them via shim binary version
 
+    When `DSTACK_SHIM_VOLUME_FLUSH_USER` names a management SSH account, the shim serves
+    its entire HTTP API on the Unix socket `/run/dstack-shim/control.sock`. The socket
+    is accessible to that account and root. Ordinary shims use the TCP address below.
+
 servers:
   - url: http://localhost:10998/api
 
@@ -102,11 +106,64 @@ paths:
               schema:
                 $ref: "#/components/schemas/InstanceInfoResponse"
 
+  /instance/volume-mounts:
+    post:
+      summary: Admit the provider mounts before running tasks on this instance
+      description: >
+        Available through the management socket. The shim checks each mount root and
+        records its unique Linux mount ID and boot ID before accepting tasks. Repeating
+        admission verifies the same mounts. Task binds and terminal fsync also verify
+        these identities. This requires kernel support for STATX_MNT_ID_UNIQUE.
+      tags: [Instance]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                paths:
+                  $ref: "#/components/schemas/VolumeMountPaths"
+              required: [paths]
+      responses:
+        "200":
+          description: All requested mounts have been admitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  boot_id:
+                    type: string
+                    format: uuid
+                required: [boot_id]
+        "400":
+          description: Invalid mount path list
+          $ref: "#/components/responses/PlainTextBadRequest"
+        "404":
+          description: The shim uses ordinary TCP transport
+          $ref: "#/components/responses/PlainTextNotFound"
+        "409":
+          description: An admitted identity changed or the instance is terminating
+          $ref: "#/components/responses/PlainTextConflict"
+        "422":
+          description: The kernel lacks unique mount IDs, a path contains a symlink, or the shim lacks mount access
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: Mount verification is in progress, a mount is missing, or the filesystem is temporarily unavailable
+          content:
+            text/plain:
+              schema:
+                type: string
+
   /instance/flush-volumes:
     post:
       summary: Stop instance workloads and flush volume mounts before VM termination
       description: >
-        Available on instances started with `DSTACK_SHIM_VOLUME_FLUSH=1` that expose a boot ID.
+        Available through the management socket after successful volume-mount admission.
         The first request seals the instance against new tasks and starts one background
         operation to stop managed workloads and fsync the specified mount roots.
         Poll with the same boot ID and set of paths. A disconnected caller can rejoin
@@ -130,10 +187,10 @@ paths:
           description: Invalid JSON, missing boot ID, or invalid list of mount paths
           $ref: "#/components/responses/PlainTextBadRequest"
         "404":
-          description: The instance does not advertise volume flush support
+          description: The shim uses ordinary TCP transport
           $ref: "#/components/responses/PlainTextNotFound"
         "409":
-          description: The VM boot ID changed or the instance was sealed for different paths
+          description: The VM boot ID changed or the requested mount set was not admitted
           $ref: "#/components/responses/PlainTextConflict"
         "500":
           description: Cannot read the boot ID or persist the termination seal
@@ -535,17 +592,18 @@ components:
         supports_volume_mount_path:
           type: boolean
           description: The shim can bind volumes from a provider mount path.
-        supports_volume_flush:
-          type: boolean
-          description: The shim supports terminal volume flushing bound to this boot ID.
-        boot_id:
-          type: string
-          format: uuid
-          description: Linux boot ID to record when admitting the instance.
       required:
         - service
         - version
       additionalProperties: false
+
+    VolumeMountPaths:
+      type: array
+      minItems: 1
+      items:
+        type: string
+        pattern: '^/.+'
+      description: Absolute, clean paths to volume mount roots in the guest. Order and duplicates are ignored.
 
     FlushVolumesRequest:
       title: shim.api.FlushVolumesRequest
@@ -556,12 +614,7 @@ components:
           format: uuid
           description: The boot ID recorded when the server admitted this instance.
         paths:
-          type: array
-          minItems: 1
-          items:
-            type: string
-            pattern: '^/.+'
-          description: Absolute, clean paths to volume mount roots in the guest. Order and duplicates are ignored.
+          $ref: "#/components/schemas/VolumeMountPaths"
       required: [boot_id, paths]
 
     VolumeFlushResult:

@@ -181,6 +181,8 @@ def _terminate_with_volumes(
             # The provider confirmed this VM is gone. Never issue a second lookup or DELETE.
             return
         if paths:
+            if not data.shim_unix_socket:
+                raise BackendError("Cannot confirm the volume flush through a private shim socket")
             if data.volume_mount_boot_id is None:
                 raise BackendError(
                     "Cannot confirm the guest boot on which the volumes were mounted"

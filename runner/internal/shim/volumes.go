@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 	"github.com/dstackai/dstack/runner/internal/shim/backends"
 )
 
-func prepareVolumes(ctx context.Context, taskConfig TaskConfig) error {
+func (d *DockerRunner) prepareVolumes(ctx context.Context, taskConfig TaskConfig) error {
 	if len(taskConfig.Volumes) == 0 {
 		return nil
 	}
@@ -28,7 +29,7 @@ func prepareVolumes(ctx context.Context, taskConfig TaskConfig) error {
 			if err != nil {
 				return err
 			}
-			if err := bindMountedVolume(volume.MountPath, target); err != nil {
+			if err := d.bindMountedVolume(volume.MountPath, target); err != nil {
 				return fmt.Errorf("bind mounted volume %s: %w", volume.Name, err)
 			}
 			continue
@@ -85,7 +86,7 @@ func unmountVolumes(ctx context.Context, taskConfig TaskConfig) error {
 
 // bindMountedVolume pins the source directory before checking its mount ID. A provider
 // unmount between verification and bind cannot substitute a directory on the root disk.
-func bindMountedVolume(source, target string) error {
+func (d *DockerRunner) bindMountedVolume(source, target string) error {
 	// Reject symlinks in the entire path, including the provider's mount parent.
 	how := &unix.OpenHow{Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS}
 	fd, err := unix.Openat2(unix.AT_FDCWD, source, how)
@@ -93,8 +94,26 @@ func bindMountedVolume(source, target string) error {
 		return err
 	}
 	defer func() { _ = unix.Close(fd) }()
-	if _, err := verifiedMountID(fd, source); err != nil {
+	mask := unix.STATX_MNT_ID
+	if d.flush != nil {
+		mask = unix.STATX_MNT_ID_UNIQUE
+	}
+	id, err := verifiedMountID(fd, source, mask)
+	if err != nil {
 		return err
+	}
+	if f := d.flush; f != nil {
+		f.mu.Lock()
+		admitted := f.canStart()
+		seal := f.seal
+		f.mu.Unlock()
+		if !admitted {
+			return fmt.Errorf("%w: no active volume admission", ErrVolumeConflict)
+		}
+		i, ok := slices.BinarySearch(seal.Paths, source)
+		if !ok || seal.MountIDs[i] != id {
+			return fmt.Errorf("%w: mount %q differs from admission", ErrVolumeConflict, source)
+		}
 	}
 	// Build a private bind mount before publishing it to Docker. Failure drops the
 	// detached mount when its file descriptor closes.
@@ -117,16 +136,27 @@ func bindMountedVolume(source, target string) error {
 	return unix.MoveMount(tree, "", targetFD, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
 }
 
+var errUniqueMountIDUnavailable = errors.New("kernel does not provide STATX_MNT_ID_UNIQUE")
+
 // verifiedMountID compares the pinned directory with its parent across the mount boundary.
-func verifiedMountID(fd int, source string) (uint64, error) {
+func verifiedMountID(fd int, source string, mask int) (uint64, error) {
 	var dir, parent unix.Statx_t
-	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &dir); err != nil {
+	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_STATX_DONT_SYNC, mask, &dir); err != nil {
+		if mask == unix.STATX_MNT_ID_UNIQUE && errors.Is(err, unix.EINVAL) {
+			return 0, errUniqueMountIDUnavailable
+		}
 		return 0, err
 	}
-	if err := unix.Statx(fd, "..", 0, unix.STATX_MNT_ID, &parent); err != nil {
+	if mask == unix.STATX_MNT_ID_UNIQUE && dir.Mask&uint32(mask) == 0 {
+		return 0, errUniqueMountIDUnavailable
+	}
+	if err := unix.Statx(fd, "..", unix.AT_STATX_DONT_SYNC, mask, &parent); err != nil {
 		return 0, err
 	}
-	if dir.Mask&unix.STATX_MNT_ID == 0 || parent.Mask&unix.STATX_MNT_ID == 0 || dir.Mnt_id == parent.Mnt_id {
+	if dir.Mask&uint32(mask) == 0 || parent.Mask&uint32(mask) == 0 {
+		return 0, fmt.Errorf("kernel does not provide the required mount ID for %q", source)
+	}
+	if dir.Mnt_id == 0 || dir.Mnt_id == parent.Mnt_id {
 		return 0, fmt.Errorf("%s is not a verified mount point", source)
 	}
 	return dir.Mnt_id, nil

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	commonapi "github.com/dstackai/dstack/runner/internal/common/api"
 	"github.com/dstackai/dstack/runner/internal/common/gpu"
+	"github.com/dstackai/dstack/runner/internal/shim"
 	"github.com/dstackai/dstack/runner/internal/shim/host"
 )
 
@@ -26,7 +28,7 @@ func TestHealthcheck(t *testing.T) {
 		t.Errorf("Want status '%d', got '%d'", 200, responseRecorder.Code)
 	}
 
-	expected := `{"service":"dstack-shim","version":"0.0.1.dev2","supports_volume_mount_path":true,"supports_volume_flush":false}`
+	expected := `{"service":"dstack-shim","version":"0.0.1.dev2","supports_volume_mount_path":true}`
 
 	if strings.TrimSpace(responseRecorder.Body.String()) != expected {
 		t.Errorf("Want '%s', got '%s'", expected, responseRecorder.Body.String())
@@ -65,13 +67,13 @@ func TestFlushVolumesRoute(t *testing.T) {
 	if response.Code != 404 {
 		t.Fatalf("disabled flush returned %d", response.Code)
 	}
+	runner.socketUser = "root"
 	runner.bootID = "5aa2c153-6803-4bcf-a6f7-f1ba65f7c092"
 	server = NewShimServer(t.Context(), ":12346", "test", runner, nil, nil, nil, nil)
 	response = httptest.NewRecorder()
-	server.httpServer.Handler.ServeHTTP(response, httptest.NewRequest("GET", "/api/healthcheck", nil))
-	expected := fmt.Sprintf(`{"service":"dstack-shim","version":"test","supports_volume_mount_path":true,"supports_volume_flush":true,"boot_id":"%s"}`, runner.bootID)
-	if response.Code != 200 || strings.TrimSpace(response.Body.String()) != expected {
-		t.Fatalf("enabled healthcheck returned %d %s", response.Code, response.Body.String())
+	server.httpServer.Handler.ServeHTTP(response, httptest.NewRequest("POST", "/api/instance/volume-mounts", strings.NewReader(`{"paths":["/vol"]}`)))
+	if response.Code != 200 || strings.TrimSpace(response.Body.String()) != fmt.Sprintf(`{"boot_id":"%s"}`, runner.bootID) {
+		t.Fatalf("mount admission returned %d %s", response.Code, response.Body.String())
 	}
 	for _, tc := range []struct {
 		body string
@@ -86,6 +88,20 @@ func TestFlushVolumesRoute(t *testing.T) {
 		server.httpServer.Handler.ServeHTTP(response, request)
 		if response.Code != tc.code || (tc.code == 200 && strings.TrimSpace(response.Body.String()) != `{"status":"pending"}`) {
 			t.Errorf("flush %s: got %d %s", tc.body, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestVolumeAdmissionErrorStatus(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{
+		{shim.ErrMountUnsupported, 422}, {shim.ErrMountNotReady, 503}, {shim.ErrVolumeConflict, 409}, {shim.ErrRequest, 400},
+	} {
+		var apiErr *commonapi.Error
+		if !errors.As(volumeRequestError(tc.err), &apiErr) || apiErr.Status != tc.status {
+			t.Errorf("incorrect admission status for %v", tc.err)
 		}
 	}
 }

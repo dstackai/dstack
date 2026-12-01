@@ -95,7 +95,7 @@ class MassedComputeCompute(
         install_keys = shlex.join(["sudo", "-H", "-u", "Ubuntu", "sh", "-c", key_script])
         shim_commands = get_shim_commands(
             arch=instance_offer.instance.resources.cpu_arch,
-            backend_shim_env={"DSTACK_SHIM_VOLUME_FLUSH": "1"}
+            backend_shim_env={"DSTACK_SHIM_VOLUME_FLUSH_USER": "Ubuntu"}
             if instance_config.volumes
             else None,
         )
@@ -125,6 +125,7 @@ class MassedComputeCompute(
         data = _instance_provisioning_data(instance_offer, instance_id)
         data.backend_data = launch.model_dump_json()
         data.volume_mounts = {k: v.mount_path for k, v in volumes.items()}
+        data.shim_unix_socket = True
         return data
 
     def _get_launch_volumes(self, volumes: list[Volume]) -> dict[UUID, MassedComputeVolume]:

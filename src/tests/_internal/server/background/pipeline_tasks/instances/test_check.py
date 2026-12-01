@@ -2,7 +2,7 @@ import datetime as dt
 import logging
 import uuid
 from typing import ClassVar, Optional
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import httpx2
 import pytest
@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal import settings
+from dstack._internal.core.consts import DSTACK_SHIM_HTTP_PORT
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import validate_json_extra_ignore
 from dstack._internal.core.models.fleets import FleetNodesSpec
@@ -43,6 +44,7 @@ from dstack._internal.server.schemas.runner import (
 )
 from dstack._internal.server.services.runner.client import ComponentList, ShimClient
 from dstack._internal.server.testing.common import (
+    ComputeMockSpec,
     create_fleet,
     create_instance,
     create_job,
@@ -181,23 +183,28 @@ class TestCheckInstance:
         else:
             backend.compute().update_provisioning_data.assert_called_once()
 
+    @pytest.mark.parametrize("status_code", [503, 422])
     async def test_deletes_vm_if_volume_never_mounts(
         self,
         test_db,
         session: AsyncSession,
         worker: InstanceWorker,
         monkeypatch: pytest.MonkeyPatch,
+        http_mock,
+        status_code: int,
     ):
         project = await create_project(session)
         data = get_job_provisioning_data(
             backend=BackendType.MASSEDCOMPUTE, hostname=None, dockerized=True
         )
         data.volume_mounts = {uuid.uuid4(): "/persistent/checkpoints"}
+        data.shim_unix_socket = True
         instance = await create_instance(
             session, project, status=InstanceStatus.PROVISIONING, job_provisioning_data=data
         )
         instance.started_at = get_current_datetime()
         backend = Mock()
+        backend.compute.return_value = Mock(spec=ComputeMockSpec)
 
         def set_hostname(data: JobProvisioningData, *args) -> None:
             data.hostname = "192.0.2.1"
@@ -207,23 +214,32 @@ class TestCheckInstance:
             "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
             mock_lease(backend),
         )
-        conn = AsyncMock()
-        conn.has_volume_mounts.return_value = False
+        conn = Mock()
+        conn.forwarded_paths.return_value = {DSTACK_SHIM_HTTP_PORT: DSTACK_SHIM_HTTP_PORT}
+        http_mock.post(
+            f"http://localhost:{DSTACK_SHIM_HTTP_PORT}/api/instance/volume-mounts",
+            status_code=status_code,
+            text="mount unavailable" if status_code == 503 else "kernel lacks unique mount IDs",
+        )
         monkeypatch.setattr(
             instances_check.instance_connection_pool, "get_or_open", lambda *_: conn
         )
         await process_instance(session, worker, instance)
         await session.refresh(instance)
-        conn.has_volume_mounts.assert_awaited_once()
+        assert http_mock.last_request.json() == {"paths": ["/persistent/checkpoints"]}
         assert instance.job_provisioning_data is not None
         assert (
             JobProvisioningData.model_validate_json(instance.job_provisioning_data).hostname
             is None
         )
 
-        instance.started_at = get_current_datetime() - dt.timedelta(hours=1)
-        await process_instance(session, worker, instance)
-        await session.refresh(instance)
+        if status_code == 503:
+            assert instance.status == InstanceStatus.PROVISIONING
+            instance.started_at = get_current_datetime() - dt.timedelta(hours=1)
+            await process_instance(session, worker, instance)
+            await session.refresh(instance)
+        else:
+            assert "kernel lacks unique mount IDs" in (instance.termination_reason_message or "")
         assert instance.status == InstanceStatus.TERMINATING
         await process_instance(session, worker, instance)
         await session.refresh(instance)

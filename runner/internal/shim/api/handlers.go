@@ -16,14 +16,23 @@ func (s *ShimServer) HealthcheckHandler(w http.ResponseWriter, r *http.Request) 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	bootID := s.runner.VolumeFlushBootID()
 	return &HealthcheckResponse{
 		Service:                 "dstack-shim",
 		Version:                 s.version,
 		SupportsVolumeMountPath: true,
-		SupportsVolumeFlush:     bootID != "",
-		BootID:                  bootID,
 	}, nil
+}
+
+func (s *ShimServer) AdmitVolumeMountsHandler(w http.ResponseWriter, r *http.Request) (interface{}, error) {
+	var req VolumeMountsRequest
+	if err := api.DecodeJSONBody(w, r, &req, true); err != nil {
+		return nil, err
+	}
+	bootID, err := s.runner.AdmitVolumeMounts(req.Paths)
+	if err != nil {
+		return nil, volumeRequestError(err)
+	}
+	return &VolumeMountsResponse{BootID: bootID}, nil
 }
 
 // FlushVolumesHandler starts or polls a VM termination operation. It must outlive the request.
@@ -33,13 +42,21 @@ func (s *ShimServer) FlushVolumesHandler(w http.ResponseWriter, r *http.Request)
 		return nil, err
 	}
 	result, err := s.runner.FlushVolumes(s.ctx, req.BootID, req.Paths)
-	if errors.Is(err, shim.ErrFlushPathsChanged) || errors.Is(err, shim.ErrFlushBootMismatch) {
-		return nil, &api.Error{Status: http.StatusConflict, Err: err}
+	return result, volumeRequestError(err)
+}
+
+func volumeRequestError(err error) error {
+	switch {
+	case errors.Is(err, shim.ErrVolumeConflict):
+		return &api.Error{Status: http.StatusConflict, Err: err}
+	case errors.Is(err, shim.ErrMountUnsupported):
+		return &api.Error{Status: http.StatusUnprocessableEntity, Err: err}
+	case errors.Is(err, shim.ErrMountNotReady):
+		return &api.Error{Status: http.StatusServiceUnavailable, Err: err}
+	case errors.Is(err, shim.ErrRequest):
+		return &api.Error{Status: http.StatusBadRequest, Err: err}
 	}
-	if errors.Is(err, shim.ErrRequest) {
-		return nil, &api.Error{Status: http.StatusBadRequest, Err: err}
-	}
-	return result, err
+	return err
 }
 
 func (s *ShimServer) ShutdownHandler(w http.ResponseWriter, r *http.Request) (interface{}, error) {

@@ -355,6 +355,8 @@ class JobProvisioningData(CoreModel):
     """`backend_data` stores backend-specific data in JSON."""
     volume_mounts: Optional[dict[UUID, str]] = Field(default=None, exclude_if=lambda v: v is None)
     """Host mount paths by dstack volume ID. The backend confirms them before publishing hostname."""
+    shim_unix_socket: bool = Field(default=False, exclude_if=lambda v: not v)
+    """The shim listens on its private Unix socket on the guest. Forward it over SSH."""
     volume_mount_boot_id: Optional[UUID] = Field(default=None, exclude_if=lambda v: v is None)
     """Guest boot on which the volume mounts were admitted. Required before flushing them."""
     gpu_driver: Optional[GpuDriverInfo] = None

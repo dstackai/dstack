@@ -14,7 +14,7 @@ func TestBindMountedVolume(t *testing.T) {
 	source := t.TempDir()
 	target := filepath.Join(t.TempDir(), "bind")
 	// A provider can leave the directory behind even when its filesystem is missing.
-	require.ErrorContains(t, bindMountedVolume(source, target), "not a verified mount point")
+	require.ErrorContains(t, (&DockerRunner{}).bindMountedVolume(source, target), "not a verified mount point")
 
 	if err := unix.Mount("tmpfs", source, "tmpfs", 0, "size=1m"); errors.Is(err, unix.EPERM) {
 		t.Skip("mounting tmpfs requires CAP_SYS_ADMIN")
@@ -25,13 +25,13 @@ func TestBindMountedVolume(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(source, "checkpoint"), []byte("saved"), 0o600))
 	alias := filepath.Join(t.TempDir(), "mounts")
 	require.NoError(t, os.Symlink(filepath.Dir(source), alias))
-	require.ErrorIs(t, bindMountedVolume(filepath.Join(alias, filepath.Base(source)), target), unix.ELOOP)
+	require.ErrorIs(t, (&DockerRunner{}).bindMountedVolume(filepath.Join(alias, filepath.Base(source)), target), unix.ELOOP)
 	cfg := TaskConfig{
 		ID:           filepath.Base(filepath.Dir(source)),
 		Volumes:      []VolumeInfo{{Name: "data", Backend: "massedcompute", MountPath: source}},
 		VolumeMounts: []VolumeMountPoint{{Name: "data", Path: "/data"}},
 	}
-	require.NoError(t, prepareVolumes(t.Context(), cfg))
+	require.NoError(t, (&DockerRunner{}).prepareVolumes(t.Context(), cfg))
 	t.Cleanup(func() { _ = unmountVolumes(t.Context(), cfg) })
 	mounts, err := getVolumeMounts(cfg)
 	require.NoError(t, err)
@@ -54,5 +54,5 @@ func TestPrepareProviderVolumeWithoutMountPath(t *testing.T) {
 	// Older shims ignore mount_path and enter the block-volume path. A missing
 	// mount path on a new shim must fail before looking up or formatting devices too.
 	cfg := TaskConfig{Volumes: []VolumeInfo{{Backend: "massedcompute", Name: "data"}}}
-	require.ErrorContains(t, prepareVolumes(t.Context(), cfg), "unknown backend")
+	require.ErrorContains(t, (&DockerRunner{}).prepareVolumes(t.Context(), cfg), "unknown backend")
 }

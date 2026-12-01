@@ -24,6 +24,8 @@ from dstack._internal.core.models.volumes import InstanceMountPoint, Volume, Vol
 from dstack._internal.server import settings as server_settings
 from dstack._internal.server.schemas.instances import InstanceCheck
 from dstack._internal.server.schemas.runner import (
+    AdmitVolumeMountsRequest,
+    AdmitVolumeMountsResponse,
     ComponentInfo,
     ComponentInstallRequest,
     ComponentListResponse,
@@ -534,6 +536,15 @@ class ShimClient:
             return None
         self._raise_for_status(resp)
         return self._response(InstanceInfoResponse, resp)
+
+    def admit_volume_mounts(self, paths: list[str]) -> uuid.UUID:
+        """Record and verify the guest filesystems before the first job may write."""
+        response = self._request(
+            "POST", "/api/instance/volume-mounts", AdmitVolumeMountsRequest(paths=paths)
+        )
+        if response.status_code != HTTPStatus.OK:
+            raise ShimResponseStatusError(response)
+        return self._response(AdmitVolumeMountsResponse, response).boot_id
 
     def flush_volumes(self, boot_id: uuid.UUID, paths: list[str]) -> FlushVolumesResponse:
         """Start or check the terminal flush for these mounts on the admitted guest boot."""

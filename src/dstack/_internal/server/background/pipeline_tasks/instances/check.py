@@ -3,6 +3,7 @@ import uuid
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from http import HTTPStatus
 from typing import Optional
 
 import gpuhunt
@@ -385,29 +386,49 @@ async def _process_wait_for_instance_provisioning_data(
                 )
                 if conn is None:
                     return result
-                if not await conn.has_volume_mounts(job_provisioning_data.volume_mounts.values()):
+                if isinstance(compute, ComputeWithVolumeFlushSupport):
+                    if not job_provisioning_data.shim_unix_socket:
+                        raise ProvisioningError(
+                            "A private shim socket is required for volume flushes"
+                        )
+                    shim = runner_client.ShimClient.from_address(
+                        conn.forwarded_paths()[DSTACK_SHIM_HTTP_PORT]
+                    )
+                    try:
+                        job_provisioning_data.volume_mount_boot_id = await run_instance_call(
+                            volume_executor,
+                            shim.admit_volume_mounts,
+                            list(job_provisioning_data.volume_mounts.values()),
+                        )
+                    except runner_client.ShimResponseStatusError as exc:
+                        if exc.status_code == HTTPStatus.SERVICE_UNAVAILABLE:
+                            return result  # The provider has not mounted every filesystem yet.
+                        if exc.status_code not in (
+                            HTTPStatus.BAD_REQUEST,
+                            HTTPStatus.NOT_FOUND,
+                            HTTPStatus.CONFLICT,
+                            HTTPStatus.UNPROCESSABLE_ENTITY,
+                        ):
+                            raise
+                        set_status_update(
+                            update_map=result.instance_update_map,
+                            instance_model=instance_model,
+                            new_status=InstanceStatus.TERMINATING,
+                            termination_reason=InstanceTerminationReason.ERROR,
+                            termination_reason_message=f"Cannot use the instance's mounted volumes: {exc}",
+                        )
+                        return result
+                    except httpx2.TransportError:
+                        return result  # The shim may still be starting.
+                elif not await conn.has_volume_mounts(
+                    job_provisioning_data.volume_mounts.values()
+                ):
                     await run_instance_call(
                         volume_executor,
                         instance_connection_pool.drop_by_jpd,
                         job_provisioning_data,
                     )
                     return result
-                if isinstance(compute, ComputeWithVolumeFlushSupport):
-                    shim = runner_client.ShimClient.from_address(
-                        conn.forwarded_paths()[DSTACK_SHIM_HTTP_PORT]
-                    )
-                    health = await run_instance_call(volume_executor, shim.healthcheck)
-                    if health is None:
-                        return result
-                    if (
-                        health.service != "dstack-shim"
-                        or not health.supports_volume_flush
-                        or not health.boot_id
-                    ):
-                        raise ProvisioningError(
-                            "The shim must be upgraded to flush mounted volumes"
-                        )
-                    job_provisioning_data.volume_mount_boot_id = uuid.UUID(health.boot_id)
             result.instance_update_map["job_provisioning_data"] = (
                 job_provisioning_data.model_dump_json()
             )

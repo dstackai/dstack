@@ -21,15 +21,38 @@ func TestTerminalFlushDisabled(t *testing.T) {
 	runner := newTestRunner(t, nil)
 	marker := filepath.Join(runner.dockerParams.TasksDir(), volumeFlushSealName)
 	require.NoError(t, os.WriteFile(marker, []byte("invalid marker"), 0o600))
-	t.Setenv("DSTACK_SHIM_VOLUME_FLUSH", "")
+	t.Setenv("DSTACK_SHIM_VOLUME_FLUSH_USER", "")
+	t.Setenv("DSTACK_SHIM_VOLUME_FLUSH", "1")
 	require.NoError(t, runner.initVolumeFlush())
 	require.Nil(t, runner.flush)
-	require.Empty(t, runner.VolumeFlushBootID())
+	require.Empty(t, runner.VolumeFlushUser())
 	_, err := runner.FlushVolumes(t.Context(), "another-boot", []string{"/dev/shm"})
 	require.ErrorIs(t, err, ErrRequest)
 	require.NoError(t, runner.Submit(t.Context(), TaskConfig{ID: "normal"}))
-	t.Setenv("DSTACK_SHIM_VOLUME_FLUSH", "1")
+	t.Setenv("DSTACK_SHIM_VOLUME_FLUSH_USER", "root")
 	require.Error(t, runner.initVolumeFlush(), "an opted-in shim must honor the existing seal")
+}
+
+func TestVolumeAdmissionRejectsUntrustedState(t *testing.T) {
+	runner := newTestFlushRunner(t, &dockerClientMock{})
+	_, err := runner.AdmitVolumeMounts([]string{"/dev/shm"})
+	require.NoError(t, err)
+	dir := runner.dockerParams.TasksDir()
+	marker := filepath.Join(dir, volumeFlushSealName)
+	require.NoError(t, os.Chmod(marker, 0666))
+	require.ErrorContains(t, runner.initVolumeFlush(), "unsafe ownership, permissions, or file type")
+	require.NoError(t, os.Chmod(marker, 0600))
+	require.NoError(t, os.Chmod(dir, 0777))
+	require.ErrorContains(t, runner.initVolumeFlush(), "unsafe ownership, permissions, or file type")
+	require.NoError(t, os.Chmod(dir, 0700))
+	require.NoError(t, os.Rename(marker, marker+".old"))
+	require.NoError(t, os.Symlink(marker+".old", marker))
+	require.ErrorIs(t, runner.initVolumeFlush(), unix.ELOOP)
+	require.NoError(t, os.Remove(marker))
+	// The previous protocol could mark a path complete without ever admitting it.
+	previous := []byte(`{"boot_id":"previous","paths":["/dev/shm"],"mount_ids":[1],"complete":true}`)
+	require.NoError(t, os.WriteFile(marker, previous, 0600))
+	require.ErrorContains(t, runner.initVolumeFlush(), "invalid terminal volume flush seal")
 }
 
 // Exercise fsync and mount identity through a real mounted tmpfs.
@@ -54,12 +77,18 @@ func TestTerminalVolumeFlush(t *testing.T) {
 	runner := newTestFlushRunner(t, client)
 	paths := []string{"/dev/shm"}
 	_, err = runner.FlushVolumes(ctx, "wrong-vm", paths)
-	require.ErrorIs(t, err, ErrFlushBootMismatch)
+	require.ErrorIs(t, err, ErrVolumeConflict)
 	for _, invalid := range [][]string{nil, {"relative"}, {"/"}, {"/tmp/../dev/shm"}} {
 		_, err = runner.FlushVolumes(ctx, bootID, invalid)
 		require.ErrorIs(t, err, ErrRequest)
 	}
+	_, err = runner.FlushVolumes(ctx, bootID, paths)
+	require.ErrorIs(t, err, ErrVolumeConflict)
+	require.ErrorIs(t, runner.Submit(ctx, TaskConfig{ID: "too-early"}), ErrRequest)
 	require.NoFileExists(t, filepath.Join(runner.dockerParams.TasksDir(), volumeFlushSealName))
+	admitted, err := runner.AdmitVolumeMounts(paths)
+	require.NoError(t, err)
+	require.Equal(t, bootID, admitted)
 	require.NoError(t, runner.Submit(ctx, TaskConfig{ID: "already-submitted"}))
 	result, err := runner.FlushVolumes(ctx, bootID, paths)
 	require.NoError(t, err)
@@ -70,7 +99,7 @@ func TestTerminalVolumeFlush(t *testing.T) {
 	require.ErrorIs(t, runner.Start(ctx, "already-submitted"), ErrRequest)
 	require.Equal(t, TaskStatusTerminated, runner.TaskInfo("already-submitted").Status)
 	_, err = runner.FlushVolumes(ctx, bootID, []string{"/other-volume"})
-	require.ErrorIs(t, err, ErrFlushPathsChanged)
+	require.ErrorIs(t, err, ErrVolumeConflict)
 	result, err = runner.FlushVolumes(ctx, bootID, []string{"/dev/shm", "/dev/shm"})
 	require.NoError(t, err)
 	require.Equal(t, "pending", result.Status)
@@ -109,6 +138,8 @@ func TestTerminalFlushWaitsForRemovedInFlightStart(t *testing.T) {
 		runner := newTestFlushRunner(t, client)
 		blocked := &blockedTaskDir{DockerParameters: runner.dockerParams, resume: make(chan struct{})}
 		runner.dockerParams = blocked
+		_, err := runner.AdmitVolumeMounts([]string{"/dev/shm"})
+		require.NoError(t, err)
 		require.NoError(t, runner.Submit(ctx, TaskConfig{ID: "in-flight"}))
 		go func() { _ = runner.Start(ctx, "in-flight") }()
 		synctest.Wait()
@@ -135,8 +166,9 @@ func TestTerminalFlushWaitsForRemovedInFlightStart(t *testing.T) {
 func TestTerminalFlushReportsFilesystemError(t *testing.T) {
 	runner := newTestFlushRunner(t, &dockerClientMock{})
 	paths := []string{"/proc"}
-	id := runner.VolumeFlushBootID()
-	_, err := runner.FlushVolumes(t.Context(), id, paths)
+	id, err := runner.AdmitVolumeMounts(paths)
+	require.NoError(t, err)
+	_, err = runner.FlushVolumes(t.Context(), id, paths)
 	require.NoError(t, err)
 	waitForFlushSignal(t, runner.flush.attempt.done)
 	require.ErrorIs(t, runner.flush.attempt.err, unix.EINVAL)
@@ -151,8 +183,9 @@ func TestTerminalFlushRequiresDurableCompletion(t *testing.T) {
 	client := &flushDockerClient{entered: make(chan struct{}), resume: make(chan struct{})}
 	runner := newTestFlushRunner(t, client)
 	paths := []string{"/dev/shm"}
-	id := runner.VolumeFlushBootID()
-	_, err := runner.FlushVolumes(t.Context(), id, paths)
+	id, err := runner.AdmitVolumeMounts(paths)
+	require.NoError(t, err)
+	_, err = runner.FlushVolumes(t.Context(), id, paths)
 	require.NoError(t, err)
 	waitForFlushSignal(t, client.entered)
 	// Mount identities are already saved. Only the completion write will fail.
@@ -165,7 +198,7 @@ func TestTerminalFlushRequiresDurableCompletion(t *testing.T) {
 	require.Equal(t, "failed", result.Status)
 	runner.flush = nil
 	require.NoError(t, runner.initVolumeFlush())
-	require.False(t, runner.flush.seal.Complete)
+	require.Equal(t, volumesFlushing, runner.flush.seal.Phase)
 }
 
 type blockedTaskDir struct {
@@ -178,124 +211,114 @@ func (b *blockedTaskDir) MakeTaskDir(string) (string, error) {
 	return "", errors.New("interrupted start")
 }
 
-func TestTerminalFlushRestoresSealAndChecksIdentity(t *testing.T) {
+func TestTerminalFlushRestoresAdmissionAndCompletion(t *testing.T) {
 	ctx := t.Context()
-	bootID, err := readBootID()
+	runner := newTestFlushRunner(t, &dockerClientMock{})
+	paths := []string{"/dev/shm"}
+	bootID, err := runner.AdmitVolumeMounts(paths)
 	require.NoError(t, err)
-	first := newTestFlushRunner(t, &dockerClientMock{})
-	path := "/dev/shm"
-	paths := []string{path}
-	_, err = first.FlushVolumes(ctx, bootID, paths)
+	runner.flush = nil
+	require.NoError(t, runner.initVolumeFlush())
+	again, err := runner.AdmitVolumeMounts(paths)
 	require.NoError(t, err)
-	waitForFlushSignal(t, first.flush.attempt.done)
-	require.NoError(t, first.flush.attempt.err)
-	require.True(t, first.flush.seal.Complete)
-	// Reopen the completed on-disk seal as a new shim. The same boot and path
-	// set can replay done even if its kernel lacked persistent unique mount IDs.
-	mountID := first.flush.seal.MountIDs[0]
-	first.flush.seal.MountIDs[0] = 0
-	require.NoError(t, first.saveVolumeFlushSeal())
-	first.flush = nil
-	require.NoError(t, first.initVolumeFlush())
-	result, err := first.FlushVolumes(ctx, bootID, paths)
+	require.Equal(t, bootID, again)
+	_, err = runner.AdmitVolumeMounts([]string{"/proc"})
+	require.ErrorIs(t, err, ErrVolumeConflict)
+	_, err = runner.FlushVolumes(ctx, bootID, paths)
+	require.NoError(t, err)
+	waitForFlushSignal(t, runner.flush.attempt.done)
+	require.Equal(t, volumesFlushed, runner.flush.seal.Phase)
+	runner.flush = nil
+	require.NoError(t, runner.initVolumeFlush())
+	result, err := runner.FlushVolumes(ctx, bootID, paths)
 	require.NoError(t, err)
 	require.Equal(t, VolumeFlushResult{Status: "done"}, result)
-	require.Nil(t, first.flush.attempt)
-	_, err = first.FlushVolumes(ctx, bootID, []string{"/other"})
-	require.ErrorIs(t, err, ErrFlushPathsChanged)
-	_, err = first.FlushVolumes(ctx, "previous-guest", paths)
-	require.ErrorIs(t, err, ErrFlushBootMismatch)
-	first.flush.seal.MountIDs[0] = mountID
-	for _, tc := range []struct {
-		name      string
-		mutate    func(*volumeFlushSeal)
-		wantError string
-	}{
-		{"same mount", func(*volumeFlushSeal) {}, ""},
-		{"changed mount", func(s *volumeFlushSeal) { s.MountIDs[0]++ }, "changed since"},
-		{"reboot", func(s *volumeFlushSeal) { s.BootID = "previous-boot" }, "VM rebooted"},
-		{"reboot after completion", func(s *volumeFlushSeal) { s.BootID = "previous-boot"; s.Complete = true }, "VM rebooted"},
-		{"no unique mount ID", func(s *volumeFlushSeal) { s.MountIDs[0] = 0 }, "manual recovery"},
-		{"restart before mount verification", func(s *volumeFlushSeal) { s.MountIDs = nil }, "manual recovery"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			again := newTestFlushRunner(t, &dockerClientMock{})
-			original := *first.flush.seal
-			original.Complete = false
-			original.MountIDs = append([]uint64(nil), first.flush.seal.MountIDs...)
-			tc.mutate(&original)
-			again.flush.seal = &original
-			require.NoError(t, again.saveVolumeFlushSeal())
-			again.flush = nil
-			require.NoError(t, again.initVolumeFlush())
-			require.ErrorIs(t, again.Submit(ctx, TaskConfig{ID: "stale-submit"}), ErrRequest)
-			result, err := again.FlushVolumes(ctx, bootID, paths)
-			require.NoError(t, err)
-			require.Equal(t, "pending", result.Status)
-			waitForFlushSignal(t, again.flush.attempt.done)
-			result, err = again.FlushVolumes(ctx, bootID, paths)
-			require.NoError(t, err)
-			wantError := tc.wantError
-			if first.flush.seal.MountIDs[0] == 0 && tc.name == "same mount" {
-				wantError = "manual recovery" // Pre-6.8 Linux only supplies reusable mount IDs.
-			}
-			if wantError != "" {
-				require.Equal(t, "failed", result.Status)
-				require.Contains(t, result.Error, wantError)
-			} else {
-				require.Equal(t, "done", result.Status)
-			}
-		})
+	require.Nil(t, runner.flush.attempt)
+	require.ErrorIs(t, runner.Submit(ctx, TaskConfig{ID: "late"}), ErrRequest)
+	_, err = runner.AdmitVolumeMounts(paths)
+	require.ErrorIs(t, err, ErrVolumeConflict)
+	_, err = runner.FlushVolumes(ctx, bootID, []string{"/other"})
+	require.ErrorIs(t, err, ErrVolumeConflict)
+	_, err = runner.FlushVolumes(ctx, "previous", paths)
+	require.ErrorIs(t, err, ErrVolumeConflict)
+	for _, phase := range []string{volumesAdmitted, volumesFlushing, volumesFlushed} {
+		previous := *runner.flush.seal
+		previous.BootID = "previous-boot"
+		previous.Phase = phase
+		require.NoError(t, runner.saveVolumeFlushSeal(&previous))
+		runner.flush = nil
+		require.NoError(t, runner.initVolumeFlush())
+		require.ErrorIs(t, runner.Submit(ctx, TaskConfig{ID: "other-boot"}), ErrRequest)
+		_, err = runner.AdmitVolumeMounts(paths)
+		require.ErrorIs(t, err, ErrVolumeConflict)
+		_, err = runner.FlushVolumes(ctx, bootID, paths)
+		require.ErrorIs(t, err, ErrVolumeConflict)
 	}
 }
 
 func TestTerminalFlushRejectsReplacedMount(t *testing.T) {
 	path := t.TempDir()
+	paths := []string{path}
+	ctx := t.Context()
+	runner := newTestFlushRunner(t, &dockerClientMock{})
 	mount := func() error { return unix.Mount("tmpfs", path, "tmpfs", 0, "size=1m") }
+	_, err := runner.AdmitVolumeMounts(paths)
+	require.ErrorIs(t, err, ErrMountNotReady)
+	require.Nil(t, runner.flush.seal)
 	if err := mount(); errors.Is(err, unix.EPERM) {
-		t.Skip("replacing the original filesystem requires CAP_SYS_ADMIN")
+		t.Skip("replacing a mounted filesystem requires CAP_SYS_ADMIN")
 	} else {
 		require.NoError(t, err)
 	}
 	t.Cleanup(func() { _ = unix.Unmount(path, unix.MNT_DETACH) })
-	ctx := t.Context()
-	client := &flushDockerClient{entered: make(chan struct{}), resume: make(chan struct{})}
-	runner := newTestFlushRunner(t, client)
-	bootID, err := readBootID()
+	id, err := runner.AdmitVolumeMounts(paths)
 	require.NoError(t, err)
-	paths := []string{path}
-	_, err = runner.FlushVolumes(ctx, bootID, paths)
-	require.NoError(t, err)
-	waitForFlushSignal(t, client.entered)
-	// The old FD survives a lazy detach. Success on it cannot certify the replacement.
+	bind := filepath.Join(t.TempDir(), "bind")
+	require.NoError(t, runner.bindMountedVolume(path, bind))
+	t.Cleanup(func() { _ = unix.Unmount(bind, unix.MNT_DETACH) })
+	require.NoError(t, os.WriteFile(filepath.Join(bind, "original"), []byte("written"), 0600))
 	require.NoError(t, unix.Unmount(path, unix.MNT_DETACH))
 	require.NoError(t, mount())
-	close(client.resume)
+	runner.flush = nil
+	require.NoError(t, runner.initVolumeFlush())
+	_, err = runner.AdmitVolumeMounts(paths)
+	require.ErrorIs(t, err, ErrVolumeConflict)
+	require.ErrorIs(t, runner.bindMountedVolume(path, filepath.Join(t.TempDir(), "late")), ErrVolumeConflict)
+	require.ErrorIs(t, runner.bindMountedVolume("/dev/shm", filepath.Join(t.TempDir(), "unknown")), ErrVolumeConflict)
+	require.NoFileExists(t, filepath.Join(path, "original"))
+	require.FileExists(t, filepath.Join(bind, "original"))
+	_, err = runner.FlushVolumes(ctx, id, paths)
+	require.NoError(t, err)
 	waitForFlushSignal(t, runner.flush.attempt.done)
-	result, err := runner.FlushVolumes(ctx, bootID, paths)
+	result, err := runner.FlushVolumes(ctx, id, paths)
 	require.NoError(t, err)
 	require.Equal(t, "failed", result.Status)
-	require.Contains(t, result.Error, "changed during flush")
-
-	result, err = runner.FlushVolumes(ctx, bootID, paths)
-	require.NoError(t, err)
-	require.Equal(t, "pending", result.Status)
-	waitForFlushSignal(t, runner.flush.attempt.done)
-	require.ErrorContains(t, runner.flush.attempt.err, "changed since termination started")
+	require.Contains(t, result.Error, "changed since admission")
 }
 
 func TestOpenFlushMountRejectsPlainDirectoryAndSymlink(t *testing.T) {
-	_, err := openFlushMount(t.TempDir())
+	_, _, err := openVolumeMount(t.TempDir())
 	require.ErrorContains(t, err, "not a verified mount point")
 	alias := filepath.Join(t.TempDir(), "alias")
 	require.NoError(t, os.Symlink("/dev/shm", alias))
-	_, err = openFlushMount(alias)
+	_, _, err = openVolumeMount(alias)
 	require.ErrorIs(t, err, unix.ELOOP)
+	r := newTestFlushRunner(t, &dockerClientMock{})
+	_, err = r.AdmitVolumeMounts([]string{alias})
+	require.ErrorIs(t, err, ErrMountUnsupported)
+	_, err = r.AdmitVolumeMounts([]string{filepath.Join(t.TempDir(), "missing")})
+	require.ErrorIs(t, err, ErrMountNotReady)
 }
 
 func newTestFlushRunner(t *testing.T, client docker.APIClient) *DockerRunner {
 	t.Helper()
-	t.Setenv("DSTACK_SHIM_VOLUME_FLUSH", "1")
+	f, _, err := openVolumeMount("/dev/shm")
+	if errors.Is(err, errUniqueMountIDUnavailable) {
+		t.Skip("volume admission needs Linux STATX_MNT_ID_UNIQUE")
+	}
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	t.Setenv("DSTACK_SHIM_VOLUME_FLUSH_USER", "root")
 	runner := newTestRunner(t, client)
 	require.NoError(t, runner.initVolumeFlush())
 	return runner

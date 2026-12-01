@@ -27,7 +27,8 @@ type TaskRunner interface {
 	Terminate(ctx context.Context, taskID string, timeout uint, reason string, message string) error
 	Remove(ctx context.Context, taskID string) error
 	ProcessTasks(ctx context.Context)
-	VolumeFlushBootID() string
+	VolumeFlushUser() string
+	AdmitVolumeMounts(paths []string) (string, error)
 	FlushVolumes(ctx context.Context, bootID string, paths []string) (shim.VolumeFlushResult, error)
 
 	Resources(context.Context) shim.Resources
@@ -96,7 +97,8 @@ func NewShimServer(
 	r.AddHandler("POST", "/api/shutdown", s.ShutdownHandler)
 	r.AddHandler("GET", "/api/instance/health", s.InstanceHealthHandler)
 	r.AddHandler("GET", "/api/instance/info", s.InstanceInfoHandler)
-	if runner.VolumeFlushBootID() != "" {
+	if runner.VolumeFlushUser() != "" {
+		r.AddHandler("POST", "/api/instance/volume-mounts", s.AdmitVolumeMountsHandler)
 		r.AddHandler("POST", "/api/instance/flush-volumes", s.FlushVolumesHandler)
 	}
 	r.AddHandler("GET", "/api/components", s.ComponentListHandler)
@@ -112,13 +114,23 @@ func NewShimServer(
 }
 
 func (s *ShimServer) Serve() error {
-	// Started before serving requests, so that tasks whose containers exited while
-	// the shim was not running are processed before the server reports their status
+	listener, err := s.listen(controlSocketPath)
+	if err != nil {
+		return err
+	}
+	// Start before serving, so completed containers are reconciled before a status request.
 	s.bgJobsGroup.Go(func() { s.processTasks(s.bgJobsCtx) })
-	if err := s.httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := s.httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+func (s *ShimServer) listen(controlPath string) (net.Listener, error) {
+	if username := s.runner.VolumeFlushUser(); username != "" {
+		return listenControlSocket(controlPath, username)
+	}
+	return net.Listen("tcp", s.httpServer.Addr)
 }
 
 // processTasks processes tasks periodically until ctx is cancelled by Shutdown()
