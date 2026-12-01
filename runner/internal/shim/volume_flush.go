@@ -323,7 +323,7 @@ func openVolumeState(dirFD int, path string, kind uint32) (*os.File, error) {
 		return nil, err
 	}
 	var st unix.Stat_t
-	if err = unix.Fstat(fd, &st); err == nil && (st.Mode&unix.S_IFMT != kind || st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0) {
+	if err = unix.Fstat(fd, &st); err == nil && (st.Mode&unix.S_IFMT != kind || st.Uid != uint32(os.Geteuid()) || st.Mode&0o022 != 0) {
 		err = fmt.Errorf("unsafe ownership, permissions, or file type for volume state %q", path)
 	}
 	if err != nil {
