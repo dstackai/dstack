@@ -78,6 +78,9 @@ If you use this configuration, `dstack` will create a new volume based on the sp
     name: my-volume
     ```
 
+    > If an upload fails, MassedCompute can still report a successful sync. Terminating the VM
+    > before the changes reach storage can lose recent writes or make deleted files reappear.
+
 ??? info "Kubernetes"
     Set `region` to a kubeconfig context name enabled in the [backend configuration](backends.md#kubernetes).
     Omit it only for legacy configurations without `contexts`.
