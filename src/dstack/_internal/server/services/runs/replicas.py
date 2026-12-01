@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from enum import Enum
 from typing import List, Optional, Tuple
 
 from dstack._internal.core.models.configurations import ReplicaGroup
@@ -19,7 +20,11 @@ class GroupRolloutState:
     has_out_of_date_replicas: bool
     non_terminated_replica_count: int
     not_receiving_traffic_out_of_date_replica_count: int
+    """Out-of-date replicas that are not terminating and receive no requests. A replica that only
+    some gateway replicas route requests to is not counted."""
     receiving_traffic_non_terminating_replica_count: int
+    """Replicas that are not terminating and receive requests through every running gateway
+    replica, if the service uses a gateway."""
 
 
 def build_replica_lists(
@@ -51,11 +56,12 @@ def build_replica_lists(
         elif {JobStatus.PROVISIONING, JobStatus.PULLING} & statuses:
             # if there are any provisioning or pulling jobs, the replica is active and has the importance of 1
             active_replicas.append((1, is_out_of_date, replica_num, replica_jobs))
-        elif not is_replica_receiving_traffic(run_model, replica_jobs):
+        elif get_replica_traffic(run_model, replica_jobs) == ReplicaTraffic.NONE:
             # all jobs are running, but not receiving traffic, the replica is active and has the importance of 2
             active_replicas.append((2, is_out_of_date, replica_num, replica_jobs))
         else:
-            # all jobs are running and receiving traffic, the replica is active and has the importance of 3
+            # all jobs are running and receiving traffic (possibly not through every gateway
+            # replica yet), the replica is active and has the importance of 3
             active_replicas.append((3, is_out_of_date, replica_num, replica_jobs))
 
     # Sort by is_out_of_date (up-to-date first), importance (desc), and replica_num (asc)
@@ -82,7 +88,7 @@ def get_group_rollout_state(run_model: RunModel, group: ReplicaGroup) -> GroupRo
         if any(not j.status.is_finished() for j in jobs):
             non_terminated_replica_nums.add(jobs[0].replica_num)
 
-        receiving_traffic = is_replica_receiving_traffic(run_model, jobs)
+        traffic = get_replica_traffic(run_model, jobs)
 
         if (
             any(j.deployment_num < run_model.deployment_num for j in jobs)
@@ -90,11 +96,11 @@ def get_group_rollout_state(run_model: RunModel, group: ReplicaGroup) -> GroupRo
                 j.status not in [JobStatus.TERMINATING] + JobStatus.finished_statuses()
                 for j in jobs
             )
-            and not receiving_traffic
+            and traffic == ReplicaTraffic.NONE
         ):
             not_receiving_traffic_out_of_date_replica_count += 1
 
-        if receiving_traffic and all(j.status != JobStatus.TERMINATING for j in jobs):
+        if traffic == ReplicaTraffic.FULL and all(j.status != JobStatus.TERMINATING for j in jobs):
             receiving_traffic_non_terminating_replica_count += 1
 
     return GroupRolloutState(
@@ -129,29 +135,40 @@ def has_out_of_date_replicas(run: RunModel, group_filter: Optional[str] = None) 
     return False
 
 
-def is_replica_receiving_traffic(run_model: RunModel, jobs: list[JobModel]) -> bool:
+class ReplicaTraffic(Enum):
+    NONE = "none"
+    """The replica receives no requests."""
+    PARTIAL = "partial"
+    """Some running gateway replicas route requests to the replica, others don't yet."""
+    FULL = "full"
+    """The replica receives requests through every running gateway replica, if the service uses
+    a gateway."""
+
+
+def get_replica_traffic(run_model: RunModel, jobs: list[JobModel]) -> ReplicaTraffic:
     # Only job_num=0 is supposed to receive service requests
     job = jobs[0]
     if not job.ready or job.status != JobStatus.RUNNING:
-        return False
+        return ReplicaTraffic.NONE
     if not job.registered:
         # served by the service's router replica
-        return True
+        return ReplicaTraffic.FULL
     if run_model.gateway is None:
         # served by the in-server proxy
-        return True
+        return ReplicaTraffic.FULL
     running_gateway_replica_ids = {
         replica.id
         for replica in get_gateway_replica_models(run_model.gateway)
         if replica.status == GatewayReplicaStatus.RUNNING
     }
-    if not running_gateway_replica_ids:
-        return False
-    registration_by_replica_id = {
-        r.gateway_replica_id: r for r in job.service_replica_registrations
+    registered_gateway_replica_ids = {
+        r.gateway_replica_id
+        for r in job.service_replica_registrations
+        if r.is_registered and r.gateway_replica_id in running_gateway_replica_ids
     }
-    for replica_id in running_gateway_replica_ids:
-        registration = registration_by_replica_id.get(replica_id)
-        if registration is None or not registration.is_registered:
-            return False
-    return True
+    if not registered_gateway_replica_ids:
+        return ReplicaTraffic.NONE
+    if registered_gateway_replica_ids != running_gateway_replica_ids:
+        # e.g., a gateway replica has just become running and hasn't registered the replica yet
+        return ReplicaTraffic.PARTIAL
+    return ReplicaTraffic.FULL
