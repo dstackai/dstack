@@ -238,8 +238,8 @@ class MassedComputeCompute(
             )
         if instance.status.lower() == "stopped":
             raise ComputeError(
-                "Cannot flush volumes on a stopped MassedCompute VM. "
-                "Restart the VM to flush its volumes, or terminate it manually in MassedCompute."
+                "The MassedCompute VM is stopped. dstack will keep it because it cannot "
+                "confirm that pending volume writes reached storage."
             )
         return list((provisioning_data.volume_mounts or {}).values())
 

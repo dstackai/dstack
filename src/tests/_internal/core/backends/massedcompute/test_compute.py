@@ -317,7 +317,7 @@ class TestGetVolumeMountsToSync:
             f"{API_URL}/instance/{VM_ID}", json={"runningInstances": [vm] if status else []}
         )
         if status == "Stopped":
-            with pytest.raises(ComputeError, match="Restart"):
+            with pytest.raises(ComputeError, match="VM is stopped"):
                 compute.get_volume_mounts_to_sync(data)
         elif status == "Deleting":
             with pytest.raises(NotYetTerminated):
