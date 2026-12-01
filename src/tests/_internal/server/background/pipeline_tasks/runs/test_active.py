@@ -1748,6 +1748,191 @@ class TestRunActiveWorker:
         assert old_job.termination_reason == JobTerminationReason.SCALED_DOWN
         assert new_job.status == JobStatus.RUNNING
 
+    async def test_service_rolling_deployment_keeps_old_replica_when_new_gateway_replica_not_synced(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        gateway_replica_1 = await create_gateway_replica(
+            session=session, gateway_id=gateway.id, backend=backend, replica_num=0
+        )
+        # The second gateway replica has just become RUNNING and has not been synced yet,
+        # so no service replica is registered on it.
+        await create_gateway_replica(
+            session=session, gateway_id=gateway.id, backend=backend, replica_num=1
+        )
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            run_name="service-run",
+            configuration=ServiceConfiguration(
+                port=8080,
+                commands=["echo new!"],
+            ),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_name="service-run",
+            run_spec=run_spec,
+            status=RunStatus.RUNNING,
+            deployment_num=1,
+            gateway=gateway,
+        )
+        old_job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            deployment_num=0,
+            registered=True,
+            ready=True,
+            replica_num=0,
+        )
+        old_spec = get_job_spec(old_job)
+        old_spec.commands = ["echo old!"]
+        old_job.job_spec_data = old_spec.model_dump_json()
+        # The replacement is not ready yet, so the old replica is the only one serving.
+        new_job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            deployment_num=1,
+            registered=False,
+            ready=False,
+            replica_num=1,
+        )
+        session.add(
+            ServiceReplicaRegistrationModel(
+                job_id=old_job.id,
+                gateway_replica_id=gateway_replica_1.id,
+                is_registered=True,
+                register_attempt=0,
+            )
+        )
+        await session.commit()
+
+        lock_run(run)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.RUNNING
+
+        await session.refresh(old_job)
+        await session.refresh(new_job)
+        assert old_job.status == JobStatus.RUNNING
+        assert new_job.status == JobStatus.RUNNING
+
+    async def test_service_rolling_deployment_stops_old_replica_without_traffic_not_partially_registered_one(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        gateway_replica_1 = await create_gateway_replica(
+            session=session, gateway_id=gateway.id, backend=backend, replica_num=0
+        )
+        # The second gateway replica has not been synced yet
+        await create_gateway_replica(
+            session=session, gateway_id=gateway.id, backend=backend, replica_num=1
+        )
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            run_name="service-run",
+            configuration=ServiceConfiguration(
+                port=8080,
+                commands=["echo new!"],
+                replicas=Range[int](min=2, max=2),
+            ),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_name="service-run",
+            run_spec=run_spec,
+            status=RunStatus.RUNNING,
+            deployment_num=1,
+            gateway=gateway,
+        )
+        # Its probes never passed, so it receives no traffic
+        old_job_without_traffic = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            deployment_num=0,
+            registered=False,
+            ready=False,
+            replica_num=0,
+        )
+        # Receives traffic through the first gateway replica
+        old_job_partially_registered = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            deployment_num=0,
+            registered=True,
+            ready=True,
+            replica_num=1,
+        )
+        for old_job in (old_job_without_traffic, old_job_partially_registered):
+            old_spec = get_job_spec(old_job)
+            old_spec.commands = ["echo old!"]
+            old_job.job_spec_data = old_spec.model_dump_json()
+        # The surge replica is not ready yet
+        new_job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            deployment_num=1,
+            registered=False,
+            ready=False,
+            replica_num=2,
+        )
+        session.add(
+            ServiceReplicaRegistrationModel(
+                job_id=old_job_partially_registered.id,
+                gateway_replica_id=gateway_replica_1.id,
+                is_registered=True,
+                register_attempt=0,
+            )
+        )
+        await session.commit()
+
+        lock_run(run)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.RUNNING
+
+        await session.refresh(old_job_without_traffic)
+        await session.refresh(old_job_partially_registered)
+        await session.refresh(new_job)
+        assert old_job_without_traffic.status == JobStatus.TERMINATING
+        assert old_job_without_traffic.termination_reason == JobTerminationReason.SCALED_DOWN
+        assert old_job_partially_registered.status == JobStatus.RUNNING
+        assert new_job.status == JobStatus.RUNNING
+
     async def test_service_router_rolling_deployment_surges_ready_worker_replica(
         self, test_db, session: AsyncSession, worker: RunWorker
     ) -> None:
