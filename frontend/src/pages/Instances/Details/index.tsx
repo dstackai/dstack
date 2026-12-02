@@ -10,7 +10,7 @@ enum InstanceTab {
     Inspect = 'inspect',
 }
 
-import { useBreadcrumbs } from 'hooks';
+import { useBreadcrumbs, useNotFoundPage } from 'hooks';
 import { ROUTES } from 'routes';
 import { useGetInstanceDetailsQuery } from 'services/instance';
 
@@ -27,7 +27,7 @@ export const InstanceDetailsPage: React.FC = () => {
 
     const { deleteInstance, isDeleting } = useDeleteInstance();
 
-    const { data } = useGetInstanceDetailsQuery(
+    const { data, error } = useGetInstanceDetailsQuery(
         {
             projectName: paramProjectName,
             instanceId: paramInstanceId,
@@ -36,6 +36,8 @@ export const InstanceDetailsPage: React.FC = () => {
             refetchOnMountOrArgChange: true,
         },
     );
+
+    useNotFoundPage(error);
 
     useBreadcrumbs([
         {

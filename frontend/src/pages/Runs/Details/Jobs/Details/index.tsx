@@ -1,11 +1,10 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Outlet } from 'react-router-dom';
 
 import { ContentLayout, DetailsHeader, Tabs } from 'components';
 
-import { useBreadcrumbs } from 'hooks';
-import { riseRouterException } from 'libs';
+import { useBreadcrumbs, useNotFoundPage } from 'hooks';
 import { ROUTES } from 'routes';
 
 import { useJobSubmissionData } from './hooks';
@@ -25,13 +24,7 @@ export const JobDetailsPage: React.FC = () => {
     const jobName = data?.job.job_spec.job_name ?? '';
     const runUrl = ROUTES.PROJECT.DETAILS.RUNS.DETAILS.FORMAT(projectName, data?.run_id ?? '');
 
-    useEffect(() => {
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        if (error?.status === 404) {
-            riseRouterException();
-        }
-    }, [error]);
+    useNotFoundPage(error);
 
     useBreadcrumbs([
         {

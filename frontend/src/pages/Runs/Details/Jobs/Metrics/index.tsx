@@ -1,11 +1,11 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { useListener } from 'react-bus';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 
 import { Box, ColumnLayout, Container, Header, LineChart } from 'components';
 
-import { riseRouterException } from 'libs';
+import { useNotFoundPage } from 'hooks';
 import { useGetRunQuery } from 'services/run';
 
 import { RUN_DETAILS_REFRESH_LIST_EVENT } from '../../constants';
@@ -30,13 +30,7 @@ export const RunMetrics: React.FC = () => {
         id: paramRunId,
     });
 
-    useEffect(() => {
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        if (runError?.status === 404) {
-            riseRouterException();
-        }
-    }, [runError]);
+    useNotFoundPage(runError);
 
     return (
         <MetricsCharts

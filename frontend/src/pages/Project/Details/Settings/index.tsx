@@ -28,9 +28,8 @@ import {
 } from 'components';
 import { HotspotIds } from 'layouts/AppLayout/TutorialPanel/constants';
 
-import { useBreadcrumbs, useHelpPanel, useNotifications } from 'hooks';
+import { useBreadcrumbs, useHelpPanel, useNotFoundPage, useNotifications } from 'hooks';
 import { useCheckingForFleetsInProjects } from 'hooks/useCheckingForFleetsInProjectsOfMember';
-import { riseRouterException } from 'libs';
 import { copyToClipboard } from 'libs';
 import { ROUTES } from 'routes';
 import { presetApi } from 'services/preset';
@@ -105,11 +104,7 @@ export const ProjectSettings: React.FC = () => {
         setIsExpandedCliSection(!runsData || runsData.length === 0);
     }, [runsData]);
 
-    useEffect(() => {
-        if (error && 'status' in error && error.status === 404) {
-            riseRouterException();
-        }
-    }, [error]);
+    useNotFoundPage(error);
 
     const currentUserRole = data ? getProjectRoleByUserName(data, currentUser?.username ?? '') : null;
     const isProjectMember = currentUserRole !== null;
