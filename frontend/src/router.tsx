@@ -60,7 +60,10 @@ import { EventList } from './pages/Events';
 import { OfferList } from './pages/Offers';
 import { PresetDeploy, PresetDetails, PresetDetailsOverview, PresetInspect, PresetList } from './pages/Presets';
 import { JobDetails } from './pages/Runs/Details/Jobs/Details/JobDetails';
-import { VolumeList } from './pages/Volumes';
+import { VolumeDetailsPage, VolumeList } from './pages/Volumes';
+import { EventsList as VolumeEventsList } from './pages/Volumes/Details/Events';
+import { VolumeInspect } from './pages/Volumes/Details/Inspect';
+import { VolumeDetails } from './pages/Volumes/Details/VolumeDetails';
 import { ROUTES } from './routes';
 
 export const router = createBrowserRouter([
@@ -322,6 +325,24 @@ export const router = createBrowserRouter([
                     {
                         path: ROUTES.VOLUMES.LIST,
                         element: <VolumeList />,
+                    },
+                    {
+                        path: ROUTES.VOLUMES.DETAILS.TEMPLATE,
+                        element: <VolumeDetailsPage />,
+                        children: [
+                            {
+                                index: true,
+                                element: <VolumeDetails />,
+                            },
+                            {
+                                path: ROUTES.VOLUMES.DETAILS.EVENTS.TEMPLATE,
+                                element: <VolumeEventsList />,
+                            },
+                            {
+                                path: ROUTES.VOLUMES.DETAILS.INSPECT.TEMPLATE,
+                                element: <VolumeInspect />,
+                            },
+                        ],
                     },
 
                     // Users

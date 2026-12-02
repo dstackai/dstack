@@ -299,6 +299,92 @@ class TestGetVolume:
         )
         assert response.status_code == 400
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_volume_by_id(self, test_db, session: AsyncSession, client: AsyncClient):
+        user = await create_user(session, global_role=GlobalRole.USER)
+        project = await create_project(session)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.USER
+        )
+        volume = await create_volume(session=session, project=project, user=user)
+        response = await client.post(
+            f"/api/project/{project.name}/volumes/get",
+            headers=get_auth_headers(user.token),
+            json={"id": str(volume.id)},
+        )
+        assert response.status_code == 200
+        assert response.json()["id"] == str(volume.id)
+        assert response.json()["name"] == volume.name
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_deleted_volume_by_id_but_not_by_name(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session, global_role=GlobalRole.USER)
+        project = await create_project(session)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.USER
+        )
+        volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            deleted_at=datetime(2023, 1, 2, 3, 5, tzinfo=timezone.utc),
+        )
+        response = await client.post(
+            f"/api/project/{project.name}/volumes/get",
+            headers=get_auth_headers(user.token),
+            json={"id": str(volume.id)},
+        )
+        assert response.status_code == 200
+        assert response.json()["id"] == str(volume.id)
+        assert response.json()["deleted"] is True
+        response = await client.post(
+            f"/api/project/{project.name}/volumes/get",
+            headers=get_auth_headers(user.token),
+            json={"name": volume.name},
+        )
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_400_if_volume_id_is_from_another_project(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session, global_role=GlobalRole.USER)
+        project = await create_project(session, owner=user, name="project")
+        other_project = await create_project(session, owner=user, name="other-project")
+        for p in [project, other_project]:
+            await add_project_member(
+                session=session, project=p, user=user, project_role=ProjectRole.USER
+            )
+        volume = await create_volume(session=session, project=other_project, user=user)
+        response = await client.post(
+            f"/api/project/{project.name}/volumes/get",
+            headers=get_auth_headers(user.token),
+            json={"id": str(volume.id)},
+        )
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_400_if_neither_name_nor_id_specified(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session, global_role=GlobalRole.USER)
+        project = await create_project(session)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.USER
+        )
+        response = await client.post(
+            f"/api/project/{project.name}/volumes/get",
+            headers=get_auth_headers(user.token),
+            json={},
+        )
+        assert response.status_code == 400
+
 
 class TestCreateVolume:
     @pytest.mark.asyncio

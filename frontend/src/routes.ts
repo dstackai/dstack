@@ -198,6 +198,21 @@ export const ROUTES = {
 
     VOLUMES: {
         LIST: '/volumes',
+        DETAILS: {
+            TEMPLATE: `/projects/:projectName/volumes/:volumeId`,
+            FORMAT: (projectName: string, volumeId: string) =>
+                buildRoute(ROUTES.VOLUMES.DETAILS.TEMPLATE, { projectName, volumeId }),
+            EVENTS: {
+                TEMPLATE: `/projects/:projectName/volumes/:volumeId/events`,
+                FORMAT: (projectName: string, volumeId: string) =>
+                    buildRoute(ROUTES.VOLUMES.DETAILS.EVENTS.TEMPLATE, { projectName, volumeId }),
+            },
+            INSPECT: {
+                TEMPLATE: `/projects/:projectName/volumes/:volumeId/inspect`,
+                FORMAT: (projectName: string, volumeId: string) =>
+                    buildRoute(ROUTES.VOLUMES.DETAILS.INSPECT.TEMPLATE, { projectName, volumeId }),
+            },
+        },
     },
 
     PRESETS: {

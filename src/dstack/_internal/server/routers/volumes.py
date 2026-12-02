@@ -77,11 +77,13 @@ async def get_volume(
     user_project: Tuple[UserModel, ProjectModel] = Depends(ProjectMember()),
 ):
     """
-    Returns a volume given a volume name.
+    Returns a volume given `name` or `id`.
+    If given `name`, does not return deleted volumes.
+    If given `id`, returns deleted volumes.
     """
     _, project = user_project
-    volume = await volumes_services.get_volume_by_name(
-        session=session, project=project, name=body.name
+    volume = await volumes_services.get_volume(
+        session=session, project=project, name_or_id=body.get_name_or_id()
     )
     if volume is None:
         raise ResourceNotExistsError()
