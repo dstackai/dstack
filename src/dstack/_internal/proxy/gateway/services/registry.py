@@ -44,7 +44,7 @@ async def register_service(
     client_max_body_size: int,
     read_timeout: int,
     model: Optional[schemas.AnyModel],
-    ssh_private_key: str,
+    ssh_private_key: Optional[str],
     repo: GatewayProxyRepo,
     nginx: Nginx,
     service_conn_pool: ServiceConnectionPool,
@@ -73,13 +73,17 @@ async def register_service(
         if await repo.get_service_by_domain(domain) is not None:
             raise ProxyError(f"Domain name {domain!r} is already taken by another service")
 
-        old_project = await repo.get_project(project_name)
-        new_project = models.Project(name=project_name, ssh_private_key=ssh_private_key)
-        if old_project is not None and old_project.ssh_private_key != new_project.ssh_private_key:
-            logger.warning(
-                "SSH key for service %s is different from the previous one", service.fmt()
-            )
-        await repo.set_project(new_project)
+        if ssh_private_key is not None:
+            old_project = await repo.get_project(project_name)
+            new_project = models.Project(name=project_name, ssh_private_key=ssh_private_key)
+            if (
+                old_project is not None
+                and old_project.ssh_private_key != new_project.ssh_private_key
+            ):
+                logger.warning(
+                    "SSH key for service %s is different from the previous one", service.fmt()
+                )
+            await repo.set_project(new_project)
 
         logger.debug("Registering service %s", service.fmt())
 
@@ -131,6 +135,7 @@ async def unregister_service(
         )
         await repo.delete_models_by_run(project_name, run_name)
         await repo.delete_service(project_name, run_name)
+        await _delete_unused_project_keys(repo, [project_name])
         # After the service is deleted, so that no request gets a new client.
         await service_conn_pool.remove_nginx_client(service.domain_safe)
 
@@ -163,6 +168,7 @@ async def register_replica(
     app_port: int,
     ssh_destination: str,
     ssh_port: int,
+    ssh_private_key: Optional[str],
     ssh_proxy: Optional[SSHConnectionParams],
     ssh_proxy_private_key: Optional[str],
     ssh_head_proxy: Optional[SSHConnectionParams],
@@ -177,6 +183,7 @@ async def register_replica(
         app_port=app_port,
         ssh_destination=ssh_destination,
         ssh_port=ssh_port,
+        ssh_private_key=ssh_private_key,
         ssh_proxy=ssh_proxy,
         ssh_proxy_private_key=ssh_proxy_private_key,
         ssh_head_proxy=ssh_head_proxy,
@@ -317,6 +324,7 @@ async def unregister_replica(
             service_conn_pool=service_conn_pool,
         )
         await repo.set_service(service)
+        await _delete_unused_project_keys(repo, [project_name])
 
     logger.info("Replica %s in service %s is unregistered now", replica_id, service.fmt())
 
@@ -419,12 +427,8 @@ async def apply_service(
 async def get_or_add_replica_connections(
     service: models.Service, repo: BaseProxyRepo, service_conn_pool: ServiceConnectionPool
 ) -> tuple[dict[models.Replica, ServiceConnection], dict[models.Replica, BaseException]]:
+    # Only needed for replicas without their own key
     project = await repo.get_project(service.project_name)
-    if project is None:
-        raise UnexpectedProxyError(
-            f"Project {service.project_name} unexpectedly missing, even though service"
-            f" {service.fmt()} exists."
-        )
     replica_conns, replica_failures = {}, {}
     tasks = [
         service_conn_pool.get_or_add(project, service, replica) for replica in service.replicas
@@ -576,6 +580,9 @@ async def apply_all(
     repo: GatewayProxyRepo, nginx: Nginx, service_conn_pool: ServiceConnectionPool
 ) -> None:
     await _migrate_cors_enabled(repo)
+    await _delete_unused_project_keys(
+        repo, [project.name for project in await repo.list_projects()]
+    )
     service_tasks = [
         apply_service(
             service=service,
@@ -593,6 +600,27 @@ async def apply_all(
     for exc in results:
         if isinstance(exc, Exception):
             logger.error("Exception restoring gateway: %s", exc)
+
+
+async def _delete_unused_project_keys(repo: GatewayProxyRepo, project_names: list[str]) -> None:
+    """
+    Deletes the keys of the given projects unless a registered replica has no key of its own.
+
+    Current servers send a key with each replica, so only replicas registered by older servers
+    need the project key. It is deleted once those replicas are gone, so that the gateway does
+    not keep a key that opens every instance of the project. A gateway of another project
+    never gets the project key from current servers.
+    """
+    needed = {
+        service.project_name
+        for service in await repo.list_services()
+        if any(replica.ssh_private_key is None for replica in service.replicas)
+    }
+    for project_name in project_names:
+        if project_name in needed or await repo.get_project(project_name) is None:
+            continue
+        logger.info("Deleting the SSH key of project %s, no replica needs it", project_name)
+        await repo.delete_project(project_name)
 
 
 def model_schema_to_format_spec(model: schemas.AnyModel) -> models.AnyModelFormat:

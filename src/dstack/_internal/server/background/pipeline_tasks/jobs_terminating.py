@@ -323,6 +323,7 @@ class _JobUpdateMap(ItemUpdateMap, total=False):
     registered: bool
     remove_at: UpdateMapDateTime
     unregister_deadline: UpdateMapDateTime
+    ssh_private_key: Optional[str]
 
 
 class _InstanceUpdateMap(ItemUpdateMap, total=False):
@@ -688,7 +689,7 @@ async def _process_terminating_job(
 
     if instance_model is None:
         await _unset_registered(result=result, job_model=job_model)
-        result.job_update_map["status"] = _get_job_termination_status(job_model)
+        _set_job_finished(result, job_model)
         return result
 
     if is_placeholder_instance(instance_model):
@@ -699,7 +700,7 @@ async def _process_terminating_job(
         result.delete_instance = True
         result.job_update_map["instance_id"] = None
         await _unset_registered(result=result, job_model=job_model)
-        result.job_update_map["status"] = _get_job_termination_status(job_model)
+        _set_job_finished(result, job_model)
         return result
 
     if _is_aborted(job_model):
@@ -787,7 +788,7 @@ async def _process_terminating_job(
 
     await _unset_registered(result=result, job_model=job_model)
     if detach_result.all_detached:
-        result.job_update_map["status"] = _get_job_termination_status(job_model)
+        _set_job_finished(result, job_model)
     return result
 
 
@@ -955,7 +956,7 @@ async def _process_job_volumes_detaching(
     )
     result.detached_volumes = detach_result.detached_volumes
     if detach_result.all_detached:
-        result.job_update_map["status"] = _get_job_termination_status(job_model)
+        _set_job_finished(result, job_model)
     return result
 
 
@@ -988,6 +989,13 @@ async def _detach_job_volumes(
 async def _unset_registered(result: _ProcessResult, job_model: JobModel) -> None:
     if job_model.registered:
         result.job_update_map["registered"] = False
+
+
+def _set_job_finished(result: _ProcessResult, job_model: JobModel) -> None:
+    result.job_update_map["status"] = _get_job_termination_status(job_model)
+    # The job key opens nothing once the job is gone, so there is no reason to keep it,
+    # see `JobModel.ssh_private_key`
+    result.job_update_map["ssh_private_key"] = None
 
 
 def _get_job_termination_status(job_model: JobModel) -> JobStatus:

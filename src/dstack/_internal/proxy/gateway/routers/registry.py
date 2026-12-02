@@ -104,6 +104,7 @@ async def register_replica(
         app_port=body.app_port,
         ssh_destination=body.ssh_host,
         ssh_port=body.ssh_port,
+        ssh_private_key=body.ssh_private_key,
         ssh_proxy=body.ssh_proxy,
         ssh_proxy_private_key=body.ssh_proxy_private_key,
         ssh_head_proxy=body.ssh_head_proxy,

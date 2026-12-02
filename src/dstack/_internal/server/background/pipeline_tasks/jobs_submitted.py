@@ -21,6 +21,7 @@ from dstack._internal.core.backends.features import (
     BACKENDS_WITH_PLACEMENT_GROUPS_SUPPORT,
 )
 from dstack._internal.core.errors import BackendError, ServerClientError, SkipOffer
+from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import OwnerType
 from dstack._internal.core.models.common import NetworkMode, validate_extra_ignore
 from dstack._internal.core.models.compute_groups import (
@@ -1736,6 +1737,9 @@ async def _promote_or_create_instance_models_for_provisioned_jobs(
     ):
         provisioned_job_model.fleet_id = fleet_model.id
         provisioned_job_model.job_provisioning_data = job_provisioning_data.model_dump_json()
+        if _should_revoke_job_ssh_key(job_provisioning_data, compute_group_model):
+            provisioned_job_model.ssh_private_key = None
+            provisioned_job_model.ssh_public_key = None
         switch_job_status(session, provisioned_job_model, JobStatus.PROVISIONING)
         provisioned_job_model.skip_min_processing_interval = True
 
@@ -2585,7 +2589,9 @@ async def _provision_new_capacity(
                     offer_volumes,
                     placement_group_model_to_placement_group_optional(placement_group_model),
                     requirements,
-                    extra_authorized_keys,
+                    _get_run_job_extra_authorized_keys(
+                        extra_authorized_keys, job_model, offer.backend
+                    ),
                 )
                 return _ProvisionNewCapacityResult(
                     provisioning_data=job_provisioning_data,
@@ -2697,6 +2703,46 @@ async def _load_fleet_placement_group_models(fleet_id: uuid.UUID) -> list["Place
             )
         )
         return list(res.scalars().all())
+
+
+# Container-based backends that also authorize `extra_authorized_keys` on an SSH proxy shared by
+# the jobs of a project, and never remove them from it
+_BACKENDS_WITH_SHARED_SSH_PROXY = {BackendType.KUBERNETES, BackendType.SLURM}
+
+
+def _get_run_job_extra_authorized_keys(
+    extra_authorized_keys: list[str], job_model: JobModel, backend: BackendType
+) -> list[str]:
+    """
+    Adds the job key to the keys that container-based backends authorize on the job's container,
+    see `JobModel.ssh_private_key`. VM-based backends ignore the keys, as the shim authorizes
+    the job key later.
+
+    The job key is left out where the backend would also authorize it on a shared SSH proxy,
+    since the job keys would pile up there. `_should_revoke_job_ssh_key()` then revokes it.
+    """
+    if job_model.ssh_public_key is None or backend in _BACKENDS_WITH_SHARED_SSH_PROXY:
+        return extra_authorized_keys
+    return [*extra_authorized_keys, job_model.ssh_public_key]
+
+
+def _should_revoke_job_ssh_key(
+    job_provisioning_data: JobProvisioningData, compute_group_model: Optional[ComputeGroupModel]
+) -> bool:
+    """
+    Whether the job key could not be authorized on every hop the gateways connect through,
+    in which case the gateways use the project key, as for jobs without the job key.
+
+    Compute groups are provisioned without the job keys, as they are only provisioned for
+    multi-node tasks. A container behind an SSH proxy either did not get the job key, see
+    `_get_run_job_extra_authorized_keys()`, or its proxy did not. The backend is checked as well,
+    since Kubernetes only sets `ssh_proxy` once the pod is up.
+    """
+    if compute_group_model is not None:
+        return True
+    if job_provisioning_data.get_base_backend() in _BACKENDS_WITH_SHARED_SSH_PROXY:
+        return True
+    return not job_provisioning_data.dockerized and job_provisioning_data.ssh_proxy is not None
 
 
 def _build_placement_group_cleanup(

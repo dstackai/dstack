@@ -15,9 +15,13 @@ from dstack._internal.core.models.instances import SSHConnectionParams
 from dstack._internal.proxy.gateway.app import make_app
 from dstack._internal.proxy.gateway.repo.repo import GatewayProxyRepo
 from dstack._internal.proxy.gateway.services.nginx import Nginx
+from dstack._internal.proxy.gateway.services.registry import apply_all
 from dstack._internal.proxy.gateway.testing.common import Mocks
 from dstack._internal.proxy.lib.models import ChatModel, OpenAIChatModelFormat
-from dstack._internal.proxy.lib.services.service_connection import ServiceConnection
+from dstack._internal.proxy.lib.services.service_connection import (
+    ServiceConnection,
+    ServiceConnectionPool,
+)
 from dstack._internal.proxy.lib.testing.common import make_project, make_service
 from dstack._internal.server.testing.common import get_ssh_key
 from tests._internal.utils.test_ssh import PRIVATE_KEY, PUBLIC_KEY
@@ -601,6 +605,115 @@ class TestRegisterReplica:
         }
         conf_after = (tmp_path / "sites-enabled" / "443-test-run.gtw.test.conf").read_text()
         assert conf_after == conf_before
+
+
+@pytest.mark.asyncio
+class TestProjectSSHKey:
+    async def test_registers_replica_with_own_key_without_project_key(
+        self, tmp_path: Path, system_mocks: Mocks
+    ) -> None:
+        repo = GatewayProxyRepo()
+        client = make_client(tmp_path, repo)
+        service_payload = register_service_payload()
+        del service_payload["ssh_private_key"]
+        resp = await client.post("/api/registry/test-proj/services/register", json=service_payload)
+        assert resp.status_code == 200
+        resp = await client.post(
+            "/api/registry/test-proj/services/test-run/replicas/register",
+            json={**register_replica_payload(), "ssh_private_key": "replica-key"},
+        )
+        assert resp.status_code == 200
+        assert await repo.get_project("test-proj") is None
+        service = await repo.get_service("test-proj", "test-run")
+        assert service is not None
+        assert service.replicas[0].ssh_private_key == "replica-key"
+
+    async def test_rejects_replica_without_own_key_and_project_key(
+        self, tmp_path: Path, system_mocks: Mocks
+    ) -> None:
+        client = make_client(tmp_path)
+        service_payload = register_service_payload()
+        del service_payload["ssh_private_key"]
+        resp = await client.post("/api/registry/test-proj/services/register", json=service_payload)
+        assert resp.status_code == 200
+        resp = await client.post(
+            "/api/registry/test-proj/services/test-run/replicas/register",
+            json=register_replica_payload(job_id="abc-def"),
+        )
+        assert resp.status_code == 400
+        assert "has no SSH key" in resp.json()["detail"]
+
+    async def test_unregister_replica_deletes_project_key_once_unused(
+        self, tmp_path: Path, system_mocks: Mocks
+    ) -> None:
+        repo = GatewayProxyRepo()
+        client = make_client(tmp_path, repo)
+        resp = await client.post(
+            "/api/registry/test-proj/services/register", json=register_service_payload()
+        )
+        assert resp.status_code == 200
+        # A replica registered by an older server, which relies on the project key
+        resp = await client.post(
+            "/api/registry/test-proj/services/test-run/replicas/register",
+            json=register_replica_payload(job_id="legacy"),
+        )
+        assert resp.status_code == 200
+        resp = await client.post(
+            "/api/registry/test-proj/services/test-run/replicas/register",
+            json={**register_replica_payload(job_id="current"), "ssh_private_key": "job-key"},
+        )
+        assert resp.status_code == 200
+
+        resp = await client.post(
+            "/api/registry/test-proj/services/test-run/replicas/current/unregister"
+        )
+        assert resp.status_code == 200
+        assert await repo.get_project("test-proj") is not None
+
+        resp = await client.post(
+            "/api/registry/test-proj/services/test-run/replicas/legacy/unregister"
+        )
+        assert resp.status_code == 200
+        assert await repo.get_project("test-proj") is None
+
+    async def test_unregister_service_deletes_project_key(
+        self, tmp_path: Path, system_mocks: Mocks
+    ) -> None:
+        repo = GatewayProxyRepo()
+        client = make_client(tmp_path, repo)
+        resp = await client.post(
+            "/api/registry/test-proj/services/register", json=register_service_payload()
+        )
+        assert resp.status_code == 200
+        resp = await client.post(
+            "/api/registry/test-proj/services/test-run/replicas/register",
+            json=register_replica_payload(job_id="legacy"),
+        )
+        assert resp.status_code == 200
+        assert await repo.get_project("test-proj") is not None
+
+        resp = await client.post("/api/registry/test-proj/services/test-run/unregister")
+        assert resp.status_code == 200
+        assert await repo.get_project("test-proj") is None
+
+    async def test_apply_all_deletes_unused_project_keys(
+        self, tmp_path: Path, system_mocks: Mocks
+    ) -> None:
+        legacy_service = make_service("legacy-proj", "legacy-run", domain="legacy.gtw.test")
+        current_service = make_service("current-proj", "current-run", domain="current.gtw.test")
+        current_service = current_service.with_replicas(
+            r.model_copy(update={"ssh_private_key": "job-key"}) for r in current_service.replicas
+        )
+        repo = GatewayProxyRepo()
+        for service in (legacy_service, current_service):
+            await repo.set_service(service)
+            await repo.set_project(make_project(service.project_name))
+        (tmp_path / "sites-enabled").mkdir()
+
+        await apply_all(repo, Nginx(nginx_dir=tmp_path), ServiceConnectionPool())
+
+        assert await repo.get_project("legacy-proj") is not None
+        assert await repo.get_project("current-proj") is None
 
 
 @pytest.mark.asyncio

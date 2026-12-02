@@ -1057,6 +1057,7 @@ class TestGatewayReplicaWorkerRunningStateSync:
             configuration=ANY,
             job_spec=ANY,
             job_submission=ANY,
+            ssh_private_key=project.ssh_private_key,
             instance_project_ssh_private_key=None,
             ssh_head_proxy=None,
             ssh_head_proxy_private_key=None,
@@ -1095,6 +1096,153 @@ class TestGatewayReplicaWorkerRunningStateSync:
             "Service registered",
             "Service replica registered",
         }
+
+    @pytest.mark.parametrize(
+        ["job_ssh_private_key", "expected_ssh_private_key", "expected_instance_project_key"],
+        [
+            pytest.param(
+                "job-private-key", "job-private-key", None, id="job-key-opens-container-and-host"
+            ),
+            pytest.param(
+                None, "importer-private-key", "exporter-private-key", id="legacy-project-keys"
+            ),
+        ],
+    )
+    async def test_registers_replica_on_imported_instance(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        job_ssh_private_key: Optional[str],
+        expected_ssh_private_key: str,
+        expected_instance_project_key: Optional[str],
+    ):
+        user = await create_user(session=session)
+        importer = await create_project(
+            session=session, owner=user, name="importer", ssh_private_key="importer-private-key"
+        )
+        exporter = await create_project(
+            session=session, owner=user, name="exporter", ssh_private_key="exporter-private-key"
+        )
+        repo = await create_repo(session=session, project_id=importer.id)
+        backend = await create_backend(session=session, project_id=importer.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=importer.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.RUNNING,
+        )
+        run = await create_run(
+            session=session,
+            project=importer,
+            repo=repo,
+            user=user,
+            run_name="test-service",
+            status=RunStatus.RUNNING,
+            run_spec=get_run_spec(
+                run_name="test-service",
+                repo_id=repo.name,
+                configuration=ServiceConfiguration(port=80, image="ubuntu"),
+            ),
+            gateway=gateway,
+        )
+        run.service_spec = ServiceSpec(url="https://test-service.example.com").model_dump_json()
+        fleet = await create_fleet(session=session, project=exporter)
+        instance = await create_instance(
+            session=session, project=exporter, status=InstanceStatus.BUSY, fleet=fleet
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+            registered=True,
+            ready=True,
+            ssh_private_key=job_ssh_private_key,
+        )
+        _lock_replica(replica)
+        await session.commit()
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica, [], config_synced=False
+        )
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_replica.assert_called_once()
+        kwargs = client_mock.register_replica.call_args.kwargs
+        assert kwargs["ssh_private_key"] == expected_ssh_private_key
+        assert kwargs["instance_project_ssh_private_key"] == expected_instance_project_key
+
+    @pytest.mark.parametrize(
+        ["gateway_in_run_project", "expected_ssh_private_key"],
+        [
+            pytest.param(True, "run-project-private-key", id="own-gateway"),
+            pytest.param(False, None, id="gateway-of-another-project"),
+        ],
+    )
+    async def test_sends_project_key_with_service_only_to_own_gateway(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        gateway_in_run_project: bool,
+        expected_ssh_private_key: Optional[str],
+    ):
+        user = await create_user(session=session)
+        project = await create_project(
+            session=session,
+            owner=user,
+            name="run-project",
+            ssh_private_key="run-project-private-key",
+        )
+        gateway_project = project
+        if not gateway_in_run_project:
+            gateway_project = await create_project(
+                session=session,
+                owner=user,
+                name="gateway-project",
+                ssh_private_key="gateway-project-private-key",
+            )
+        repo = await create_repo(session=session, project_id=project.id)
+        backend = await create_backend(session=session, project_id=gateway_project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=gateway_project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.RUNNING,
+        )
+        await self._create_service_run_and_job(
+            session, project, repo, user, gateway, run_name="test-service", job_registered=False
+        )
+        _lock_replica(replica)
+        await session.commit()
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica, [], config_synced=False
+        )
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_service.assert_called_once()
+        kwargs = client_mock.register_service.call_args.kwargs
+        assert kwargs["ssh_private_key"] == expected_ssh_private_key
 
     async def test_skips_registration_if_gateway_config_not_submitted(
         self,
@@ -1844,6 +1992,7 @@ class TestGatewayReplicaWorkerRunningStateSync:
             configuration=ANY,
             job_spec=ANY,
             job_submission=ANY,
+            ssh_private_key=project.ssh_private_key,
             instance_project_ssh_private_key=None,
             ssh_head_proxy=None,
             ssh_head_proxy_private_key=None,
@@ -2147,6 +2296,7 @@ class TestGatewayReplicaWorkerRunningStateSync:
             configuration=ANY,
             job_spec=ANY,
             job_submission=ANY,
+            ssh_private_key=project.ssh_private_key,
             instance_project_ssh_private_key=None,
             ssh_head_proxy=None,
             ssh_head_proxy_private_key=None,

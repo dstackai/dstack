@@ -23,9 +23,12 @@ class Replica(ImmutableModel):
     app_port: int
     ssh_destination: str
     ssh_port: int
+    ssh_private_key: Optional[str] = None
+    """The key for `ssh_destination`. `None` means the service project's key, which is the case
+    in-server and for replicas registered on gateways by pre-0.22.10 servers."""
     ssh_proxy: Optional[SSHConnectionParams] = None
     ssh_proxy_private_key: Optional[str] = None
-    "`None` means same as service project's key"
+    "`None` means the same key as for `ssh_destination`"
     # SSH fleet proxy_jump.
     # TODO: Rename ssh_head_proxy* to ssh_proxy_jump* while preserving gateway state/API compatibility.
     ssh_head_proxy: Optional[SSHConnectionParams] = None

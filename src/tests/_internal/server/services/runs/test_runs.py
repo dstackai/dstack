@@ -4,14 +4,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.errors import ServerClientError
 from dstack._internal.core.models.backends.base import BackendType
+from dstack._internal.core.models.configurations import ServiceConfiguration, TaskConfiguration
 from dstack._internal.core.models.duration import Duration
 from dstack._internal.core.models.profiles import Profile, ProfileRetry, RetryEvent
-from dstack._internal.core.models.runs import JobStatus, JobTerminationReason, RunStatus
+from dstack._internal.core.models.runs import Job, JobStatus, JobTerminationReason, RunStatus
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
 from dstack._internal.core.models.volumes import Volume
-from dstack._internal.server.models import UserModel
+from dstack._internal.server.models import RunModel, UserModel
 from dstack._internal.server.services import runs as runs_services
-from dstack._internal.server.services.jobs import check_can_attach_job_volumes
+from dstack._internal.server.services.jobs import (
+    check_can_attach_job_volumes,
+    get_job_specs_from_run_spec,
+)
 from dstack._internal.server.services.projects import add_project_member
 from dstack._internal.server.testing.common import (
     create_job,
@@ -23,6 +27,7 @@ from dstack._internal.server.testing.common import (
     get_volume,
     get_volume_configuration,
 )
+from dstack._internal.utils.ssh import get_public_key_from_private_key
 
 
 class TestListUserRuns:
@@ -375,6 +380,51 @@ class TestListUserRuns:
             for job in runs[0].jobs
         }
         assert submission_nums == {0: [2, 3, 4], 1: [7, 8]}
+
+
+class TestCreateJobModelForNewSubmission:
+    @pytest.mark.asyncio
+    async def test_generates_ssh_key_pair_for_service_job(self):
+        run_spec = get_run_spec(
+            repo_id="test-repo", configuration=ServiceConfiguration(port=80, commands=["serve"])
+        )
+        run_model = RunModel(run_name="test-run", deployment_num=0)
+        job_spec = (
+            await get_job_specs_from_run_spec(run_spec=run_spec, secrets={}, replica_num=0)
+        )[0]
+
+        job_model = runs_services.create_job_model_for_new_submission(
+            run_model=run_model,
+            job=Job(job_spec=job_spec, job_submissions=[]),
+            status=JobStatus.SUBMITTED,
+        )
+
+        assert job_model.ssh_private_key is not None
+        assert job_model.ssh_public_key is not None
+        key_type, key_blob, _ = job_model.ssh_public_key.split(" ", 2)
+        assert key_type == "ssh-ed25519"
+        assert get_public_key_from_private_key(job_model.ssh_private_key) == (
+            f"{key_type} {key_blob}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_generates_no_ssh_key_pair_for_task_job(self):
+        run_spec = get_run_spec(
+            repo_id="test-repo", configuration=TaskConfiguration(commands=["ls"])
+        )
+        run_model = RunModel(run_name="test-run", deployment_num=0)
+        job_spec = (
+            await get_job_specs_from_run_spec(run_spec=run_spec, secrets={}, replica_num=0)
+        )[0]
+
+        job_model = runs_services.create_job_model_for_new_submission(
+            run_model=run_model,
+            job=Job(job_spec=job_spec, job_submissions=[]),
+            status=JobStatus.SUBMITTED,
+        )
+
+        assert job_model.ssh_private_key is None
+        assert job_model.ssh_public_key is None
 
 
 class TestCanAttachRunVolumes:

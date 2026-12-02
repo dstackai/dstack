@@ -739,6 +739,124 @@ class TestJobRunningWorker:
         await session.refresh(job)
         assert job.status == JobStatus.PULLING
 
+    @pytest.mark.parametrize("sshproxy_enforced", [False, True])
+    async def test_provisioning_shim_authorizes_job_key_on_container_and_host(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+        ssh_tunnel_mock: Mock,
+        shim_client_mock: Mock,
+        sshproxy_enforced: bool,
+    ):
+        monkeypatch.setattr(
+            "dstack._internal.server.settings.SSHPROXY_ENFORCED", sshproxy_enforced
+        )
+        project = await create_project(session=session, ssh_public_key="project_ssh_pub_key")
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_name="test-run",
+            run_spec=get_run_spec(run_name="test-run", repo_id=repo.name),
+        )
+        instance = await create_instance(
+            session=session, project=project, status=InstanceStatus.BUSY
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.PROVISIONING,
+            submitted_at=get_current_datetime(),
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+            ssh_private_key="job_ssh_private_key",
+            ssh_public_key="job_ssh_pub_key",
+        )
+
+        await _process_job(session, worker, job)
+
+        shim_client_mock.submit_task.assert_called_once()
+        kwargs = shim_client_mock.submit_task.call_args.kwargs
+        assert kwargs["host_ssh_user"] == "ubuntu"
+        if sshproxy_enforced:
+            assert kwargs["host_ssh_keys"] == ["job_ssh_pub_key"]
+            assert kwargs["container_ssh_keys"] == ["project_ssh_pub_key", "job_ssh_pub_key"]
+        else:
+            assert kwargs["host_ssh_keys"] == ["user_ssh_key", "job_ssh_pub_key"]
+            assert kwargs["container_ssh_keys"] == [
+                "project_ssh_pub_key",
+                "user_ssh_key",
+                "job_ssh_pub_key",
+            ]
+        await session.refresh(job)
+        assert job.status == JobStatus.PULLING
+        assert job.ssh_private_key == "job_ssh_private_key"
+        assert job.ssh_public_key == "job_ssh_pub_key"
+
+    async def test_provisioning_shim_api_v1_revokes_job_key(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_name="test-run",
+            run_spec=get_run_spec(run_name="test-run", repo_id=repo.name),
+        )
+        instance = await create_instance(
+            session=session, project=project, status=InstanceStatus.BUSY
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.PROVISIONING,
+            submitted_at=get_current_datetime(),
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+            ssh_private_key="job_ssh_private_key",
+            ssh_public_key="job_ssh_pub_key",
+        )
+        monkeypatch.setattr(
+            "dstack._internal.server.services.runner.pool.SSHTunnel",
+            Mock(return_value=MagicMock()),
+        )
+        shim_client_mock = Mock()
+        monkeypatch.setattr(
+            "dstack._internal.server.services.runner.client.ShimClient.from_address",
+            Mock(return_value=shim_client_mock),
+        )
+        shim_client_mock.healthcheck.return_value = HealthcheckResponse(
+            service="dstack-shim", version="0.0.1.dev2"
+        )
+        shim_client_mock.is_api_v2_supported.return_value = False
+        shim_client_mock.submit.return_value = True
+
+        await _process_job(session, worker, job)
+
+        # The only host key the shim takes is the user key, so the gateways cannot rely
+        # on the job key and fall back to the project key
+        shim_client_mock.submit.assert_called_once()
+        assert shim_client_mock.submit.call_args.kwargs["ssh_key"] == "user_ssh_key"
+        await session.refresh(job)
+        assert job.status == JobStatus.PULLING
+        assert job.ssh_private_key is None
+        assert job.ssh_public_key is None
+
     @pytest.mark.parametrize("privileged", [False, True])
     async def test_provisioning_shim_with_volumes(
         self,

@@ -85,6 +85,7 @@ from dstack._internal.server.services.runs.spec import (
 )
 from dstack._internal.server.services.secrets import get_project_secrets_mapping
 from dstack._internal.server.services.users import get_user_model_by_name
+from dstack._internal.utils.crypto import generate_ed25519_key_pair_bytes
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.random_names import generate_name
 
@@ -883,6 +884,11 @@ def create_job_model_for_new_submission(
     **NOTE**: don't forget to emit an event when writing the new job to the database.
     """
     now = common_utils.get_current_datetime()
+    ssh_private_key, ssh_public_key = None, None
+    if job.job_spec.service_port is not None:
+        # Gateways connect to service replicas with this key, see `JobModel.ssh_private_key`
+        private_bytes, public_bytes = generate_ed25519_key_pair_bytes(comment="dstack_job")
+        ssh_private_key, ssh_public_key = private_bytes.decode(), public_bytes.decode().strip()
     return JobModel(
         id=uuid.uuid4(),
         project_id=run_model.project_id,
@@ -901,6 +907,8 @@ def create_job_model_for_new_submission(
         job_provisioning_data=None,
         probes=[],
         waiting_master_job=job.job_spec.job_num != 0,
+        ssh_private_key=ssh_private_key,
+        ssh_public_key=ssh_public_key,
     )
 
 

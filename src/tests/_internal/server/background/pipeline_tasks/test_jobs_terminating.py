@@ -1105,6 +1105,42 @@ class TestJobTerminatingWorker:
             event.message == "Job status changed TERMINATING -> TERMINATED" for event in events
         )
 
+    async def test_clears_job_private_key_when_job_finishes(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.TERMINATING,
+            termination_reason=JobTerminationReason.TERMINATED_BY_USER,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            ssh_private_key="job_ssh_private_key",
+            ssh_public_key="job_ssh_pub_key",
+        )
+        _lock_job(job)
+        await session.commit()
+
+        with (
+            patch("dstack._internal.server.services.runner.pool.SSHTunnel"),
+            patch("dstack._internal.server.services.runner.client.ShimClient.from_address"),
+        ):
+            await worker.process(_job_to_pipeline_item(job))
+
+        await session.refresh(job)
+        assert job.status == JobStatus.TERMINATED
+        assert job.ssh_private_key is None
+        assert job.ssh_public_key == "job_ssh_pub_key"
+
     async def test_detaches_job_volumes(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker
     ):

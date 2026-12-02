@@ -58,11 +58,22 @@ class ServiceConnection:
 
     def __init__(
         self,
-        project: Project,
+        project: Optional[Project],
         service: Service,
         replica: Replica,
         reconnect_semaphore: asyncio.Semaphore,
     ) -> None:
+        """
+        `project` is the service's project. It may be `None` if the replica has its own key.
+        """
+        identity = replica.ssh_private_key
+        if identity is None:
+            if project is None:
+                raise UnexpectedProxyError(
+                    f"Replica {replica.id} in service {service.fmt()} has no SSH key,"
+                    f" and project {service.project_name} has none either"
+                )
+            identity = project.ssh_private_key
         self.replica = replica
         self._auto_reconnect = service.domain is not None
         self._temp_dir = TemporaryDirectory()
@@ -89,7 +100,7 @@ class ServiceConnection:
             destination=replica.ssh_destination,
             port=replica.ssh_port,
             ssh_proxies=ssh_proxies,
-            identity=FileContent(project.ssh_private_key),
+            identity=FileContent(identity),
             forwarded_sockets=[
                 SocketPair(
                     remote=IPSocket("localhost", replica.app_port),
@@ -223,7 +234,7 @@ class ServiceConnectionPool:
         return self.connections.get(replica_id)
 
     async def get_or_add(
-        self, project: Project, service: Service, replica: Replica
+        self, project: Optional[Project], service: Service, replica: Replica
     ) -> ServiceConnection:
         connection = self.connections.get(replica.id)
         if connection is not None:
@@ -327,10 +338,6 @@ async def get_service_replica_client(
     connection = await service_conn_pool.get(replica.id)
     if connection is None or replica.ssh_head_proxy is not None:
         project = await repo.get_project(service.project_name)
-        if project is None:
-            raise UnexpectedProxyError(
-                f"Expected to find project {service.project_name} but could not"
-            )
         connection = await service_conn_pool.get_or_add(project, service, replica)
     return await connection.client()
 

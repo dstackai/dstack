@@ -146,9 +146,17 @@ class GatewayProxyRepo(BaseProxyRepo):
         async with self.reader():
             return self._state.projects.get(name)
 
+    async def list_projects(self) -> list[Project]:
+        async with self.reader():
+            return list(self._state.projects.values())
+
     async def set_project(self, project: Project) -> None:
         async with self.writer():
             self._state.projects[project.name] = project
+
+    async def delete_project(self, name: str) -> None:
+        async with self.writer():
+            self._state.projects.pop(name, None)
 
     async def get_config(self) -> GlobalProxyConfig:
         async with self.reader():

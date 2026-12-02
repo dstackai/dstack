@@ -390,6 +390,8 @@ class _JobUpdateMap(ItemUpdateMap, total=False):
     registered: bool
     image_pull_progress: Optional[str]
     skip_min_processing_interval: bool
+    ssh_private_key: Optional[str]
+    ssh_public_key: Optional[str]
 
 
 @dataclass
@@ -649,13 +651,16 @@ async def _process_provisioning_status(
         public_keys = [context.project.ssh_public_key.strip(), *extra_authorized_keys]
         # Host access, unlike container access, is all or nothing -- the user key is added to
         # the host only if they are allowed to bypass the SSH proxy
-        ssh_user: Optional[str] = None
         user_ssh_key: Optional[str] = None
         if not server_settings.SSHPROXY_ENFORCED:
-            ssh_user = job_provisioning_data.username
             user_ssh_key = get_or_error(context.run.run_spec.ssh_key_pub).strip()
+        # Gateways connect to the container through the host with the job key, so it is
+        # authorized on both for the job's lifetime, see `JobModel.ssh_private_key`
+        job_ssh_key = context.job_model.ssh_public_key
+        if job_ssh_key is not None:
+            public_keys.append(job_ssh_key)
         try:
-            success = await run_async(
+            shim_submission = await run_async(
                 _process_provisioning_with_shim,
                 server_ssh_private_keys,
                 job_provisioning_data,
@@ -667,9 +672,18 @@ async def _process_provisioning_status(
                 volumes=volumes,
                 registry_auth=context.job.job_spec.registry_auth,
                 public_keys=public_keys,
-                ssh_user=ssh_user,
-                ssh_key=user_ssh_key,
+                user_ssh_key=user_ssh_key,
+                job_ssh_key=job_ssh_key,
             )
+            success = shim_submission.submitted
+            if shim_submission.job_ssh_key_rejected:
+                # The gateways will use the project key, as for jobs without the job key
+                logger.debug(
+                    "%s: shim cannot authorize the job key on the host, revoking it",
+                    fmt(context.job_model),
+                )
+                result.job_update_map["ssh_private_key"] = None
+                result.job_update_map["ssh_public_key"] = None
         except client.PeerConnectionError as e:
             # Expected while the instance is still booting
             logger.debug("%s: shim is unreachable: %s", fmt(context.job_model), e)
@@ -1378,6 +1392,14 @@ def _should_wait_for_replica_provisioning(context: _ProcessContext) -> bool:
     return False
 
 
+@dataclass
+class _ShimSubmission:
+    submitted: bool
+    job_ssh_key_rejected: bool = False
+    """Whether the shim cannot authorize the job key on the host. Pre-0.18.34 shims take
+    a single host key, which is the user key."""
+
+
 @runner_ssh_tunnel
 def _process_provisioning_with_shim(
     addresses: Mapping[int, client.LocalAddress],
@@ -1388,16 +1410,20 @@ def _process_provisioning_with_shim(
     volumes: list[Volume],
     registry_auth: Optional[RegistryAuth],
     public_keys: list[str],
-    ssh_user: Optional[str],
-    ssh_key: Optional[str],
-) -> bool:
+    user_ssh_key: Optional[str],
+    job_ssh_key: Optional[str],
+) -> _ShimSubmission:
+    """
+    `user_ssh_key` and `job_ssh_key` are authorized on the host for `jpd.username`,
+    in addition to `public_keys` authorized on the container.
+    """
     job_spec = get_job_spec(job_model)
     shim_client = client.ShimClient.from_address(addresses[DSTACK_SHIM_HTTP_PORT])
 
     resp = shim_client.healthcheck()
     if resp is None:
         logger.debug("%s: shim is not available yet", fmt(job_model))
-        return False
+        return _ShimSubmission(submitted=False)
 
     image_name, registry_auth = resolve_provisioning_image(job_spec.image_name, registry_auth, jpd)
 
@@ -1435,6 +1461,7 @@ def _process_provisioning_with_shim(
         memory = None
         network_mode = NetworkMode.HOST
     if shim_client.is_api_v2_supported():
+        host_ssh_keys = [key for key in (user_ssh_key, job_ssh_key) if key is not None]
         shim_client.submit_task(
             task_id=job_model.id,
             name=job_model.job_name,
@@ -1452,37 +1479,36 @@ def _process_provisioning_with_shim(
             volume_mounts=volume_mounts,
             instance_mounts=instance_mounts,
             gpu_devices=gpu_devices,
-            host_ssh_user=ssh_user or "",
-            host_ssh_keys=[ssh_key] if ssh_key else [],
+            host_ssh_user=jpd.username if host_ssh_keys else "",
+            host_ssh_keys=host_ssh_keys,
             container_ssh_keys=public_keys,
             instance_id=jpd.instance_id,
         )
-    else:
-        submitted = shim_client.submit(
-            username=registry_username,
-            password=registry_password,
-            image_name=image_name,
-            privileged=job_spec.privileged,
-            container_name=job_model.job_name,
-            container_user=container_user,
-            shm_size=job_spec.requirements.resources.shm_size,
-            public_keys=public_keys,
-            ssh_user=ssh_user or "",
-            ssh_key=ssh_key or "",
-            mounts=volume_mounts,
-            volumes=volumes,
-            instance_mounts=instance_mounts,
-            instance_id=jpd.instance_id,
+        return _ShimSubmission(submitted=True)
+    submitted = shim_client.submit(
+        username=registry_username,
+        password=registry_password,
+        image_name=image_name,
+        privileged=job_spec.privileged,
+        container_name=job_model.job_name,
+        container_user=container_user,
+        shm_size=job_spec.requirements.resources.shm_size,
+        public_keys=public_keys,
+        ssh_user=jpd.username if user_ssh_key else "",
+        ssh_key=user_ssh_key or "",
+        mounts=volume_mounts,
+        volumes=volumes,
+        instance_mounts=instance_mounts,
+        instance_id=jpd.instance_id,
+    )
+    if not submitted:
+        logger.warning(
+            "%s: failed to submit, shim is already running a job, stopping it now, retry later",
+            fmt(job_model),
         )
-        if not submitted:
-            logger.warning(
-                "%s: failed to submit, shim is already running a job, stopping it now, retry later",
-                fmt(job_model),
-            )
-            shim_client.stop(force=True)
-            return False
-
-    return True
+        shim_client.stop(force=True)
+        return _ShimSubmission(submitted=False)
+    return _ShimSubmission(submitted=True, job_ssh_key_rejected=job_ssh_key is not None)
 
 
 class _ShimPullingState(enum.Enum):

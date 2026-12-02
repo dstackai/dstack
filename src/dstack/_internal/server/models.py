@@ -612,6 +612,20 @@ class JobModel(PipelineModelMixin, BaseModel):
     should be processed only one-by-one.
     """
     image_pull_progress: Mapped[Optional[str]] = mapped_column(Text)
+    ssh_private_key: Mapped[Optional[str]] = mapped_column(Text)
+    """`ssh_private_key` is the key that gateways use to connect to the service replica instead of
+    the project key, so that a gateway of another project never gets a project key.
+    The public key is authorized on the job's container and, for dockerized jobs, on the host
+    while the job runs. Cleared when the job finishes, since it opens nothing by then.
+    `None` for non-service jobs, jobs submitted before the key was introduced, and jobs where
+    the key cannot be authorized on every hop (Kubernetes, compute groups, pre-0.18.34 shims);
+    gateways fall back to the project key for such replicas.
+    """
+    ssh_public_key: Mapped[Optional[str]] = mapped_column(Text)
+    """`ssh_public_key` is the public key of `ssh_private_key`. Unlike the private key, it is
+    kept when the job finishes. `None` if the job never had a key or the key was revoked
+    before the job ran.
+    """
 
     service_replica_registrations: Mapped[List["ServiceReplicaRegistrationModel"]] = relationship(
         back_populates="job"

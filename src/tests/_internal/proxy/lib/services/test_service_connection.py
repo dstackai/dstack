@@ -196,6 +196,33 @@ class TestServiceConnection:
             await connection.open()
         assert tunnel.aopen.await_count == 2
 
+    async def test_uses_replica_key_for_destination_and_instance(
+        self, service, pool, tunnel_factory
+    ):
+        proxy = SSHConnectionParams(hostname="instance", username="ubuntu", port=22)
+        replica = service.replicas[0].model_copy(
+            update={"ssh_private_key": "replica-key", "ssh_proxy": proxy}
+        )
+
+        await pool.get_or_add(None, service, replica)
+
+        kwargs = tunnel_factory.call_args.kwargs
+        assert kwargs["identity"].content == "replica-key"
+        # `None` makes the tunnel use `identity` for the instance as well
+        assert kwargs["ssh_proxies"] == [(proxy, None)]
+
+    async def test_falls_back_to_project_key(self, project, service, pool, tunnel_factory):
+        await pool.get_or_add(project, service, service.replicas[0])
+
+        assert tunnel_factory.call_args.kwargs["identity"].content == project.ssh_private_key
+
+    async def test_fails_without_replica_and_project_keys(self, service, pool, tunnel_factory):
+        with pytest.raises(UnexpectedProxyError, match="has no SSH key"):
+            await pool.get_or_add(None, service, service.replicas[0])
+
+        tunnel_factory.assert_not_called()
+        assert await pool.get(service.replicas[0].id) is None
+
 
 @pytest.mark.asyncio
 class TestServiceConnectionPool:

@@ -1661,7 +1661,14 @@ async def _register_service(
         read_timeout=settings.SERVICE_CLIENT_TIMEOUT,
         options=service_spec.options,
         rate_limits=run_spec.configuration.rate_limits,
-        ssh_private_key=run_model.project.ssh_private_key,
+        # Gateways connect to replicas with the keys sent along with each replica.
+        # The project key is only needed by gateways that predate per-replica keys,
+        # and a gateway of another project must not get it.
+        ssh_private_key=(
+            run_model.project.ssh_private_key
+            if gateway_model.project_id == run_model.project_id
+            else None
+        ),
         has_router_replica=has_replica_group_router,
     )
 
@@ -1686,8 +1693,15 @@ async def _register_replica(
     job_submission = job_model_to_job_submission(job_model)
 
     instance_project_ssh_private_key = None
-    if job_model.project_id != instance.project_id:
-        instance_project_ssh_private_key = instance.project.ssh_private_key
+    if job_model.ssh_private_key is not None:
+        # The job key opens the container and, for dockerized jobs, the host
+        ssh_private_key = job_model.ssh_private_key
+    else:
+        # The job has no job key, e.g., it was submitted before job keys were introduced.
+        # Reach it with the project keys, as before.
+        ssh_private_key = run_model.project.ssh_private_key
+        if job_model.project_id != instance.project_id:
+            instance_project_ssh_private_key = instance.project.ssh_private_key
     ssh_head_proxy = None
     ssh_head_proxy_private_key = None
     rci = get_instance_remote_connection_info(instance)
@@ -1708,6 +1722,7 @@ async def _register_replica(
         configuration=run_spec.configuration,
         job_spec=job_spec,
         job_submission=job_submission,
+        ssh_private_key=ssh_private_key,
         instance_project_ssh_private_key=instance_project_ssh_private_key,
         ssh_head_proxy=ssh_head_proxy,
         ssh_head_proxy_private_key=ssh_head_proxy_private_key,

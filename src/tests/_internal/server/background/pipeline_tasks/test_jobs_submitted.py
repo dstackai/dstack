@@ -2992,6 +2992,74 @@ class TestJobSubmittedWorker:
         assert volume.lock_expires_at is None
         backend_mock.compute.return_value.attach_volume.assert_called_once()
 
+    @pytest.mark.parametrize(
+        ["backend_type", "job_key_authorized"],
+        [
+            pytest.param(BackendType.RUNPOD, True, id="container"),
+            pytest.param(BackendType.KUBERNETES, False, id="shared-jump-pod"),
+            pytest.param(BackendType.SLURM, False, id="shared-login-node"),
+        ],
+    )
+    async def test_authorizes_job_key_on_container_backends(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobSubmittedWorker,
+        backend_type: BackendType,
+        job_key_authorized: bool,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            fleet=fleet,
+            run_spec=get_run_spec(
+                run_name="test-run",
+                repo_id=repo.name,
+                configuration=ServiceConfiguration(port=80, image="ubuntu"),
+            ),
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            instance_assigned=True,
+            ssh_private_key="job_ssh_private_key",
+            ssh_public_key="job_ssh_pub_key",
+        )
+
+        offer = get_instance_offer_with_availability(backend=backend_type)
+        backend_mock = Mock()
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backends",
+            mock_lease([backend_mock]),
+        ):
+            backend_mock.TYPE = backend_type
+            backend_mock.compute.return_value.get_offers.return_value = [offer]
+            backend_mock.compute.return_value.run_job.return_value = get_job_provisioning_data(
+                dockerized=False, backend=backend_type
+            )
+
+            await _process_job(session=session, worker=worker, job_model=job)
+
+        backend_mock.compute.return_value.run_job.assert_called_once()
+        extra_authorized_keys = backend_mock.compute.return_value.run_job.call_args.args[9]
+        job = await _get_job(session, job.id)
+        assert job.status == JobStatus.PROVISIONING
+        if job_key_authorized:
+            assert extra_authorized_keys == ["user_ssh_key", "job_ssh_pub_key"]
+            assert job.ssh_private_key == "job_ssh_private_key"
+            assert job.ssh_public_key == "job_ssh_pub_key"
+        else:
+            # Gateways fall back to the project key, since the job key is not on the SSH proxy
+            assert extra_authorized_keys == ["user_ssh_key"]
+            assert job.ssh_private_key is None
+            assert job.ssh_public_key is None
+
     async def test_run_job_uses_server_default_registry(
         self,
         monkeypatch: pytest.MonkeyPatch,

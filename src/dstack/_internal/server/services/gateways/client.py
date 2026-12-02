@@ -66,9 +66,13 @@ class GatewayClient:
         read_timeout: int,
         options: dict,
         rate_limits: list[RateLimit],
-        ssh_private_key: str,
+        ssh_private_key: Optional[str],
         has_router_replica: bool = False,
     ):
+        """
+        `ssh_private_key` is the project key. Gateways only use it for replicas registered
+        without their own key. Gateways that predate per-replica keys require it.
+        """
         if "openai" in options:
             entrypoint = get_gateway_endpoint_domain(domain)
             await self.register_openai_entrypoint(project, entrypoint, gateway_https, read_timeout)
@@ -83,9 +87,10 @@ class GatewayClient:
             "read_timeout": read_timeout,
             "options": options,
             "rate_limits": [limit.model_dump() for limit in rate_limits],
-            "ssh_private_key": ssh_private_key,
             "has_router_replica": has_router_replica,
         }
+        if ssh_private_key is not None:
+            payload["ssh_private_key"] = ssh_private_key
         resp = await self._client.post(
             self._url(f"/api/registry/{project}/services/register"), json=payload
         )
@@ -110,13 +115,20 @@ class GatewayClient:
         configuration: ServiceConfiguration,
         job_spec: JobSpec,
         job_submission: JobSubmission,
+        ssh_private_key: str,
         instance_project_ssh_private_key: Optional[str],
         ssh_head_proxy: Optional[SSHConnectionParams],
         ssh_head_proxy_private_key: Optional[str],
     ):
+        """
+        `ssh_private_key` opens the replica, and the instance (host) of a dockerized replica
+        unless `instance_project_ssh_private_key` is set. Gateways that predate per-replica keys
+        ignore it and use the project key sent with the service.
+        """
         payload = {
             "job_id": job_submission.id.hex,
             "app_port": get_service_port(job_spec, configuration),
+            "ssh_private_key": ssh_private_key,
             "ssh_head_proxy": ssh_head_proxy.model_dump() if ssh_head_proxy is not None else None,
             "ssh_head_proxy_private_key": ssh_head_proxy_private_key,
         }

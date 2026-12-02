@@ -4,7 +4,7 @@ from typing import Optional, Tuple
 
 from cryptography.hazmat.backends import default_backend as crypto_default_backend
 from cryptography.hazmat.primitives import serialization as crypto_serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
 
 
 def generate_rsa_key_pair(private_key_path: Path, public_key_path: Optional[Path] = None):
@@ -29,6 +29,27 @@ def generate_rsa_key_pair_bytes(comment: str = "dstack") -> Tuple[bytes, bytes]:
     private_bytes = key.private_bytes(
         crypto_serialization.Encoding.PEM,
         crypto_serialization.PrivateFormat.PKCS8,
+        crypto_serialization.NoEncryption(),
+    )
+    public_bytes = key.public_key().public_bytes(
+        crypto_serialization.Encoding.OpenSSH,
+        crypto_serialization.PublicFormat.OpenSSH,
+    )
+    public_bytes += f" {comment}\n".encode()
+
+    return private_bytes, public_bytes
+
+
+def generate_ed25519_key_pair_bytes(comment: str = "dstack") -> Tuple[bytes, bytes]:
+    """
+    Returns an Ed25519 key pair: the private key in the OpenSSH format and the public key in
+    the `authorized_keys` format. Unlike RSA, generating the key takes microseconds, so it is
+    safe to call in the event loop.
+    """
+    key = ed25519.Ed25519PrivateKey.generate()
+    private_bytes = key.private_bytes(
+        crypto_serialization.Encoding.PEM,
+        crypto_serialization.PrivateFormat.OpenSSH,
         crypto_serialization.NoEncryption(),
     )
     public_bytes = key.public_key().public_bytes(

@@ -45,7 +45,9 @@ class RegisterServiceRequest(BaseModel):
     auth: bool
     client_max_body_size: int
     options: Options
-    ssh_private_key: str
+    ssh_private_key: Optional[str] = None
+    """The project key. Only used for replicas registered without their own key.
+    Not sent to gateways of other projects."""
     rate_limits: tuple[RateLimit, ...] = ()
     has_router_replica: bool = False
     read_timeout: int = DEFAULT_SERVICE_READ_TIMEOUT
@@ -60,6 +62,9 @@ class RegisterReplicaRequest(BaseModel):
     app_port: int
     ssh_host: str
     ssh_port: int
+    ssh_private_key: Optional[str] = None
+    """The key for `ssh_host` and, unless `ssh_proxy_private_key` is set, for `ssh_proxy`.
+    `None` from pre-0.22.10 servers, which rely on the project key sent with the service."""
     ssh_proxy: Optional[SSHConnectionParams] = None
     ssh_proxy_private_key: Optional[str] = None
     # TODO: Rename ssh_head_proxy* to ssh_proxy_jump* while preserving registration API compatibility.

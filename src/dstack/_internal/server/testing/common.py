@@ -511,6 +511,8 @@ async def create_job(
     ready: bool = False,
     waiting_master_job: Optional[bool] = None,
     replica_group_name: Optional[str] = None,
+    ssh_private_key: Optional[str] = None,
+    ssh_public_key: Optional[str] = None,
 ) -> JobModel:
     assert not (registered and not ready), "registered=True with ready=False is invalid"
     if deployment_num is None:
@@ -557,6 +559,8 @@ async def create_job(
         registered=registered,
         ready=ready,
         waiting_master_job=waiting_master_job,
+        ssh_private_key=ssh_private_key,
+        ssh_public_key=ssh_public_key,
     )
     session.add(job)
     await session.commit()
