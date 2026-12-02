@@ -5,7 +5,7 @@ import { pick } from 'lodash';
 
 import { Container, Header, Loader } from 'components';
 
-import { useBreadcrumbs, useNotifications } from 'hooks';
+import { useBreadcrumbs, useNotFoundPage, useNotifications } from 'hooks';
 import { getServerError } from 'libs';
 import { ROUTES } from 'routes';
 import {
@@ -35,6 +35,7 @@ export const BackendEdit: React.FC = () => {
         data: backendYamlData,
         isLoading: isLoadingYaml,
         isFetching: isFetchingYaml,
+        error: yamlError,
     } = useGetBackendYamlQuery(
         {
             projectName: paramProjectName,
@@ -44,6 +45,8 @@ export const BackendEdit: React.FC = () => {
             refetchOnMountOrArgChange: true,
         },
     );
+
+    useNotFoundPage(yamlError);
 
     useBreadcrumbs([
         {

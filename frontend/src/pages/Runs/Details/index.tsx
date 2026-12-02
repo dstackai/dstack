@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { useBus } from 'react-bus';
 import { useTranslation } from 'react-i18next';
 import { Outlet, /*useNavigate,*/ useParams } from 'react-router-dom';
@@ -6,8 +6,8 @@ import Button from '@cloudscape-design/components/button';
 
 import { ContentLayout, DetailsHeader, Tabs } from 'components';
 
-import { useBreadcrumbs, useNotifications } from 'hooks';
-import { getServerError, riseRouterException } from 'libs';
+import { useBreadcrumbs, useNotFoundPage, useNotifications } from 'hooks';
+import { getServerError } from 'libs';
 import { ROUTES } from 'routes';
 import { useDeleteRunsMutation, useGetRunQuery, useStopRunsMutation } from 'services/run';
 
@@ -41,13 +41,7 @@ export const RunDetailsPage: React.FC = () => {
         { pollingInterval: 10000 },
     );
 
-    useEffect(() => {
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        if (runError?.status === 404) {
-            riseRouterException();
-        }
-    }, [runError]);
+    useNotFoundPage(runError);
 
     const [stopRun, { isLoading: isStopping }] = useStopRunsMutation();
     const [, /* deleteRun ,*/ { isLoading: isDeleting }] = useDeleteRunsMutation();

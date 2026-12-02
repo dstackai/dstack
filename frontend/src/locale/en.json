@@ -42,6 +42,8 @@
         "test": "Test",
         "local_storage_unavailable": "Local Storage is unavailable",
         "local_storage_unavailable_message": "Your browser doesn't support local storage",
+        "not_found": "Not found",
+        "not_found_message": "The requested resource does not exist or was deleted",
         "object": "Object",
         "objects_other": "Objects",
         "continue": "Continue",

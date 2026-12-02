@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 
 import { Button, Container, Header, Loader, SpaceBetween } from 'components';
 
-import { useBreadcrumbs } from 'hooks';
+import { useBreadcrumbs, useNotFoundPage } from 'hooks';
 import { ROUTES } from 'routes';
 import { useGetProjectQuery } from 'services/project';
 
@@ -16,7 +16,9 @@ export const Events: React.FC = () => {
     const params = useParams();
     const paramProjectName = params.projectName ?? '';
     const navigate = useNavigate();
-    const { data, isLoading } = useGetProjectQuery({ name: paramProjectName });
+    const { data, isLoading, error } = useGetProjectQuery({ name: paramProjectName });
+
+    useNotFoundPage(error);
 
     useBreadcrumbs([
         {

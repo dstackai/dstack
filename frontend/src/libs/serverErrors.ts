@@ -50,3 +50,26 @@ export function getServerError(error: any): string {
 
     return errorText;
 }
+
+/**
+ * Whether a request failed because the requested resource does not exist.
+ * The server responds with 404 if the project does not exist
+ * and with 400 and the `resource_not_exists` code if a resource such as a run does not exist.
+ */
+export function isNotFoundError(error: unknown): boolean {
+    if (typeof error !== 'object' || error === null || !('status' in error)) {
+        return false;
+    }
+
+    if (error.status === 404) {
+        return true;
+    }
+
+    const errorData = 'data' in error ? error.data : undefined;
+
+    return (
+        error.status === 400 &&
+        isResponseServerError(errorData) &&
+        errorData.detail.some((detail) => 'code' in detail && detail.code === 'resource_not_exists')
+    );
+}

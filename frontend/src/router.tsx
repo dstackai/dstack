@@ -55,6 +55,7 @@ import { CreditsHistoryAdd, UserAdd, UserDetails, UserEdit, UserList } from 'pag
 import { UserBilling, UserEvents, UserProjects, UserSettings } from 'pages/User/Details';
 
 import { AuthErrorMessage } from './App/AuthErrorMessage';
+import { NotFoundMessage } from './App/NotFoundMessage';
 import { EventList } from './pages/Events';
 import { OfferList } from './pages/Offers';
 import { PresetDeploy, PresetDetails, PresetDetailsOverview, PresetInspect, PresetList } from './pages/Presets';
@@ -100,272 +101,280 @@ export const router = createBrowserRouter([
         element: <App />,
         errorElement: <AuthErrorMessage title="Not Found" text="Page not found" />,
         children: [
-            // auth
             {
-                path: ROUTES.AUTH.GITHUB_CALLBACK,
-                element: <LoginByGithubCallback />,
-            },
-            {
-                path: ROUTES.AUTH.OKTA_CALLBACK,
-                element: <LoginByOktaCallback />,
-            },
-            {
-                path: ROUTES.AUTH.ENTRA_CALLBACK,
-                element: <LoginByEntraIDCallback />,
-            },
-            {
-                path: ROUTES.AUTH.GOOGLE_CALLBACK,
-                element: <LoginByGoogleCallback />,
-            },
-            ...(!product.hasPresets ? [{ path: ROUTES.AUTH.TOKEN, element: <TokenLogin /> }] : []),
-            // hubs
-            ...(!product.hasPresets ? [{ path: ROUTES.BASE, element: <Navigate replace to={ROUTES.RUNS.LIST} /> }] : []),
-            {
-                path: ROUTES.PROJECT.LIST,
-                element: <ProjectList />,
-            },
-            {
-                path: ROUTES.PROJECT.DETAILS.TEMPLATE,
-                element: <ProjectDetails />,
+                // Shows that a resource does not exist without replacing the app layout
+                errorElement: <NotFoundMessage />,
                 children: [
+                    // auth
                     {
-                        index: true,
-                        element: <ProjectSettings />,
-                    },
-                    product.hasBilling && {
-                        path: ROUTES.PROJECT.DETAILS.QUOTAS.TEMPLATE,
-                        element: <ProjectQuotas />,
-                    },
-                    product.hasEvents && {
-                        path: ROUTES.PROJECT.DETAILS.EVENTS.TEMPLATE,
-                        element: <ProjectEvents />,
+                        path: ROUTES.AUTH.GITHUB_CALLBACK,
+                        element: <LoginByGithubCallback />,
                     },
                     {
-                        path: ROUTES.PROJECT.BACKEND.ADD.TEMPLATE,
-                        element: <BackendAdd />,
+                        path: ROUTES.AUTH.OKTA_CALLBACK,
+                        element: <LoginByOktaCallback />,
                     },
                     {
-                        path: ROUTES.PROJECT.BACKEND.EDIT.TEMPLATE,
-                        element: <BackendEdit />,
+                        path: ROUTES.AUTH.ENTRA_CALLBACK,
+                        element: <LoginByEntraIDCallback />,
                     },
                     {
-                        path: ROUTES.PROJECT.GATEWAY.ADD.TEMPLATE,
-                        element: <AddGateway />,
+                        path: ROUTES.AUTH.GOOGLE_CALLBACK,
+                        element: <LoginByGoogleCallback />,
+                    },
+                    ...(!product.hasPresets ? [{ path: ROUTES.AUTH.TOKEN, element: <TokenLogin /> }] : []),
+                    // hubs
+                    ...(!product.hasPresets
+                        ? [{ path: ROUTES.BASE, element: <Navigate replace to={ROUTES.RUNS.LIST} /> }]
+                        : []),
+                    {
+                        path: ROUTES.PROJECT.LIST,
+                        element: <ProjectList />,
                     },
                     {
-                        path: ROUTES.PROJECT.GATEWAY.EDIT.TEMPLATE,
-                        element: <EditGateway />,
+                        path: ROUTES.PROJECT.DETAILS.TEMPLATE,
+                        element: <ProjectDetails />,
+                        children: [
+                            {
+                                index: true,
+                                element: <ProjectSettings />,
+                            },
+                            product.hasBilling && {
+                                path: ROUTES.PROJECT.DETAILS.QUOTAS.TEMPLATE,
+                                element: <ProjectQuotas />,
+                            },
+                            product.hasEvents && {
+                                path: ROUTES.PROJECT.DETAILS.EVENTS.TEMPLATE,
+                                element: <ProjectEvents />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.BACKEND.ADD.TEMPLATE,
+                                element: <BackendAdd />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.BACKEND.EDIT.TEMPLATE,
+                                element: <BackendEdit />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.GATEWAY.ADD.TEMPLATE,
+                                element: <AddGateway />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.GATEWAY.EDIT.TEMPLATE,
+                                element: <EditGateway />,
+                            },
+                        ].filter(Boolean) as RouteObject[],
                     },
-                ].filter(Boolean) as RouteObject[],
-            },
-            {
-                path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.TEMPLATE,
-                element: <RunDetailsPage />,
-                children: [
                     {
-                        index: true,
-                        element: <RunDetails />,
+                        path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.TEMPLATE,
+                        element: <RunDetailsPage />,
+                        children: [
+                            {
+                                index: true,
+                                element: <RunDetails />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.METRICS.TEMPLATE,
+                                element: <RunMetrics />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.LOGS.TEMPLATE,
+                                element: <RunLogs />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.EVENTS.TEMPLATE,
+                                element: <RunEvents />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.INSPECT.TEMPLATE,
+                                element: <RunInspect />,
+                            },
+                        ],
                     },
                     {
-                        path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.METRICS.TEMPLATE,
-                        element: <RunMetrics />,
+                        path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.TEMPLATE,
+                        element: <JobDetailsPage />,
+                        children: [
+                            {
+                                index: true,
+                                element: <JobDetails />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.METRICS.TEMPLATE,
+                                element: <JobMetrics />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.LOGS.TEMPLATE,
+                                element: <JobLogs />,
+                            },
+                            {
+                                path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.EVENTS.TEMPLATE,
+                                element: <JobEvents />,
+                            },
+                        ],
+                    },
+
+                    ...([
+                        !product.hasBilling && {
+                            path: ROUTES.PROJECT.ADD,
+                            element: <ProjectAdd />,
+                        },
+                        product.hasBilling && {
+                            path: ROUTES.PROJECT.ADD,
+                            element: <CreateProjectWizard />,
+                        },
+                    ].filter(Boolean) as RouteObject[]),
+
+                    // Runs
+                    {
+                        path: ROUTES.RUNS.LIST,
+                        element: <RunList />,
+                    },
+
+                    {
+                        path: ROUTES.RUNS.LAUNCH,
+                        element: <LaunchOptions />,
+                    },
+
+                    ...(product.hasTemplates ? [{ path: ROUTES.RUNS.CREATE_DEV_ENV, element: <Launch /> }] : []),
+
+                    // Offers
+                    {
+                        path: ROUTES.OFFERS.LIST,
+                        element: <OfferList />,
+                    },
+
+                    // Models
+                    {
+                        path: ROUTES.MODELS.LIST,
+                        element: <ModelsList />,
                     },
                     {
-                        path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.LOGS.TEMPLATE,
-                        element: <RunLogs />,
+                        path: ROUTES.MODELS.DETAILS.TEMPLATE,
+                        element: <ModelDetailsPage />,
+                    },
+
+                    // Events, Enterprise and above
+                    ...([
+                        product.hasEvents && {
+                            path: ROUTES.EVENTS.LIST,
+                            element: <EventList />,
+                        },
+                    ].filter(Boolean) as RouteObject[]),
+
+                    // Fleets
+                    {
+                        path: ROUTES.FLEETS.LIST,
+                        element: <FleetList />,
                     },
                     {
-                        path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.EVENTS.TEMPLATE,
-                        element: <RunEvents />,
+                        path: ROUTES.FLEETS.ADD.TEMPLATE,
+                        element: <FleetAdd />,
                     },
                     {
-                        path: ROUTES.PROJECT.DETAILS.RUNS.DETAILS.INSPECT.TEMPLATE,
-                        element: <RunInspect />,
+                        path: ROUTES.FLEETS.DETAILS.TEMPLATE,
+                        element: <FleetDetails />,
+                        children: [
+                            {
+                                index: true,
+                                element: <FleetDetailsGeneral />,
+                            },
+                            {
+                                path: ROUTES.FLEETS.DETAILS.OFFERS.TEMPLATE,
+                                element: <FleetOffers />,
+                            },
+                            {
+                                path: ROUTES.FLEETS.DETAILS.EVENTS.TEMPLATE,
+                                element: <FleetEventsList />,
+                            },
+                            {
+                                path: ROUTES.FLEETS.DETAILS.INSPECT.TEMPLATE,
+                                element: <FleetInspect />,
+                            },
+                        ],
+                    },
+
+                    // Instances
+                    {
+                        path: ROUTES.INSTANCES.LIST,
+                        element: <InstanceList />,
+                    },
+                    {
+                        path: ROUTES.INSTANCES.DETAILS.TEMPLATE,
+                        element: <InstanceDetailsPage />,
+                        children: [
+                            {
+                                index: true,
+                                element: <InstanceDetails />,
+                            },
+                            {
+                                path: ROUTES.INSTANCES.DETAILS.EVENTS.TEMPLATE,
+                                element: <InstanceEventsList />,
+                            },
+                            {
+                                path: ROUTES.INSTANCES.DETAILS.INSPECT.TEMPLATE,
+                                element: <InstanceInspect />,
+                            },
+                        ],
+                    },
+
+                    // Volumes
+                    {
+                        path: ROUTES.VOLUMES.LIST,
+                        element: <VolumeList />,
+                    },
+
+                    // Users
+                    {
+                        path: ROUTES.USER.LIST,
+                        element: <UserList />,
+                    },
+                    {
+                        path: ROUTES.USER.ADD,
+                        element: <UserAdd />,
+                    },
+                    {
+                        path: ROUTES.USER.DETAILS.TEMPLATE,
+                        element: <UserDetails />,
+                        children: [
+                            {
+                                index: true,
+                                element: <UserSettings />,
+                            },
+                            {
+                                path: ROUTES.USER.PROJECTS.TEMPLATE,
+                                element: <UserProjects />,
+                            },
+                            product.hasEvents && {
+                                path: ROUTES.USER.EVENTS.TEMPLATE,
+                                element: <UserEvents />,
+                            },
+                            {
+                                // SSH keys moved to a section inside the Settings tab
+                                path: ROUTES.USER.PUBLIC_KEYS.TEMPLATE,
+                                element: <Navigate replace to=".." />,
+                            },
+                            product.hasBilling && {
+                                path: ROUTES.USER.BILLING.LIST.TEMPLATE,
+                                element: <UserBilling />,
+                            },
+                        ].filter(Boolean) as RouteObject[],
+                    },
+                    {
+                        path: ROUTES.USER.EDIT.TEMPLATE,
+                        element: <UserEdit />,
+                    },
+                    {
+                        path: ROUTES.USER.BILLING.ADD_PAYMENT.TEMPLATE,
+                        element: <CreditsHistoryAdd />,
+                    },
+
+                    // auth
+                    {
+                        path: ROUTES.LOGOUT,
+                        element: <Logout />,
                     },
                 ],
-            },
-            {
-                path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.TEMPLATE,
-                element: <JobDetailsPage />,
-                children: [
-                    {
-                        index: true,
-                        element: <JobDetails />,
-                    },
-                    {
-                        path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.METRICS.TEMPLATE,
-                        element: <JobMetrics />,
-                    },
-                    {
-                        path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.LOGS.TEMPLATE,
-                        element: <JobLogs />,
-                    },
-                    {
-                        path: ROUTES.PROJECT.DETAILS.JOBS.DETAILS.EVENTS.TEMPLATE,
-                        element: <JobEvents />,
-                    },
-                ],
-            },
-
-            ...([
-                !product.hasBilling && {
-                    path: ROUTES.PROJECT.ADD,
-                    element: <ProjectAdd />,
-                },
-                product.hasBilling && {
-                    path: ROUTES.PROJECT.ADD,
-                    element: <CreateProjectWizard />,
-                },
-            ].filter(Boolean) as RouteObject[]),
-
-            // Runs
-            {
-                path: ROUTES.RUNS.LIST,
-                element: <RunList />,
-            },
-
-            {
-                path: ROUTES.RUNS.LAUNCH,
-                element: <LaunchOptions />,
-            },
-
-            ...(product.hasTemplates ? [{ path: ROUTES.RUNS.CREATE_DEV_ENV, element: <Launch /> }] : []),
-
-            // Offers
-            {
-                path: ROUTES.OFFERS.LIST,
-                element: <OfferList />,
-            },
-
-            // Models
-            {
-                path: ROUTES.MODELS.LIST,
-                element: <ModelsList />,
-            },
-            {
-                path: ROUTES.MODELS.DETAILS.TEMPLATE,
-                element: <ModelDetailsPage />,
-            },
-
-            // Events, Enterprise and above
-            ...([
-                product.hasEvents && {
-                    path: ROUTES.EVENTS.LIST,
-                    element: <EventList />,
-                },
-            ].filter(Boolean) as RouteObject[]),
-
-            // Fleets
-            {
-                path: ROUTES.FLEETS.LIST,
-                element: <FleetList />,
-            },
-            {
-                path: ROUTES.FLEETS.ADD.TEMPLATE,
-                element: <FleetAdd />,
-            },
-            {
-                path: ROUTES.FLEETS.DETAILS.TEMPLATE,
-                element: <FleetDetails />,
-                children: [
-                    {
-                        index: true,
-                        element: <FleetDetailsGeneral />,
-                    },
-                    {
-                        path: ROUTES.FLEETS.DETAILS.OFFERS.TEMPLATE,
-                        element: <FleetOffers />,
-                    },
-                    {
-                        path: ROUTES.FLEETS.DETAILS.EVENTS.TEMPLATE,
-                        element: <FleetEventsList />,
-                    },
-                    {
-                        path: ROUTES.FLEETS.DETAILS.INSPECT.TEMPLATE,
-                        element: <FleetInspect />,
-                    },
-                ],
-            },
-
-            // Instances
-            {
-                path: ROUTES.INSTANCES.LIST,
-                element: <InstanceList />,
-            },
-            {
-                path: ROUTES.INSTANCES.DETAILS.TEMPLATE,
-                element: <InstanceDetailsPage />,
-                children: [
-                    {
-                        index: true,
-                        element: <InstanceDetails />,
-                    },
-                    {
-                        path: ROUTES.INSTANCES.DETAILS.EVENTS.TEMPLATE,
-                        element: <InstanceEventsList />,
-                    },
-                    {
-                        path: ROUTES.INSTANCES.DETAILS.INSPECT.TEMPLATE,
-                        element: <InstanceInspect />,
-                    },
-                ],
-            },
-
-            // Volumes
-            {
-                path: ROUTES.VOLUMES.LIST,
-                element: <VolumeList />,
-            },
-
-            // Users
-            {
-                path: ROUTES.USER.LIST,
-                element: <UserList />,
-            },
-            {
-                path: ROUTES.USER.ADD,
-                element: <UserAdd />,
-            },
-            {
-                path: ROUTES.USER.DETAILS.TEMPLATE,
-                element: <UserDetails />,
-                children: [
-                    {
-                        index: true,
-                        element: <UserSettings />,
-                    },
-                    {
-                        path: ROUTES.USER.PROJECTS.TEMPLATE,
-                        element: <UserProjects />,
-                    },
-                    product.hasEvents && {
-                        path: ROUTES.USER.EVENTS.TEMPLATE,
-                        element: <UserEvents />,
-                    },
-                    {
-                        // SSH keys moved to a section inside the Settings tab
-                        path: ROUTES.USER.PUBLIC_KEYS.TEMPLATE,
-                        element: <Navigate replace to=".." />,
-                    },
-                    product.hasBilling && {
-                        path: ROUTES.USER.BILLING.LIST.TEMPLATE,
-                        element: <UserBilling />,
-                    },
-                ].filter(Boolean) as RouteObject[],
-            },
-            {
-                path: ROUTES.USER.EDIT.TEMPLATE,
-                element: <UserEdit />,
-            },
-            {
-                path: ROUTES.USER.BILLING.ADD_PAYMENT.TEMPLATE,
-                element: <CreditsHistoryAdd />,
-            },
-
-            // auth
-            {
-                path: ROUTES.LOGOUT,
-                element: <Logout />,
             },
         ],
     },
