@@ -8,8 +8,7 @@ import type { PropertyFilterProps } from 'components';
 import { Button, ListEmptyMessage, NavigateLink, StatusIndicator } from 'components';
 
 import { DATE_TIME_FORMAT } from 'consts';
-import { useLocalStorageState, useNotifications } from 'hooks';
-import { getServerError } from 'libs';
+import { useLocalStorageState } from 'hooks';
 import {
     EMPTY_QUERY,
     getNamePatternFilterRequestParams,
@@ -17,10 +16,9 @@ import {
     tokensToRequestParams,
     tokensToSearchParams,
 } from 'libs/filters';
-import { getStatusIconType } from 'libs/volumes';
+import { getStatusIconType, getVolumeFinished } from 'libs/volumes';
 import { ROUTES } from 'routes';
 import { useLazyGetProjectsQuery } from 'services/project';
-import { useDeleteVolumesMutation } from 'services/volume';
 
 export const useVolumesTableEmptyMessages = ({
     clearFilter,
@@ -61,7 +59,9 @@ export const useColumnsDefinitions = () => {
         {
             id: 'name',
             header: t('volume.name'),
-            cell: (item: IVolume) => item.name,
+            cell: (item: IVolume) => (
+                <NavigateLink href={ROUTES.VOLUMES.DETAILS.FORMAT(item.project_name, item.id)}>{item.name}</NavigateLink>
+            ),
         },
         {
             id: 'project',
@@ -224,60 +224,4 @@ export const useFilters = () => {
         filteringStatusType,
         handleLoadItems,
     } as const;
-};
-
-export const useVolumesDelete = () => {
-    const { t } = useTranslation();
-    const [deleteVolumesRequest] = useDeleteVolumesMutation();
-    const [pushNotification] = useNotifications();
-    const [isDeleting, setIsDeleting] = useState(() => false);
-
-    const namesOfVolumesGroupByProjectName = (volumes: IVolume[]) => {
-        return volumes.reduce<Record<string, string[]>>((acc, volume) => {
-            if (acc[volume.project_name]) {
-                acc[volume.project_name].push(volume.name);
-            } else {
-                acc[volume.project_name] = [volume.name];
-            }
-
-            return acc;
-        }, {});
-    };
-
-    const deleteVolumes = (volumes: IVolume[]) => {
-        if (!volumes.length) return Promise.reject('No volumes');
-
-        setIsDeleting(true);
-
-        const groupedVolumes = namesOfVolumesGroupByProjectName(volumes);
-
-        const requests = Object.keys(groupedVolumes).map((projectName) => {
-            return deleteVolumesRequest({
-                project_name: projectName,
-                names: groupedVolumes[projectName],
-            }).unwrap();
-        });
-
-        return Promise.all(requests)
-            .finally(() => setIsDeleting(false))
-            .catch((error) => {
-                pushNotification({
-                    type: 'error',
-                    content: t('common.server_error', { error: getServerError(error) }),
-                });
-            });
-    };
-
-    return { isDeleting, deleteVolumes };
-};
-
-const getVolumeFinished = (volume: IVolume): string => {
-    if (!volume.deleted_at && volume.status != 'failed') {
-        return '-';
-    }
-    let finished = volume.last_processed_at;
-    if (volume.deleted_at) {
-        finished = volume.deleted_at;
-    }
-    return format(new Date(finished), DATE_TIME_FORMAT);
 };

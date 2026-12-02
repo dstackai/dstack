@@ -194,6 +194,7 @@ export const API = {
     VOLUME: {
         BASE: () => `${API.BASE()}/volumes`,
         LIST: () => `${API.VOLUME.BASE()}/list`,
+        DETAILS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/volumes/get`,
     },
 
     PRESET: {

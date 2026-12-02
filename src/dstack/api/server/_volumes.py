@@ -1,6 +1,9 @@
 from typing import List
 
-from dstack._internal.core.compatibility.volumes import get_create_volume_excludes
+from dstack._internal.core.compatibility.volumes import (
+    get_create_volume_excludes,
+    get_get_volume_excludes,
+)
 from dstack._internal.core.models.common import validate_extra_ignore
 from dstack._internal.core.models.volumes import AnyVolumeConfiguration, Volume
 from dstack._internal.server.schemas.volumes import (
@@ -19,7 +22,8 @@ class VolumesAPIClient(APIClientGroup):
     def get(self, project_name: str, name: str) -> Volume:
         body = GetVolumeRequest(name=name)
         resp = self._request(
-            f"/api/project/{project_name}/volumes/get", body=body.model_dump_json()
+            f"/api/project/{project_name}/volumes/get",
+            body=body.model_dump_json(exclude=get_get_volume_excludes(body)),
         )
         return validate_extra_ignore(Volume, resp.json())
 
