@@ -1,8 +1,14 @@
+from datetime import datetime, timezone
+from typing import Optional
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from dstack._internal.core.backends.base.compute import parse_provider_ref_from_name
 from dstack._internal.core.backends.vastai.compute import VastAICompute
 from dstack._internal.core.backends.vastai.models import VastAIConfig, VastAICreds
 from dstack._internal.core.models.backends.base import BackendType
+from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
 from dstack._internal.core.models.instances import (
     Disk,
     Gpu,
@@ -142,3 +148,120 @@ def test_vastai_run_job_does_not_bid_on_ondemand_offer():
     _run_job(compute, _offer(spot=False, price=0.24))
 
     assert compute.api_client.create_instance.call_args.kwargs["bid"] is None
+
+
+def test_vastai_run_job_encodes_provider_ref_in_label():
+    compute = VastAICompute(_config())
+    compute.api_client = MagicMock()
+    compute.api_client.create_instance.return_value = 123
+    run = MagicMock()
+    job = MagicMock()
+    job.job_spec.job_name = "test-job-0"
+    job.job_spec.image_name = "dstackai/base:latest"
+    job.job_spec.registry_auth = None
+    job.job_submissions = [MagicMock(provider_ref="abcdef123456")]
+
+    with patch(
+        "dstack._internal.core.backends.vastai.compute.get_docker_commands",
+        return_value=["echo hi"],
+    ):
+        compute.run_job(
+            run=run,
+            job=job,
+            instance_offer=_offer(spot=False),
+            project_name="main",
+            project_ssh_public_key=PROJECT_SSH_PUBLIC_KEY,
+            project_ssh_private_key="private-key",
+            volumes=[],
+            placement_group=None,
+            requirements=_requirements(),
+            extra_authorized_keys=[],
+        )
+
+    label = compute.api_client.create_instance.call_args.kwargs["instance_name"]
+    assert len(label) <= 60
+    assert parse_provider_ref_from_name(label) == "abcdef123456"
+
+
+def _listed_instance(
+    instance_id: int, label: Optional[str], start_date: Optional[float] = 1795000000.0
+) -> dict:
+    return {"id": instance_id, "label": label, "start_date": start_date}
+
+
+class TestVastAIComputeListResourceGroups:
+    def test_lists_instances_with_provider_ref(self):
+        compute = VastAICompute(_config())
+        compute.api_client = MagicMock()
+        compute.api_client.list_instances.return_value = [
+            _listed_instance(123, "dstack-main-test-job-0-abcdef123456wxyz"),
+        ]
+
+        listing = compute.list_resource_groups()
+
+        assert listing.failures == []
+        assert listing.resource_groups == [
+            ListedResourceGroup(
+                backend=BackendType.VASTAI,
+                owner_type=OwnerType.INSTANCE,
+                provider_ref="abcdef123456",
+                primary_id="123",
+                region=None,
+                created_at=datetime(2026, 11, 18, 11, 6, 40, tzinfo=timezone.utc),
+                description="instance 123",
+                backend_data=None,
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        "label",
+        [None, "", "my-instance", "dstack-main-test-job-0-abcdefgh"],
+        ids=["no-label", "empty-label", "foreign-label", "label-without-provider-ref"],
+    )
+    def test_skips_instances_without_provider_ref(self, label: Optional[str]):
+        compute = VastAICompute(_config())
+        compute.api_client = MagicMock()
+        compute.api_client.list_instances.return_value = [_listed_instance(123, label)]
+
+        assert compute.list_resource_groups().resource_groups == []
+
+    def test_missing_start_date(self):
+        compute = VastAICompute(_config())
+        compute.api_client = MagicMock()
+        compute.api_client.list_instances.return_value = [
+            _listed_instance(123, "dstack-main-test-job-0-abcdef123456wxyz", start_date=None),
+        ]
+
+        [group] = compute.list_resource_groups().resource_groups
+
+        assert group.created_at is None
+
+
+class TestVastAIComputeDeleteResourceGroup:
+    def _group(self, primary_id: Optional[str]) -> ListedResourceGroup:
+        return ListedResourceGroup(
+            backend=BackendType.VASTAI,
+            owner_type=OwnerType.INSTANCE,
+            provider_ref="abcdef123456",
+            primary_id=primary_id,
+            region=None,
+            created_at=None,
+            description="instance 123",
+            backend_data=None,
+        )
+
+    def test_destroys_instance(self):
+        compute = VastAICompute(_config())
+        compute.api_client = MagicMock()
+
+        compute.delete_resource_group(self._group("123"))
+
+        compute.api_client.destroy_instance.assert_called_once_with("123")
+
+    def test_no_instance(self):
+        compute = VastAICompute(_config())
+        compute.api_client = MagicMock()
+
+        compute.delete_resource_group(self._group(None))
+
+        compute.api_client.destroy_instance.assert_not_called()
