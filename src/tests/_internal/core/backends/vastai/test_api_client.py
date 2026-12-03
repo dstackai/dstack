@@ -4,7 +4,6 @@ import pytest
 from dstack._internal.core.backends.vastai.api_client import (
     LIST_INSTANCES_MAX_PAGES,
     VastAIAPIClient,
-    VastAIRateLimitError,
 )
 from dstack._internal.core.errors import ComputeError
 from tests.http_mock import HTTPMock
@@ -70,7 +69,7 @@ class TestVastAIAPIClientListInstances:
     def test_raises_on_rate_limit(self, http_mock: HTTPMock):
         http_mock.get(INSTANCES_URL, status_code=429)
 
-        with pytest.raises(VastAIRateLimitError):
+        with pytest.raises(ComputeError):
             VastAIAPIClient("key").list_instances()
 
     def test_raises_on_server_error(self, http_mock: HTTPMock):

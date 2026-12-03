@@ -5,8 +5,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from dstack._internal.core.backends.base.compute import parse_provider_ref_from_name
+from dstack._internal.core.backends.vastai.api_client import VastAIRateLimitError
 from dstack._internal.core.backends.vastai.compute import VastAICompute
 from dstack._internal.core.backends.vastai.models import VastAIConfig, VastAICreds
+from dstack._internal.core.errors import ComputeError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
 from dstack._internal.core.models.instances import (
@@ -257,6 +259,14 @@ class TestVastAIComputeDeleteResourceGroup:
         compute.delete_resource_group(self._group("123"))
 
         compute.api_client.destroy_instance.assert_called_once_with("123")
+
+    def test_rate_limit_is_a_compute_error(self):
+        compute = VastAICompute(_config())
+        compute.api_client = MagicMock()
+        compute.api_client.destroy_instance.side_effect = VastAIRateLimitError()
+
+        with pytest.raises(ComputeError):
+            compute.delete_resource_group(self._group("123"))
 
     def test_no_instance(self):
         compute = VastAICompute(_config())

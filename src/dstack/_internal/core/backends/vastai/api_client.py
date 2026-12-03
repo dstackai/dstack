@@ -131,7 +131,7 @@ class VastAIAPIClient:
         for _ in range(LIST_INSTANCES_MAX_PAGES):
             resp = self.s.get("/v1/instances/", params=params)
             if resp.status_code == 429:
-                raise VastAIRateLimitError()
+                raise ComputeError("Vast.ai rate limit reached while listing instances")
             resp.raise_for_status()
             data = resp.json()
             if not isinstance(data.get("instances"), list):

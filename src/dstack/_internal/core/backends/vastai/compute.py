@@ -223,7 +223,12 @@ class VastAICompute(
     def delete_resource_group(self, group: ListedResourceGroup) -> None:
         if group.primary_id is None:
             return
-        self.api_client.destroy_instance(group.primary_id)
+        try:
+            self.api_client.destroy_instance(group.primary_id)
+        except VastAIRateLimitError as e:
+            raise ComputeError(
+                f"Vast.ai rate limit reached while destroying instance {group.primary_id}"
+            ) from e
 
     def update_provisioning_data(
         self,
