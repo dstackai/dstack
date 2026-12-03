@@ -3,11 +3,14 @@ from typing import Any, Dict, List, Optional
 import httpx2
 
 from dstack._internal.core.backends.base.configurator import raise_invalid_credentials_error
-from dstack._internal.core.errors import NoCapacityError
+from dstack._internal.core.errors import ComputeError, NoCapacityError
 from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+LIST_DROPLETS_PAGE_LIMIT = 200
+LIST_DROPLETS_MAX_PAGES = 50
 
 
 class DigitalOceanAPIClient:
@@ -83,15 +86,61 @@ class DigitalOceanAPIClient:
         response.raise_for_status()
         return response.json()["droplet"]
 
-    def delete_droplet(self, droplet_id: str) -> None:
+    def list_droplets(self) -> List[Dict[str, Any]]:
+        """
+        Lists all droplets of the account. The API lists non-GPU droplets by default and
+        GPU droplets only with `type=gpus`, so both are listed. Raises instead of returning
+        a partial listing.
+        """
+        droplets = self._list_droplets_of_type(None)
+        droplets.extend(self._list_droplets_of_type("gpus"))
+        return droplets
+
+    def delete_droplet(self, droplet_id: str) -> bool:
+        """
+        Requests the droplet deletion. Returns `False` if the droplet does not exist.
+        """
         response = self._make_request("DELETE", f"/v2/droplets/{droplet_id}")
         if response.status_code == 404:
             logger.debug("DigitalOcean droplet %s not found", droplet_id)
+            return False
+        response.raise_for_status()
+        return True
+
+    def delete_tag(self, name: str) -> None:
+        """
+        Deletes the tag. Deleting a tag also untags the resources that still carry it.
+        """
+        response = self._make_request("DELETE", f"/v2/tags/{name}")
+        if response.status_code == 404:
             return
         response.raise_for_status()
 
+    def _list_droplets_of_type(self, droplet_type: Optional[str]) -> List[Dict[str, Any]]:
+        droplets = []
+        params: Dict[str, Any] = {"per_page": LIST_DROPLETS_PAGE_LIMIT}
+        if droplet_type is not None:
+            params["type"] = droplet_type
+        for page in range(1, LIST_DROPLETS_MAX_PAGES + 1):
+            params["page"] = page
+            response = self._make_request("GET", "/v2/droplets", params=params)
+            response.raise_for_status()
+            response_json = response.json()
+            if not isinstance(response_json.get("droplets"), list):
+                raise ComputeError(f"Unexpected DigitalOcean droplets listing: {response.text}")
+            droplets.extend(response_json["droplets"])
+            if not response_json.get("links", {}).get("pages", {}).get("next"):
+                return droplets
+        raise ComputeError(
+            f"DigitalOcean droplets listing exceeded {LIST_DROPLETS_MAX_PAGES} pages"
+        )
+
     def _make_request(
-        self, method: str, endpoint: str, json: Optional[Dict[str, Any]] = None
+        self,
+        method: str,
+        endpoint: str,
+        json: Optional[Dict[str, Any]] = None,
+        params: Optional[Dict[str, Any]] = None,
     ) -> httpx2.Response:
         url = f"{self.base_url}{endpoint}"
         headers = {
@@ -103,5 +152,6 @@ class DigitalOceanAPIClient:
             url=url,
             headers=headers,
             json=json,
+            params=params,
         )
         return response
