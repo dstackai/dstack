@@ -128,6 +128,8 @@ export const ProjectSettings: React.FC = () => {
     const changeTemplatesRepoInputWrapperRef = React.useRef<HTMLDivElement | null>(null);
     const dangerZoneRef = React.useRef<HTMLDivElement | null>(null);
     const backendsRef = React.useRef<HTMLDivElement | null>(null);
+    const gatewaysRef = React.useRef<HTMLDivElement | null>(null);
+    const secretsRef = React.useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
         setTemplatesRepoValue(data?.templates_repo ?? '');
@@ -156,14 +158,21 @@ export const ProjectSettings: React.FC = () => {
     const isLoadingPage = isLoading || !data || isLoadingGateways;
 
     useEffect(() => {
-        if (location.hash === '#danger-zone' || location.hash === '#backends') {
-            const timer = setTimeout(() => {
-                // Not smooth: sections that finish rendering meanwhile cancel a smooth scroll.
-                const sectionRef = location.hash === '#backends' ? backendsRef : dangerZoneRef;
-                sectionRef.current?.scrollIntoView({ block: 'start' });
-            }, 0);
-            return () => clearTimeout(timer);
+        const sectionRefs: Record<string, React.RefObject<HTMLDivElement | null>> = {
+            '#backends': backendsRef,
+            '#gateways': gatewaysRef,
+            '#secrets': secretsRef,
+            '#danger-zone': dangerZoneRef,
+        };
+        const sectionRef = sectionRefs[location.hash];
+        if (!sectionRef || isLoadingPage) {
+            return;
         }
+        const timer = setTimeout(() => {
+            // Not smooth: sections that finish rendering meanwhile cancel a smooth scroll.
+            sectionRef.current?.scrollIntoView({ block: 'start' });
+        }, 0);
+        return () => clearTimeout(timer);
     }, [location.hash, isLoadingPage]);
 
     useBreadcrumbs([
@@ -486,7 +495,9 @@ export const ProjectSettings: React.FC = () => {
                         />
                     </div>
 
-                    <GatewaysTable gateways={gatewaysData} projectName={paramProjectName} />
+                    <div id="gateways" ref={gatewaysRef}>
+                        <GatewaysTable gateways={gatewaysData} projectName={paramProjectName} />
+                    </div>
 
                     <ProjectMembers
                         onChange={debouncedMembersHandler}
@@ -496,7 +507,9 @@ export const ProjectSettings: React.FC = () => {
                         project={data}
                     />
 
-                    <ProjectSecrets project={data} />
+                    <div id="secrets" ref={secretsRef}>
+                        <ProjectSecrets project={data} />
+                    </div>
 
                     <div id="danger-zone" ref={dangerZoneRef}>
                         <Container header={<Header variant="h2">{t('common.danger_zone')}</Header>}>
