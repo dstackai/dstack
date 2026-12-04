@@ -15,7 +15,7 @@ Before touching a subsystem, read the relevant notes in `contributing/`: `ARCHIT
 - Install deps (editable package with extras): `uv sync --all-extras` (uses `.venv` in repo).
 - Run CLI/server from source: `uv run dstack ...` (e.g., `uv run dstack server --port 8000`).
 - Lint/format: `uv run ruff check .` and `uv run ruff format .`.
-- Type check: `uv run pyright -p .`.
+- Type check: `uv run ty check`.
 - Test suite: `uv run pytest`.
 - Frontend: from `frontend/` run `npm install`, `npm run build`, then copy `frontend/build` into `src/dstack/_internal/server/statics/`; for dev, `npm run start` with API on port 8000.
 

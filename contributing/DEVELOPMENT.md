@@ -33,16 +33,15 @@ Code formatting and linting can be done automatically on each commit with `pre-c
 uv run pre-commit install
 ```
 
-## 5. (Recommended) Use pyright:
+## 5. (Recommended) Use ty:
 
-The CI runs `pyright` for type checking `dstack` Python code.
-So we recommend you configure your IDE to use `pyright`/`pylance` with `standard` type checking mode.
+The CI runs [`ty`](https://docs.astral.sh/ty/) for type checking `dstack` Python code, and so does the `pre-commit` hook.
+We recommend you configure your IDE to use the `ty` language server, e.g., via the `ty` extension for VS Code.
 
-You can also install `pyright` and run it from the CLI:
+You can also run `ty` from the CLI:
 
 ```shell
-uv tool install pyright
-pyright -p .
+uv run ty check
 ```
 
 ## 6. Frontend

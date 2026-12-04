@@ -1795,6 +1795,7 @@ class TestFileLineReader:
 class TestStopOrDetach:
     @pytest.mark.skipif(IS_WINDOWS, reason="exercises POSIX process groups")
     def test_detach_keeps_the_agent_and_stop_terminates_it(self, tmp_path, monkeypatch, capsys):
+        assert sys.platform != "win32"  # Skipped on Windows, which has no process groups
         from dstack._internal.cli.services.presets import create as create_module
         from dstack._internal.cli.services.presets.create import _stop_or_detach_agent_session
 
@@ -1827,7 +1828,7 @@ class TestStopOrDetach:
             assert get_or_error(session.read_state()).status == "interrupted"
         finally:
             with suppress(OSError):
-                os.killpg(agent.pid, signal.SIGKILL)  # pyright: ignore[reportAttributeAccessIssue]
+                os.killpg(agent.pid, signal.SIGKILL)
 
 
 class TestOffsetStoreSharing:

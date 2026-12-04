@@ -400,7 +400,7 @@ class AWSCompute(
                 vpc_id=vpc_id,
             )
             try:
-                response = ec2_resource.create_instances(  # pyright: ignore[reportAttributeAccessIssue]
+                response = ec2_resource.create_instances(
                     **aws_resources.create_instances_struct(
                         disk_size=disk_size,
                         image_id=image_id,
@@ -476,7 +476,7 @@ class AWSCompute(
     ):
         ec2_resource = self.session.resource("ec2", region_name=provisioning_data.region)
         ec2_client = self.session.client("ec2", region_name=provisioning_data.region)
-        instance = ec2_resource.Instance(provisioning_data.instance_id)  # pyright: ignore[reportAttributeAccessIssue]
+        instance = ec2_resource.Instance(provisioning_data.instance_id)
         try:
             instance.load()
         except botocore.exceptions.ClientError as e:
@@ -647,7 +647,7 @@ class AWSCompute(
             allocate_public_ip=configuration.public_ip,
         )
         try:
-            response = ec2_resource.create_instances(**instance_struct)  # pyright: ignore[reportAttributeAccessIssue]
+            response = ec2_resource.create_instances(**instance_struct)
         except botocore.exceptions.ClientError as e:
             msg = f"AWS Error: {e.response['Error']['Code']}"
             if e.response["Error"].get("Message"):

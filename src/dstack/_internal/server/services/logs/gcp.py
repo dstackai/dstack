@@ -90,7 +90,7 @@ else:
                     page_size=request.limit,
                     page_token=request.next_token,
                 )
-                response = self.client._logging_api._gapic_api.list_log_entries(  # pyright: ignore[reportOptionalMemberAccess, reportAttributeAccessIssue]  # ty: ignore[missing-union-attribute]
+                response = self.client._logging_api._gapic_api.list_log_entries(  # ty: ignore[missing-union-attribute]
                     request=request_obj
                 )
 

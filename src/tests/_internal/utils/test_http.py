@@ -40,7 +40,7 @@ def _fail() -> ssl.SSLContext:
 
 
 def _get_ssl_context(client: Union[httpx2.Client, httpx2.AsyncClient]) -> ssl.SSLContext:
-    return client._transport._pool._ssl_context  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute]
+    return client._transport._pool._ssl_context  # ty: ignore[missing-attribute]
 
 
 class TestMakeUDSTransport:

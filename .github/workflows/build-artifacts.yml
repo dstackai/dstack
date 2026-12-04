@@ -24,6 +24,9 @@ jobs:
           python-version: 3.11
       - run: uv tool install pre-commit
       - run: pre-commit run -a --show-diff-on-failure
+        env:
+          # ty needs the project dependencies installed, so it runs in python-test instead
+          SKIP: ty
 
   frontend-build:
     runs-on: ubuntu-latest
@@ -73,13 +76,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
         run: uv sync --all-extras
-      - name: Run pyright
-        uses: jakebailey/pyright-action@v3
-        env:
-          # The default Node heap on the macOS runners (~2 GB) is not enough for pyright
-          NODE_OPTIONS: --max-old-space-size=4096
-        with:
-          pylance-version: latest-release
+      - name: Run ty
+        run: uv run ty check
       - name: Download frontend build
         uses: actions/download-artifact@v4
         with:

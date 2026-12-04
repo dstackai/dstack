@@ -420,7 +420,7 @@ def resolve_now_placeholders(update_values: _ResolveNowInput, now: datetime):
         for update_row in update_values:
             resolve_now_placeholders(update_row, now)
         return
-    # Runtime dict narrowing is required here: pyright doesn't model TypedDicts as
+    # Runtime dict narrowing is required here: type checkers don't model TypedDicts as
     # supporting generic dynamic-key mutation via protocol methods.
     if not isinstance(update_values, dict):
         raise TypeError(

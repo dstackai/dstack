@@ -679,7 +679,7 @@ def _begin_create_instance(
         poller = compute_client.virtual_machines.begin_create_or_update(
             resource_group,
             instance_name,
-            VirtualMachine(  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload]
+            VirtualMachine(  # ty: ignore[no-matching-overload]
                 location=location,
                 hardware_profile=HardwareProfile(vm_size=vm_size),
                 storage_profile=StorageProfile(
@@ -713,7 +713,7 @@ def _begin_create_instance(
                     # Azure deletes the NIC and public IP created from these configurations
                     # together with the VM.
                     network_interface_configurations=[
-                        VirtualMachineNetworkInterfaceConfiguration(  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload]
+                        VirtualMachineNetworkInterfaceConfiguration(  # ty: ignore[no-matching-overload]
                             name="nic_config",
                             network_security_group=SubResource(
                                 id=azure_utils.get_network_security_group_id(
@@ -723,7 +723,7 @@ def _begin_create_instance(
                                 )
                             ),
                             ip_configurations=[
-                                VirtualMachineNetworkInterfaceIPConfiguration(  # pyright: ignore[reportCallIssue]  # ty: ignore[no-matching-overload]
+                                VirtualMachineNetworkInterfaceIPConfiguration(  # ty: ignore[no-matching-overload]
                                     name="ip_config",
                                     subnet=SubResource(
                                         id=azure_utils.get_subnet_id(
