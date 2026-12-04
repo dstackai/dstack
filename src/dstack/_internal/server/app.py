@@ -160,7 +160,7 @@ async def lifespan(app: FastAPI):
                         logger.info(
                             "Initializing the default configuration...", {"show_path": False}
                         )
-                        await server_config_manager.init_config(session=session)
+                        server_config_manager.init_config()
                         logger.info(
                             f"Initialized the default configuration at [link=file://{server_config_file_path}]{server_config_dir}[/link]",
                             {"show_path": False},
