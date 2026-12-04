@@ -123,6 +123,21 @@ ignore = [
     "src/dstack/_internal/server/migrations/versions",
 ]
 
+[tool.ty.src]
+include = [
+    "src/dstack/plugins",
+    "src/dstack/_internal/server",
+    "src/dstack/_internal/core/services",
+    "src/dstack/_internal/core/backends",
+    "src/dstack/_internal/cli/services/configurators",
+    "src/dstack/_internal/cli/commands",
+    "src/tests",
+]
+exclude = [
+    "src/dstack/_internal/core/backends/oci",
+    "src/dstack/_internal/server/migrations/versions",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["src/tests"]
 addopts = [
