@@ -30,6 +30,7 @@ from dstack._internal.core.models.common import (
     validate_extra_ignore,
 )
 from dstack._internal.core.models.duration import Duration, parse_off_duration
+from dstack._internal.core.models.endpoints import EndpointConfig
 from dstack._internal.core.models.envs import Env
 from dstack._internal.core.models.files import FilePathMapping
 from dstack._internal.core.models.fleets import FleetConfiguration
@@ -1219,6 +1220,17 @@ class ServiceConfigurationParams(CoreModel):
             "Set explicitly to override"
         ),
     ] = None  # None = omitted (may get default when model is set); [] = explicit empty
+
+    endpoints: Annotated[
+        Optional[EndpointConfig],
+        Field(
+            description=(
+                "Per-container endpoint management (Endpoint Controller). "
+                "Requires DSTACK_SERVER_ENDPOINTS_ENABLED. "
+                "Assigns reusable static hostnames under the configured wildcard domain."
+            )
+        ),
+    ] = None
 
     replicas: Annotated[
         Optional[Range[int]],

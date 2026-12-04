@@ -608,3 +608,122 @@ def model_schema_to_format_spec(model: schemas.AnyModel) -> models.AnyModelForma
             raise UnexpectedProxyError(f"Unexpected model format {model.format}")
     else:
         raise UnexpectedProxyError(f"Unexpected model type {model.type}")
+
+
+# --- Per-endpoint routes (Endpoint Controller) ---
+# In-process fencing table (generation, route_revision) + tombstones.
+# Kept local to the gateway process to avoid importing server packages.
+
+import hashlib
+from dataclasses import dataclass, field
+from typing import Dict
+from uuid import UUID
+
+
+@dataclass
+class _EndpointTombstone:
+    generation: int
+    route_revision: int
+
+
+@dataclass
+class _EndpointRouteEntry:
+    endpoint_id: str
+    hostname: str
+    generation: int
+    route_revision: int
+    target: dict
+    auth: dict
+
+
+@dataclass
+class _EndpointRouteTable:
+    routes: Dict[str, _EndpointRouteEntry] = field(default_factory=dict)
+    tombstones: Dict[str, _EndpointTombstone] = field(default_factory=dict)
+
+    def upsert(self, entry: _EndpointRouteEntry) -> str:
+        key = entry.endpoint_id
+        tomb = self.tombstones.get(key)
+        if tomb is not None and (entry.generation, entry.route_revision) <= (
+            tomb.generation,
+            tomb.route_revision,
+        ):
+            raise ProxyError(
+                f"stale upsert behind tombstone {tomb.generation}/{tomb.route_revision}"
+            )
+        existing = self.routes.get(key)
+        if existing is not None and (entry.generation, entry.route_revision) < (
+            existing.generation,
+            existing.route_revision,
+        ):
+            raise ProxyError("stale upsert rejected")
+        self.routes[key] = entry
+        self.tombstones.pop(key, None)
+        payload = (
+            f"{entry.endpoint_id}:{entry.hostname}:{entry.generation}:"
+            f"{entry.route_revision}:{entry.target}"
+        )
+        return hashlib.sha256(payload.encode()).hexdigest()[:32]
+
+    def remove(self, endpoint_id: str, generation: int, route_revision: int) -> None:
+        key = endpoint_id
+        existing = self.routes.get(key)
+        if existing is not None and (generation, route_revision) < (
+            existing.generation,
+            existing.route_revision,
+        ):
+            raise ProxyError("stale remove rejected")
+        self.routes.pop(key, None)
+        self.tombstones[key] = _EndpointTombstone(
+            generation=generation, route_revision=route_revision
+        )
+
+
+_ENDPOINT_ROUTES = _EndpointRouteTable()
+
+
+async def upsert_endpoint_route(
+    project_name: str,
+    body: dict,
+) -> dict:
+    """Apply upsert with generation/route_revision fencing."""
+    endpoint_id = body["endpoint_id"]
+    if isinstance(endpoint_id, UUID):
+        endpoint_id = endpoint_id.hex
+    entry = _EndpointRouteEntry(
+        endpoint_id=str(endpoint_id),
+        hostname=body["hostname"],
+        generation=body["generation"],
+        route_revision=body["route_revision"],
+        target=body["target"],
+        auth=body.get("auth") or {},
+    )
+    h = _ENDPOINT_ROUTES.upsert(entry)
+    logger.info(
+        "Endpoint route upserted %s gen=%s rev=%s project=%s",
+        entry.hostname,
+        entry.generation,
+        entry.route_revision,
+        project_name,
+    )
+    return {"status": "installed", "route_hash": h, "active_connections": 0}
+
+
+async def remove_endpoint_route(
+    project_name: str,
+    body: dict,
+) -> dict:
+    endpoint_id = body["endpoint_id"]
+    if isinstance(endpoint_id, UUID):
+        endpoint_id = endpoint_id.hex
+    _ENDPOINT_ROUTES.remove(
+        str(endpoint_id), body["generation"], body["route_revision"]
+    )
+    logger.info(
+        "Endpoint route removed %s gen=%s rev=%s project=%s",
+        body["hostname"],
+        body["generation"],
+        body["route_revision"],
+        project_name,
+    )
+    return {"status": "removed", "route_hash": None, "active_connections": 0}

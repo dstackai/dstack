@@ -460,6 +460,19 @@ async def set_gateway_wildcard_domain(
                 targets=[events.Target.from_model(gateway)],
             )
             await session.commit()
+            # Endpoint Controller: ensure Cloudflare wildcard once on domain bootstrap.
+            if settings.ENDPOINTS_ENABLED and wildcard_domain:
+                try:
+                    from dstack._internal.server.services.endpoints.cloudflare import (
+                        ensure_wildcard_on_bootstrap,
+                    )
+
+                    # Target is the bare domain / gateway hostname; ops may override via env.
+                    await ensure_wildcard_on_bootstrap(wildcard_domain.lstrip("*."))
+                except Exception:
+                    logger.exception(
+                        "Cloudflare ensure_wildcard failed for gateway %s", gateway.name
+                    )
     return gateway_model_to_gateway(gateway, default_gateway_id=project.default_gateway_id)
 
 

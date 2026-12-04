@@ -1,0 +1,16 @@
+# Example: per-replica static HTTPS endpoint (Endpoint Controller).
+# Requires DSTACK_SERVER_ENDPOINTS_ENABLED and DSTACK_ENDPOINT_DOMAIN.
+type: service
+name: endpoint-whoami
+image: whoami-poc:local
+port: 80
+replicas: 1
+# Prefer a fleet that already has the local whoami image (e.g. E2E SSH).
+# resources:
+#   cpu: x86:1..
+endpoints:
+  enabled: true
+  mode: per-replica
+  pool: default
+  auth: endpoint-jwt
+  preserve_on_restart: true

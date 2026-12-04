@@ -275,6 +275,30 @@ class GatewayClient:
         resp.raise_for_status()
         self.is_server_ready = True
 
+    async def upsert_endpoint_route(self, project: str, route) -> dict:
+        """Install or update a per-endpoint Host route with generation fencing."""
+        resp = await self._client.post(
+            self._url(f"/api/registry/{project}/endpoints/upsert"),
+            json=route.model_dump(mode="json") if hasattr(route, "model_dump") else route,
+        )
+        if resp.status_code == 400:
+            raise gateway_error(resp.json())
+        resp.raise_for_status()
+        self.is_server_ready = True
+        return resp.json()
+
+    async def remove_endpoint_route(self, project: str, route) -> dict:
+        """Remove a per-endpoint Host route; tombstones reject stale upserts."""
+        resp = await self._client.post(
+            self._url(f"/api/registry/{project}/endpoints/remove"),
+            json=route.model_dump(mode="json") if hasattr(route, "model_dump") else route,
+        )
+        if resp.status_code == 400:
+            raise gateway_error(resp.json())
+        resp.raise_for_status()
+        self.is_server_ready = True
+        return resp.json()
+
     async def info(self) -> dict:
         resp = await self._client.get(self._url("/"))
         if resp.status_code == 400:

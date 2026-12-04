@@ -486,12 +486,15 @@ async def _process_running_job(context: _ProcessContext) -> _ProcessResult:
                 result=result,
             )
         await _maybe_register_replica(context=context, result=result)
+        await _maybe_bind_endpoint(context=context, result=result)
         await _check_gpu_utilization(context=context, result=result)
         _check_service_registration(context=context, result=result)
     elif _server_access_enabled(context) and context.job_model.status == JobStatus.RUNNING:
         # Removing on PROVISIONING/PULLING iterations would reset the failure time
         # tracked by the pool, breaking retry_timed_out()
         await job_server_connections_pool.remove(context.job_model.id)
+    if _get_result_status(context.job_model, result) == JobStatus.TERMINATING:
+        await _maybe_release_endpoint(context=context, result=result)
     return result
 
 
@@ -1129,6 +1132,82 @@ async def _maybe_register_replica(
     result.job_update_map["registered"] = True
 
 
+async def _maybe_bind_endpoint(
+    context: _ProcessContext,
+    result: _ProcessResult,
+) -> None:
+    """Bind a per-container endpoint when the replica becomes registered."""
+    if not server_settings.ENDPOINTS_ENABLED:
+        return
+    if context.run.run_spec.configuration.type != "service":
+        return
+    if not result.job_update_map.get("registered"):
+        return
+    configuration = context.run.run_spec.configuration
+    assert isinstance(configuration, ServiceConfiguration)
+    from dstack._internal.server.services.endpoints.hooks import endpoints_active, on_replica_ready
+
+    if not endpoints_active(configuration):
+        return
+    try:
+        async with get_session_ctx() as session:
+            project = await session.get(ProjectModel, context.job_model.project_id)
+            run = await session.get(RunModel, context.run_model.id)
+            job = await session.get(JobModel, context.job_model.id)
+            if project is None or run is None or job is None:
+                return
+            await on_replica_ready(
+                session,
+                project=project,
+                run=run,
+                job=job,
+                configuration=configuration,
+            )
+            await session.commit()
+    except Exception:
+        logger.exception(
+            "%s: endpoint bind failed",
+            fmt(context.job_model),
+        )
+
+
+async def _maybe_release_endpoint(
+    context: _ProcessContext,
+    result: _ProcessResult,
+) -> None:
+    if not server_settings.ENDPOINTS_ENABLED:
+        return
+    if context.run.run_spec.configuration.type != "service":
+        return
+    configuration = context.run.run_spec.configuration
+    assert isinstance(configuration, ServiceConfiguration)
+    from dstack._internal.server.services.endpoints.hooks import endpoints_active, on_replica_stopped
+
+    if not endpoints_active(configuration):
+        return
+    try:
+        async with get_session_ctx() as session:
+            project = await session.get(ProjectModel, context.job_model.project_id)
+            run = await session.get(RunModel, context.run_model.id)
+            job = await session.get(JobModel, context.job_model.id)
+            if project is None or run is None or job is None:
+                return
+            await on_replica_stopped(
+                session,
+                project=project,
+                run=run,
+                job=job,
+                configuration=configuration,
+                reason="job_terminating",
+            )
+            await session.commit()
+    except Exception:
+        logger.exception(
+            "%s: endpoint release failed",
+            fmt(context.job_model),
+        )
+
+
 async def _check_gpu_utilization(
     context: _ProcessContext,
     result: _ProcessResult,
@@ -1423,7 +1502,19 @@ def _process_provisioning_with_shim(
     instance_mounts += get_instance_specific_mounts(jpd.backend, jpd.instance_type.name)
     gpu_devices = get_instance_specific_gpu_devices(jpd.backend, jpd.instance_type.name)
 
+    # Prefer configured/job user so scratch images without /etc/passwd can use numeric UIDs.
     container_user = "root"
+    if job_spec.user is not None:
+        u = job_spec.user
+        if u.uid is not None:
+            container_user = str(u.uid) if u.gid is None else f"{u.uid}:{u.gid}"
+        elif u.username:
+            if u.groupname:
+                container_user = f"{u.username}:{u.groupname}"
+            elif u.gid is not None:
+                container_user = f"{u.username}:{u.gid}"
+            else:
+                container_user = u.username
     if jrd is not None:
         gpu = jrd.gpu
         cpu = jrd.cpu

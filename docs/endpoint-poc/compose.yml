@@ -1,0 +1,43 @@
+services:
+  gateway:
+    image: traefik:v3.3
+    command:
+      - "--entrypoints.web.address=:80"
+      - "--providers.file.directory=/dynamic"
+      - "--providers.file.watch=true"
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - "./dynamic:/dynamic:ro"
+    networks:
+      - endpoint-network
+
+  container-a:
+    image: python:3.12-slim
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p /tmp/www
+        echo 'container-A' > /tmp/www/index.html
+        cd /tmp/www
+        python -m http.server 8000 --bind 0.0.0.0
+    networks:
+      - endpoint-network
+
+  container-b:
+    image: python:3.12-slim
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p /tmp/www
+        echo 'container-B' > /tmp/www/index.html
+        cd /tmp/www
+        python -m http.server 8000 --bind 0.0.0.0
+    networks:
+      - endpoint-network
+
+networks:
+  endpoint-network:
+    driver: bridge

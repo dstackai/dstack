@@ -252,3 +252,19 @@ ORPHAN_CLEANUP_ENROLLMENT_INTERVAL_SECONDS = environ.get_int(
     "DSTACK_SERVER_ORPHAN_CLEANUP_ENROLLMENT_INTERVAL_SECONDS", default=600
 )
 """Internal, e.g. for e2e tests"""
+
+# Endpoint Controller (per-container static URLs via Cloudflare wildcard + gateway).
+# Off by default so upstream service behavior is unchanged until enabled.
+ENDPOINTS_ENABLED = os.getenv("DSTACK_SERVER_ENDPOINTS_ENABLED") is not None
+ENDPOINT_DOMAIN = os.getenv("DSTACK_ENDPOINT_DOMAIN") or None
+CF_ZONE_ID = os.getenv("DSTACK_CF_ZONE_ID") or None
+CF_API_TOKEN = os.getenv("DSTACK_CF_API_TOKEN") or None
+ENDPOINT_QUARANTINE_SECONDS = environ.get_int(
+    "DSTACK_ENDPOINT_QUARANTINE_SECONDS", default=600
+)
+ENDPOINT_RESERVATION_SECONDS = environ.get_int(
+    "DSTACK_ENDPOINT_RESERVATION_SECONDS", default=600
+)
+ENDPOINT_RECOVERY_GRACE_SECONDS = environ.get_int(
+    "DSTACK_ENDPOINT_RECOVERY_GRACE_SECONDS", default=180
+)

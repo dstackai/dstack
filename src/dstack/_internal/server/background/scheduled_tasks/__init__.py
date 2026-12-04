@@ -4,6 +4,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from dstack._internal.core.models.backends.orphans import OrphanCleanupMode
 from dstack._internal.server import settings
+from dstack._internal.server.background.scheduled_tasks.endpoints import process_endpoint_routes
 from dstack._internal.server.background.scheduled_tasks.events import delete_events
 from dstack._internal.server.background.scheduled_tasks.gateways import (
     init_gateways_in_background,
@@ -70,5 +71,9 @@ def start_scheduled_tasks() -> AsyncIOScheduler:
             collect_prometheus_metrics, IntervalTrigger(seconds=10), max_instances=1
         )
         _scheduler.add_job(delete_prometheus_metrics, IntervalTrigger(minutes=5), max_instances=1)
+    if settings.ENDPOINTS_ENABLED:
+        _scheduler.add_job(
+            process_endpoint_routes, IntervalTrigger(seconds=5, jitter=1), max_instances=1
+        )
     _scheduler.start()
     return _scheduler

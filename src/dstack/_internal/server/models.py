@@ -1541,3 +1541,116 @@ class ProviderRefModel(BaseModel):
     created_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
 
     __table_args__ = (Index("ix_provider_refs_project_id_created_at", project_id, created_at),)
+
+
+class EndpointSlotModel(BaseModel):
+    __tablename__ = "endpoint_slots"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    project: Mapped["ProjectModel"] = relationship()
+    gateway_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("gateways.id", ondelete="SET NULL"), nullable=True
+    )
+    hostname: Mapped[str] = mapped_column(String(255), unique=True)
+    pool: Mapped[str] = mapped_column(String(100), default="default")
+    state: Mapped[str] = mapped_column(String(32), default="available")
+    generation: Mapped[int] = mapped_column(Integer, default=0)
+    route_revision: Mapped[int] = mapped_column(Integer, default=0)
+    auth_epoch: Mapped[int] = mapped_column(Integer, default=0)
+    owner_session_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUIDType(binary=False), nullable=True
+    )
+    owner_run_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUIDType(binary=False), nullable=True
+    )
+    owner_job_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUIDType(binary=False), nullable=True
+    )
+    replica_group: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    replica_index: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    desired_target: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    desired_action: Mapped[str] = mapped_column(String(32), default="remove")
+    drain_deadline_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime, nullable=True)
+    quarantine_until: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime, nullable=True)
+    reserved_until: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime, nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
+    updated_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
+
+    __table_args__ = (
+        Index("ix_endpoint_slots_project_state", project_id, state),
+        Index("ix_endpoint_slots_pool_state", pool, state),
+        Index("ix_endpoint_slots_owner_run", owner_run_id),
+    )
+
+
+class EndpointBindingModel(BaseModel):
+    __tablename__ = "endpoint_bindings"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
+    )
+    endpoint_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("endpoint_slots.id", ondelete="CASCADE")
+    )
+    generation: Mapped[int] = mapped_column(Integer)
+    session_id: Mapped[uuid.UUID] = mapped_column(UUIDType(binary=False))
+    run_id: Mapped[uuid.UUID] = mapped_column(UUIDType(binary=False))
+    job_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType(binary=False), nullable=True)
+    replica_group: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    replica_index: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    bound_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
+    released_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime, nullable=True)
+    release_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    __table_args__ = (Index("ix_endpoint_bindings_endpoint_gen", endpoint_id, generation),)
+
+
+class EndpointRouteAckModel(BaseModel):
+    __tablename__ = "endpoint_route_acks"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
+    )
+    endpoint_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("endpoint_slots.id", ondelete="CASCADE")
+    )
+    gateway_replica_id: Mapped[uuid.UUID] = mapped_column(UUIDType(binary=False))
+    gateway_boot_id: Mapped[uuid.UUID] = mapped_column(UUIDType(binary=False))
+    generation: Mapped[int] = mapped_column(Integer)
+    route_revision: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(32))
+    route_hash: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    active_connections: Mapped[int] = mapped_column(Integer, default=0)
+    acked_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
+
+    __table_args__ = (
+        Index(
+            "ix_endpoint_route_acks_lookup",
+            endpoint_id,
+            generation,
+            route_revision,
+            gateway_replica_id,
+        ),
+    )
+
+
+class EndpointIdempotencyModel(BaseModel):
+    __tablename__ = "endpoint_idempotency"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    idempotency_key: Mapped[str] = mapped_column(String(255))
+    request_hash: Mapped[str] = mapped_column(String(128))
+    response_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
+    expires_at: Mapped[datetime] = mapped_column(NaiveDateTime)
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "idempotency_key", name="uq_endpoint_idempotency"),
+    )

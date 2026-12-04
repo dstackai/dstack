@@ -7,16 +7,19 @@ from dstack._internal.proxy.gateway.deps import get_gateway_proxy_repo, get_ngin
 from dstack._internal.proxy.gateway.repo.repo import GatewayProxyRepo
 from dstack._internal.proxy.gateway.schemas.common import OkResponse
 from dstack._internal.proxy.gateway.schemas.registry import (
+    EndpointRouteAckResponse,
     ImportListItem,
     ImportListResponse,
     RegisterEntrypointRequest,
     RegisterImportRequest,
     RegisterReplicaRequest,
     RegisterServiceRequest,
+    RemoveEndpointRouteRequest,
     SetServiceIdRequest,
     UnregisterImportRequest,
     UpdateReplicaProxyJumpKeysRequest,
     UpdateReplicaProxyJumpKeysResponse,
+    UpsertEndpointRouteRequest,
 )
 from dstack._internal.proxy.gateway.services.nginx import Nginx
 from dstack._internal.proxy.lib.deps import get_service_connection_pool
@@ -212,3 +215,27 @@ async def unregister_import(
         repo=repo,
     )
     return OkResponse()
+
+
+@router.post("/{project_name}/endpoints/upsert")
+async def upsert_endpoint_route(
+    project_name: str,
+    body: UpsertEndpointRouteRequest,
+) -> EndpointRouteAckResponse:
+    result = await registry_services.upsert_endpoint_route(
+        project_name=project_name.lower(),
+        body=body.model_dump(),
+    )
+    return EndpointRouteAckResponse(**result)
+
+
+@router.post("/{project_name}/endpoints/remove")
+async def remove_endpoint_route(
+    project_name: str,
+    body: RemoveEndpointRouteRequest,
+) -> EndpointRouteAckResponse:
+    result = await registry_services.remove_endpoint_route(
+        project_name=project_name.lower(),
+        body=body.model_dump(),
+    )
+    return EndpointRouteAckResponse(**result)

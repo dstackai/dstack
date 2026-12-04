@@ -1,0 +1,24 @@
+http:
+  routers:
+    endpoint-a:
+      rule: "Host(`server-1.mydomain.com`)"
+      entryPoints:
+        - web
+      service: container-a
+
+    endpoint-b:
+      rule: "Host(`server-2.mydomain.com`)"
+      entryPoints:
+        - web
+      service: container-b
+
+  services:
+    container-a:
+      loadBalancer:
+        servers:
+          - url: "http://container-a:8000"
+
+    container-b:
+      loadBalancer:
+        servers:
+          - url: "http://container-b:8000"

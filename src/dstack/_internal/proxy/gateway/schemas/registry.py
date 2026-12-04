@@ -113,3 +113,27 @@ class UpdateReplicaProxyJumpKeysRequest(BaseModel):
 class UpdateReplicaProxyJumpKeysResponse(BaseModel):
     failures: dict[str, str]
     """Job IDs whose key could not be updated; successful updates are saved together."""
+
+
+class UpsertEndpointRouteRequest(BaseModel):
+    operation: Literal["upsert_endpoint_route"] = "upsert_endpoint_route"
+    endpoint_id: str
+    hostname: str
+    generation: int
+    route_revision: int
+    target: dict
+    auth: dict = {}
+
+
+class RemoveEndpointRouteRequest(BaseModel):
+    operation: Literal["remove_endpoint_route"] = "remove_endpoint_route"
+    endpoint_id: str
+    hostname: str
+    generation: int
+    route_revision: int
+
+
+class EndpointRouteAckResponse(BaseModel):
+    status: str
+    route_hash: Optional[str] = None
+    active_connections: int = 0

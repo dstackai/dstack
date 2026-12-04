@@ -99,6 +99,12 @@ async def assign_service(
             "This dstack-server installation forbids services without a gateway."
             " Please configure a gateway."
         )
+    if settings.ENDPOINTS_ENABLED:
+        from dstack._internal.server.services.endpoints.hooks import allocate_for_service_submit
+
+        service_spec = await allocate_for_service_submit(
+            session, run_model, run_spec.configuration, service_spec
+        )
     run_model.service_spec = service_spec.model_dump_json()
 
 
