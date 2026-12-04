@@ -36,7 +36,7 @@ uv run pre-commit install
 ## 5. (Recommended) Use ty:
 
 The CI runs [`ty`](https://docs.astral.sh/ty/) for type checking `dstack` Python code.
-We recommend you configure your IDE to use the `ty` language server, e.g., via the `ty` extension for VS Code.
+We recommend setting up `ty` in your editor; see [Editor integration](https://docs.astral.sh/ty/editors/) for VS Code, PyCharm, Neovim, Zed and others.
 
 You can also run `ty` from the CLI:
 
