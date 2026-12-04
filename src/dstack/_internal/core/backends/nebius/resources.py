@@ -106,7 +106,7 @@ LIST_PAGE_SIZE = 100
 SDK_CLOSE_TIMEOUT = 10
 # The SDK's own `Operation` does not satisfy the `OperationMessage` bound of `SDKOperation`:
 # the protocol declares a mutable `id: str`, while the `Operation` setter accepts `str | None`
-NebiusOperation = SDKOperation[Operation]  # pyright: ignore[reportInvalidTypeArguments]
+NebiusOperation = SDKOperation[Operation]
 
 # disables log messages about errors such as invalid creds or expired timeouts
 logging.getLogger("nebius").setLevel(logging.CRITICAL)

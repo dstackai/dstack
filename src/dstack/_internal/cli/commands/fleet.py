@@ -6,7 +6,7 @@ from uuid import UUID
 from rich.live import Live
 
 from dstack._internal.cli.commands import APIBaseCommand
-from dstack._internal.cli.services.completion import FleetNameCompleter
+from dstack._internal.cli.services.completion import FleetNameCompleter, set_completer
 from dstack._internal.cli.utils.common import (
     LIVE_TABLE_PROVISION_INTERVAL_SECS,
     LIVE_TABLE_REFRESH_RATE_PER_SEC,
@@ -49,11 +49,14 @@ class FleetCommand(APIBaseCommand):
             help="Delete fleets and instances",
             formatter_class=self._parser.formatter_class,
         )
-        delete_parser.add_argument(
-            "name",
-            type=EntityReference.parse,
-            help="The name of the fleet",
-        ).completer = FleetNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            delete_parser.add_argument(
+                "name",
+                type=EntityReference.parse,
+                help="The name of the fleet",
+            ),
+            FleetNameCompleter(),
+        )
         delete_parser.add_argument(
             "-i",
             "--instance",
@@ -72,13 +75,16 @@ class FleetCommand(APIBaseCommand):
             "get", help="Get a fleet", formatter_class=self._parser.formatter_class
         )
         name_group = get_parser.add_mutually_exclusive_group(required=True)
-        name_group.add_argument(
-            "name",
-            nargs="?",
-            metavar="NAME",
-            type=EntityReference.parse,
-            help="The name of the fleet",
-        ).completer = FleetNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            name_group.add_argument(
+                "name",
+                nargs="?",
+                metavar="NAME",
+                type=EntityReference.parse,
+                help="The name of the fleet",
+            ),
+            FleetNameCompleter(),
+        )
         name_group.add_argument(
             "--id",
             type=str,

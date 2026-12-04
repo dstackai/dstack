@@ -885,4 +885,4 @@ def _parse_version(version_string: str) -> Optional[_Version]:
         return None
     if len(release) == 2:
         return (*release, 0)
-    return release[:3]
+    return (release[0], release[1], release[2])

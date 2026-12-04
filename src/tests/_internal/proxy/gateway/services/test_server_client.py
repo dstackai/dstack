@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -103,6 +104,7 @@ class TestHTTPMultiClient:
             await client.aclose()
 
     async def test_sends_authorization_over_unix_socket(self):
+        assert sys.platform != "win32"  # Skipped on Windows, which has no Unix socket servers
         # Real local I/O verifies the migrated transport's UDS support and headers.
         headers = []
 
@@ -118,7 +120,7 @@ class TestHTTPMultiClient:
         # A short path is needed for macOS's Unix-socket pathname limit.
         with TemporaryDirectory() as directory:
             socket = Path(directory) / "server.sock"
-            server = await asyncio.start_unix_server(handle, path=socket)  # pyright: ignore[reportAttributeAccessIssue]
+            server = await asyncio.start_unix_server(handle, path=socket)
             client = HTTPMultiClient(Path(directory))
             try:
                 response = await client.post(

@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from dstack._internal.core.backends.gcp.models import GCPServiceAccountFileCreds
 from dstack._internal.core.backends.kubernetes.models import KubeconfigFileConfig
@@ -66,7 +66,7 @@ class TestFillData:
             ),
         ],
     )
-    def test_empty_filename_without_data_rejected(self, model: type, message: str):
+    def test_empty_filename_without_data_rejected(self, model: type[BaseModel], message: str):
         with pytest.raises(ValidationError, match=message):
             model.model_validate({"filename": ""})
 

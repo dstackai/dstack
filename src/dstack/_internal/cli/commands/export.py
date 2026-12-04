@@ -3,7 +3,7 @@ import argparse
 from rich.table import Table
 
 from dstack._internal.cli.commands import APIBaseCommand
-from dstack._internal.cli.services.completion import ExportNameCompleter
+from dstack._internal.cli.services.completion import ExportNameCompleter, set_completer
 from dstack._internal.cli.utils.common import add_row_from_dict, confirm_ask, console, warn
 from dstack._internal.core.models.exports import Export
 
@@ -69,10 +69,13 @@ class ExportCommand(APIBaseCommand):
         update_parser = subparsers.add_parser(
             "update", help="Update an export", formatter_class=self._parser.formatter_class
         )
-        update_parser.add_argument(
-            "name",
-            help="The name of the export",
-        ).completer = ExportNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            update_parser.add_argument(
+                "name",
+                help="The name of the export",
+            ),
+            ExportNameCompleter(),
+        )
         update_parser.add_argument(
             "--add-importer",
             action="append",
@@ -149,10 +152,13 @@ class ExportCommand(APIBaseCommand):
         delete_parser = subparsers.add_parser(
             "delete", help="Delete an export", formatter_class=self._parser.formatter_class
         )
-        delete_parser.add_argument(
-            "name",
-            help="The name of the export",
-        ).completer = ExportNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            delete_parser.add_argument(
+                "name",
+                help="The name of the export",
+            ),
+            ExportNameCompleter(),
+        )
         delete_parser.add_argument(
             "-y", "--yes", help="Don't ask for confirmation", action="store_true"
         )

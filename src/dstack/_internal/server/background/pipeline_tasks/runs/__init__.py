@@ -698,11 +698,7 @@ def _build_active_job_update_rows(
 ) -> list[_ActiveRunJobUpdateRow]:
     job_update_rows = []
     for job_id in sorted(job_id_to_update_map.keys() | unlock_job_ids):
-        update_row = _ActiveRunJobUpdateRow(id=job_id)
-        job_update_map = job_id_to_update_map.get(job_id)
-        if job_update_map is not None:
-            for key, value in job_update_map.items():
-                update_row[key] = value
+        update_row = _ActiveRunJobUpdateRow(**job_id_to_update_map.get(job_id, {}), id=job_id)
         if job_id in unlock_job_ids:
             set_unlock_update_map_fields(update_row)
         set_processed_update_map_fields(update_row)
@@ -954,11 +950,7 @@ def _build_terminating_job_update_rows(
 ) -> list[_TerminatingRunJobUpdateRow]:
     job_update_rows = []
     for job_id in sorted(job_id_to_update_map.keys() | unlock_job_ids):
-        update_row = _TerminatingRunJobUpdateRow(id=job_id)
-        job_update_map = job_id_to_update_map.get(job_id)
-        if job_update_map is not None:
-            for key, value in job_update_map.items():
-                update_row[key] = value
+        update_row = _TerminatingRunJobUpdateRow(**job_id_to_update_map.get(job_id, {}), id=job_id)
         if job_id in unlock_job_ids:
             set_unlock_update_map_fields(update_row)
         set_processed_update_map_fields(update_row)

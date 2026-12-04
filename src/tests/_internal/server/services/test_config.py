@@ -464,7 +464,7 @@ class TestKubernetesBackendConfig:
         backend = KubernetesBackend(cast(KubernetesConfig, backend_config))
 
         cluster = backend.compute().region_cluster_map[""]
-        assert cluster.api_client.configuration.host == (  # pyright: ignore[reportAttributeAccessIssue]
+        assert cluster.api_client.configuration.host == (
             "https://gpu-cluster.internal.example.com:6443"
         )
         assert cluster.proxy_jump.hostname == "204.12.171.137"

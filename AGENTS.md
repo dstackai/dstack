@@ -15,7 +15,7 @@ Before touching a subsystem, read the relevant notes in `contributing/`: `ARCHIT
 - Install deps (editable package with extras): `uv sync --all-extras` (uses `.venv` in repo).
 - Run CLI/server from source: `uv run dstack ...` (e.g., `uv run dstack server --port 8000`).
 - Lint/format: `uv run ruff check .` and `uv run ruff format .`.
-- Type check: `uv run pyright -p .`.
+- Type check: `uv run ty check`.
 - Test suite: `uv run pytest`.
 - Frontend: from `frontend/` run `npm install`, `npm run build`, then copy `frontend/build` into `src/dstack/_internal/server/statics/`; for dev, `npm run start` with API on port 8000.
 
@@ -40,7 +40,7 @@ Before touching a subsystem, read the relevant notes in `contributing/`: `ARCHIT
 - Scope the run to the change: for trivial or localized edits, run only the affected test modules, `Test*` classes, or `-k` selection instead of the whole suite. Reserve the full suite for broad or cross-cutting changes.
 - Speed up large runs with `-n auto` (pytest-xdist), e.g. `uv run pytest -n auto`.
 - Group tests for the same unit (function/class) using `Test*` classes that mirror unit's name.
-- Keep tests hermetic (network disabled except localhost per `[tool.pytest.ini_options]` in `pyproject.toml`); stub cloud calls with mocks.
+- Keep tests hermetic (network disabled except localhost per `[tool.pytest]` in `pyproject.toml`); stub cloud calls with mocks.
 - Keep the suite fast. Never let a test wait on real time.
 - Machinery that costs hundreds of milliseconds per test (spawning a subprocess, starting a container, generating a key, real HTTP) has to earn its place by covering something cheaper tests cannot. Say so in the test when it does. On the other hand, losing black-box coverage or making the test hard to follow is worse than the milliseconds it costs.
 

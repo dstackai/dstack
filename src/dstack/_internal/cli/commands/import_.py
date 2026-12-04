@@ -3,7 +3,7 @@ import argparse
 from rich.table import Table
 
 from dstack._internal.cli.commands import APIBaseCommand
-from dstack._internal.cli.services.completion import ImportNameCompleter
+from dstack._internal.cli.services.completion import ImportNameCompleter, set_completer
 from dstack._internal.cli.utils.common import add_row_from_dict, confirm_ask, console, warn
 from dstack._internal.core.models.imports import Import
 
@@ -30,10 +30,13 @@ class ImportCommand(APIBaseCommand):
         delete_parser = subparsers.add_parser(
             "delete", help="Delete an import", formatter_class=self._parser.formatter_class
         )
-        delete_parser.add_argument(
-            "name",
-            help="The import to delete, in `export-project/export-name` format",
-        ).completer = ImportNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            delete_parser.add_argument(
+                "name",
+                help="The import to delete, in `export-project/export-name` format",
+            ),
+            ImportNameCompleter(),
+        )
         delete_parser.add_argument(
             "-y", "--yes", help="Don't ask for confirmation", action="store_true"
         )
