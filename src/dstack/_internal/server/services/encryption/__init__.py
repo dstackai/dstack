@@ -27,16 +27,11 @@ AnyEncryptionKeyConfig = Union[
 ]
 
 
-_ENCRYPTION_KEY_CLASSES = [
-    IdentityEncryptionKey,
-    AESEncryptionKey,
-]
-_ENCRYPTION_KEY_TYPE_TO_ENCRYPTION_KEY_CLASS = {c.TYPE: c for c in _ENCRYPTION_KEY_CLASSES}
-
-
 # TODO: Introduce EncryptionKeyConfigurator to support external providers
 def get_encryption_key(config: AnyEncryptionKeyConfig) -> EncryptionKey:
-    return _ENCRYPTION_KEY_TYPE_TO_ENCRYPTION_KEY_CLASS[config.type](config)
+    if isinstance(config, AESEncryptionKeyConfig):
+        return AESEncryptionKey(config)
+    return IdentityEncryptionKey(config)
 
 
 def get_identity_encryption_key() -> IdentityEncryptionKey:

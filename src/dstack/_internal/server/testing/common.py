@@ -377,7 +377,7 @@ def get_run_spec(
     repo_data: AnyRunRepoData = LocalRunRepoData(repo_dir="/"),
     repo_code_hash: Optional[str] = None,
 ) -> RunSpec:
-    if callable(profile):
+    if profile is not None and not isinstance(profile, Profile):
         profile = profile()
     return RunSpec(
         run_name=run_name,
