@@ -2,7 +2,7 @@ import argparse
 import sys
 
 from dstack._internal.cli.commands import APIBaseCommand
-from dstack._internal.cli.services.completion import RunNameCompleter
+from dstack._internal.cli.services.completion import RunNameCompleter, set_completer
 from dstack._internal.cli.utils.common import get_start_time
 from dstack._internal.core.errors import CLIError
 from dstack._internal.utils.logging import get_logger
@@ -39,7 +39,7 @@ class LogsCommand(APIBaseCommand):
             ),
             type=str,
         )
-        self._parser.add_argument("run_name").completer = RunNameCompleter(all=True)  # type: ignore[attr-defined]
+        set_completer(self._parser.add_argument("run_name"), RunNameCompleter(all=True))
 
     def _command(self, args: argparse.Namespace):
         super()._command(args)

@@ -6,7 +6,7 @@ from typing import Optional
 
 from dstack._internal.cli.commands import APIBaseCommand
 from dstack._internal.cli.services.args import port_mapping
-from dstack._internal.cli.services.completion import RunNameCompleter
+from dstack._internal.cli.services.completion import RunNameCompleter, set_completer
 from dstack._internal.cli.services.configurators.run import (
     get_run_exit_code,
     print_finished_message,
@@ -73,7 +73,7 @@ class AttachCommand(APIBaseCommand):
             ),
             type=str,
         )
-        self._parser.add_argument("run_name").completer = RunNameCompleter()  # type: ignore[attr-defined]
+        set_completer(self._parser.add_argument("run_name"), RunNameCompleter())
 
     def _command(self, args: argparse.Namespace):
         super()._command(args)
