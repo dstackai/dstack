@@ -193,7 +193,6 @@ dev = [
     "pre-commit>=4.2.0",
     "ruff==0.12.7",  # should match .pre-commit-config.yaml
     "pyinstrument>=5.0.0",
-    "kubernetes-stubs-elephant-fork>=35.0.0.post3",
     {include-group = "test"},
     {include-group = "docs"},
 ]
