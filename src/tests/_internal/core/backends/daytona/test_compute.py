@@ -239,7 +239,7 @@ class TestRunJob:
         _update(compute, data)
         compute.api_client.get_sandbox.assert_called_with("dstack-test-unique")
         compute.api_client.create_ssh_access.assert_called_once_with(
-            "sandbox-id", expires_in_minutes=3650 * 24 * 60
+            "sandbox-id", expires_in_minutes=24 * 60
         )
         with pytest.raises(NotYetTerminated):
             compute.terminate_instance(data.instance_id, data.region)
@@ -527,7 +527,7 @@ class TestUpdateProvisioningData:
         compute.api_client.execute_session_command.assert_called_once()
         compute.api_client.create_session.assert_called_once()
         compute.api_client.create_ssh_access.assert_called_once_with(
-            "sandbox-id", expires_in_minutes=3650 * 24 * 60
+            "sandbox-id", expires_in_minutes=24 * 60
         )
 
     def test_executes_an_existing_empty_session_after_interrupted_bootstrap(self, compute):
