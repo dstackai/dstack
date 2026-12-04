@@ -6,6 +6,8 @@ Allocate / bind / release / recover never call the Cloudflare API.
 
 ## Required secrets / env
 
+Fill keys in [`dstack/.env`](../.env) (template: [`dstack/.env.example`](../.env.example)).
+
 | Variable | Purpose |
 |----------|---------|
 | `DSTACK_SERVER_ENDPOINTS_ENABLED` | Feature flag (any value enables) |

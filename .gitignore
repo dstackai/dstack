@@ -21,6 +21,9 @@ venv/
 .DS_Store
 .env
 .envrc
+!.env.example
+deployment-examples/e2e.env
+!deployment-examples/e2e.env.example
 uv.lock
 
 .playwright-mcp
