@@ -183,7 +183,7 @@ dev = [
     {include-group = "docs"},
 ]
 test = [
-    "pytest~=8.0",
+    "pytest~=9.2",
     "pytest-asyncio>=0.25.2",
     "pytest-mock>=3.14.0",
     "pytest-httpbin>=2.1.0",
