@@ -4,7 +4,7 @@ import urllib
 import urllib.parse
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Iterator, List, Optional, Set, Tuple, TypedDict
+from typing import Generator, Iterator, List, Optional, Set, Tuple, TypedDict
 from uuid import UUID
 
 from dstack._internal.core.models.logs import (
@@ -330,7 +330,7 @@ else:
             }
 
         @contextmanager
-        def _wrap_boto_errors(self) -> Iterator[None]:
+        def _wrap_boto_errors(self) -> Generator[None, None, None]:
             try:
                 yield
             except (botocore.exceptions.BotoCoreError, botocore.exceptions.ClientError) as e:

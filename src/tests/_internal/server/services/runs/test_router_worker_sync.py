@@ -3,7 +3,7 @@ import copy
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any, Optional, Union, cast
@@ -1250,11 +1250,11 @@ class _FakeRouter:
 
 
 @contextmanager
-def _fake_router_replicas(routers: dict[uuid.UUID, _FakeRouter]) -> Iterator[None]:
+def _fake_router_replicas(routers: dict[uuid.UUID, _FakeRouter]) -> Generator[None, None, None]:
     """Route each router job's client to its fake router, keyed by the job id"""
 
     @asynccontextmanager
-    async def get_service_replica_client(job: JobModel) -> AsyncIterator[AsyncClient]:
+    async def get_service_replica_client(job: JobModel) -> AsyncGenerator[AsyncClient, None]:
         router = routers[job.id]
         router.connections += 1
         if router.connect_error is not None:
@@ -1269,7 +1269,7 @@ def _fake_router_replicas(routers: dict[uuid.UUID, _FakeRouter]) -> Iterator[Non
 
 
 @contextmanager
-def _fake_worker_probes(workers: Mapping[str, _TargetWorker]) -> Iterator[AsyncMock]:
+def _fake_worker_probes(workers: Mapping[str, _TargetWorker]) -> Generator[AsyncMock, None, None]:
     """Patch probing so that the worker replica at each address reports the given worker"""
 
     async def probe(job: JobModel, *, address: str) -> Optional[_TargetWorker]:
@@ -1292,23 +1292,23 @@ def _fake_replica_transports(
     http_handler: Optional[Callable[[httpx2.Request], httpx2.Response]] = None,
     grpc_channel: Optional["_FakeGrpcChannel"] = None,
     tunnel_error: Optional[Exception] = None,
-) -> Iterator[None]:
+) -> Generator[None, None, None]:
     """Patch the tunnel to a worker replica and the HTTP client and gRPC channel over it"""
 
     @asynccontextmanager
-    async def get_tunnel(job: JobModel) -> AsyncIterator[Path]:
+    async def get_tunnel(job: JobModel) -> AsyncGenerator[Path, None]:
         if tunnel_error is not None:
             raise tunnel_error
         yield Path("replica.sock")
 
     @asynccontextmanager
-    async def get_http_client(uds_path: Path) -> AsyncIterator[AsyncClient]:
+    async def get_http_client(uds_path: Path) -> AsyncGenerator[AsyncClient, None]:
         assert http_handler is not None
         async with _mock_client(http_handler) as client:
             yield client
 
     @asynccontextmanager
-    async def get_grpc_channel(uds_path: Path) -> AsyncIterator["_FakeGrpcChannel"]:
+    async def get_grpc_channel(uds_path: Path) -> AsyncGenerator["_FakeGrpcChannel", None]:
         assert grpc_channel is not None
         yield grpc_channel
 
