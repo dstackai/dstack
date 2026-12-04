@@ -25,6 +25,11 @@ from dstack._internal.core.models.configurations import (
     parse_apply_configuration,
 )
 
+# Each configurator accepts only its own configuration type, e.g. `TaskConfigurator` is
+# `BaseApplyConfigurator[TaskConfiguration]`, so no single type parameter fits all values:
+# `BaseApplyConfigurator[AnyApplyConfiguration]` would claim that every configurator accepts
+# every configuration. The configuration type is `Any` instead, and configurators are looked up
+# by `configuration.type`, which keeps each configuration paired with its configurator.
 apply_configurators_mapping: Dict[ApplyConfigurationType, Type[BaseApplyConfigurator[Any]]] = {
     cls.TYPE: cls
     for cls in [
