@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from typing import List, Tuple, Union
+from typing import List, Tuple, Union, assert_never
 
 from dstack._internal.core.errors import DstackError
 from dstack._internal.server.models import EncryptedString
@@ -31,7 +31,9 @@ AnyEncryptionKeyConfig = Union[
 def get_encryption_key(config: AnyEncryptionKeyConfig) -> EncryptionKey:
     if isinstance(config, AESEncryptionKeyConfig):
         return AESEncryptionKey(config)
-    return IdentityEncryptionKey(config)
+    if isinstance(config, IdentityEncryptionKeyConfig):
+        return IdentityEncryptionKey(config)
+    assert_never(config)
 
 
 def get_identity_encryption_key() -> IdentityEncryptionKey:
