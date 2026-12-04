@@ -43,7 +43,7 @@ def patch_run_spec(run_spec: RunSpec, client_version: Optional[Version]) -> None
         # `replicas` was a list of replica groups in old clients but is now typed
         # `Optional[Range[int]]`. Safe to ignore: pydantic validates on parse, not
         # on assignment, and serializes the value as set.
-        run_spec.configuration.replicas = groups  # type: ignore[assignment]
+        run_spec.configuration.replicas = groups  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[invalid-assignment]
         run_spec.configuration.groups = None
     # Clients that type nodes as int reject null. Homogeneous default is 1.
     if (

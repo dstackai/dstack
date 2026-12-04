@@ -119,7 +119,7 @@ def get_image_config_and_cpu_architectures(
                 manifest = validate_json_extra_ignore(ImageManifest, manifest_resp)
 
             config_stream = registry_client.pull_blob(manifest.config.digest)
-            config_resp = join_byte_stream_checked(config_stream, MAX_CONFIG_OBJECT_SIZE)  # type: ignore[arg-type]
+            config_resp = join_byte_stream_checked(config_stream, MAX_CONFIG_OBJECT_SIZE)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
             if config_resp is None:
                 raise DockerRegistryError(
                     f"Image config object exceeds the size limit of {MAX_CONFIG_OBJECT_SIZE} bytes"

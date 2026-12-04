@@ -33,7 +33,7 @@ class TestAPIClient:
         assert client.base_url == "http+unix://%2Frun%2Fdstack%2Fserver.sock/prefix"
         transport = client._client._transport
         assert isinstance(transport, httpx2.HTTPTransport)
-        assert transport._pool._uds == "/run/dstack/server.sock"
+        assert transport._pool._uds == "/run/dstack/server.sock"  # ty: ignore[missing-union-attribute]
         assert http_mock.call_count == 1
 
     def test_follows_redirects(self, http_mock: HTTPMock):
