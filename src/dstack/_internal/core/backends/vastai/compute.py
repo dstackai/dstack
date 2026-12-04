@@ -2,7 +2,7 @@ import time
 from typing import List, Optional, assert_never
 
 import gpuhunt
-from gpuhunt.providers.vastai import VastAIProvider
+from gpuhunt.providers.vastai import FilterValue, Operators, VastAIProvider
 
 from dstack._internal.core.backends.base.authorized_keys import build_authorized_keys
 from dstack._internal.core.backends.base.backend import Compute
@@ -60,7 +60,7 @@ class VastAICompute(
         self.api_client.close()
 
     def _make_catalog(self, options: VastAIProfileOptions) -> gpuhunt.Catalog:
-        filters = {
+        filters: dict[str, dict[Operators, FilterValue]] = {
             "direct_port_count": {"gte": 1},
             "reliability2": {
                 "gte": options.min_reliability

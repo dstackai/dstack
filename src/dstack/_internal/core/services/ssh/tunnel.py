@@ -455,7 +455,7 @@ class SSHTunnel:
         command = [
             self.ssh_exec_path,
             "-i",
-            identity_path,
+            str(identity_path),
             "-W",
             "%h:%p",
             "-o",

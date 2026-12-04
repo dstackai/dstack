@@ -556,7 +556,7 @@ def _get_offers_with_availability(
         offers = [offer for offer in offers if offer.region in config_locations]
     locations = set(offer.region for offer in offers)
 
-    def get_location_quotas(location: str) -> List[str]:
+    def get_location_quotas(location: str) -> List[Tuple[Optional[str], str]]:
         quotas = []
         resources = compute_client.resource_skus.list(filter=f"location eq '{location}'")
         for resource in resources:

@@ -1,7 +1,7 @@
 import concurrent.futures
 import hashlib
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, TypedDict
 
 import google.api_core.exceptions
 
@@ -24,7 +24,14 @@ CERTIFICATE_MANAGER_API_NAMESPACE = "//certificatemanager.googleapis.com"
 DSTACK_INSTANCE_TAG = "dstack-runner-instance"
 DSTACK_GATEWAY_TAG = "dstack-gateway-instance"
 
-supported_accelerators = [
+
+class _Accelerator(TypedDict):
+    accelerator_name: str
+    gpu_name: str
+    memory_mb: int
+
+
+supported_accelerators: List[_Accelerator] = [
     {"accelerator_name": "nvidia-b200", "gpu_name": "B200", "memory_mb": 1024 * 180},
     {"accelerator_name": "nvidia-a100-80gb", "gpu_name": "A100", "memory_mb": 1024 * 80},
     {"accelerator_name": "nvidia-tesla-a100", "gpu_name": "A100", "memory_mb": 1024 * 40},
