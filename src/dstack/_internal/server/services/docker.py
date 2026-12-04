@@ -5,7 +5,7 @@ from typing import Annotated, List, Optional
 
 import gpuhunt
 import requests
-from dxf import DXF
+from dxf import DXF, DXFBase
 from dxf.exceptions import DXFError
 from pydantic import Field, ValidationError, field_validator
 
@@ -27,7 +27,7 @@ REGISTRY_REQUEST_TIMEOUT = 20
 class DXFAuthAdapter:
     registry_auth: Optional[RegistryAuth]
 
-    def __call__(self, dxf: DXF, response: requests.Response) -> None:
+    def __call__(self, dxf: DXFBase, response: requests.Response) -> None:
         dxf.authenticate(
             username=self.registry_auth.username if self.registry_auth else None,
             password=self.registry_auth.password if self.registry_auth else None,
@@ -80,7 +80,7 @@ def get_image_config_and_cpu_architectures(
     registry_client = DXF(
         host=registry,
         repo=image.repo,
-        auth=DXFAuthAdapter(registry_auth),  # type: ignore[assignment]
+        auth=DXFAuthAdapter(registry_auth),
         timeout=REGISTRY_REQUEST_TIMEOUT,
     )
 
