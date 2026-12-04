@@ -35,7 +35,7 @@ uv run pre-commit install
 
 ## 5. (Recommended) Use ty:
 
-The CI runs [`ty`](https://docs.astral.sh/ty/) for type checking `dstack` Python code, and so does the `pre-commit` hook.
+The CI runs [`ty`](https://docs.astral.sh/ty/) for type checking `dstack` Python code.
 We recommend you configure your IDE to use the `ty` language server, e.g., via the `ty` extension for VS Code.
 
 You can also run `ty` from the CLI:

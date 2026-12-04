@@ -25,13 +25,6 @@ repos:
       - id: end-of-file-fixer
   - repo: local
     hooks:
-      - id: ty
-        name: ty
-        # Checks the whole project in the project's environment, so dependencies must be installed
-        entry: uv run --no-sync ty check
-        language: system
-        types: [python]
-        pass_filenames: false
       - id: frontend-pre-commit
         name: frontend-pre-commit
         entry: bash -c "cd frontend && npm install && npm run pre-commit"
