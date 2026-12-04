@@ -9,8 +9,6 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import (
-    Any,
-    ClassVar,
     Final,
     Generic,
     Optional,
@@ -21,9 +19,9 @@ from typing import (
 )
 
 from sqlalchemy import and_, or_, update
-from sqlalchemy.orm import Mapped
 
 from dstack._internal.server.db import get_session_ctx
+from dstack._internal.server.models import PipelineModelMixin
 from dstack._internal.server.services.pipelines import PipelineHinterProtocol
 from dstack._internal.utils.common import get_current_datetime
 from dstack._internal.utils.logging import get_logger
@@ -45,19 +43,6 @@ class PipelineItem:
 
 
 ItemT = TypeVar("ItemT", bound=PipelineItem)
-
-
-class PipelineModel(Protocol):
-    """
-    Heartbeater can work with any DB model implementing this protocol.
-    """
-
-    __tablename__: str
-    __mapper__: ClassVar[Any]
-    __table__: ClassVar[Any]
-    id: Mapped[uuid.UUID]
-    lock_expires_at: Mapped[Optional[datetime]]
-    lock_token: Mapped[Optional[uuid.UUID]]
 
 
 class PipelineError(Exception):
@@ -166,7 +151,7 @@ class Pipeline(Generic[ItemT], ABC):
 class Heartbeater(Generic[ItemT]):
     def __init__(
         self,
-        model_type: type[PipelineModel],
+        model_type: type[PipelineModelMixin],
         lock_timeout: timedelta,
         heartbeat_trigger: timedelta,
         heartbeat_delay: float = 1.0,

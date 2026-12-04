@@ -202,6 +202,15 @@ class BaseModel(DeclarativeBase):
 
 
 class PipelineModelMixin:
+    __tablename__: str
+
+    # `sort_order` keeps `id` first, since mixin columns otherwise come after the model's own.
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType(binary=False),
+        primary_key=True,
+        default=uuid.uuid4,
+        sort_order=-1,
+    )
     lock_expires_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
     lock_token: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType(binary=False))
     lock_owner: Mapped[Optional[str]] = mapped_column(String(100))
@@ -409,9 +418,6 @@ class FileArchiveModel(BaseModel):
 class RunModel(PipelineModelMixin, BaseModel):
     __tablename__ = "runs"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     deleted: Mapped[bool] = mapped_column(Boolean, default=False)
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -469,8 +475,8 @@ class RunModel(PipelineModelMixin, BaseModel):
     )
 
     __table_args__ = (
-        Index("ix_submitted_at_id", submitted_at.desc(), id),
-        Index("ix_runs_project_id_submitted_at_id", project_id, submitted_at.desc(), id),
+        Index("ix_submitted_at_id", submitted_at.desc(), "id"),
+        Index("ix_runs_project_id_submitted_at_id", project_id, submitted_at.desc(), "id"),
         Index(
             "ix_runs_pipeline_fetch_q",
             last_processed_at.asc(),
@@ -488,9 +494,6 @@ class ServiceRouterWorkerSyncModel(PipelineModelMixin, BaseModel):
 
     __tablename__ = "service_router_worker_sync"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     run_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("runs.id", ondelete="CASCADE"), unique=True, index=True
     )
@@ -513,10 +516,6 @@ class ServiceRouterWorkerSyncModel(PipelineModelMixin, BaseModel):
 
 class JobModel(PipelineModelMixin, BaseModel):
     __tablename__ = "jobs"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
 
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
@@ -638,9 +637,6 @@ class JobModel(PipelineModelMixin, BaseModel):
 class GatewayModel(PipelineModelMixin, BaseModel):
     __tablename__ = "gateways"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(100))
     region: Mapped[str] = mapped_column(String(100))
     wildcard_domain: Mapped[Optional[str]] = mapped_column(String(100))
@@ -711,9 +707,6 @@ class GatewayReplicaModel(PipelineModelMixin, BaseModel):
     # "gateway compute" is a legacy term superseded by "gateway replica"
     __tablename__ = "gateway_computes"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
     last_processed_at: Mapped[datetime] = mapped_column(NaiveDateTime)
@@ -882,9 +875,6 @@ class PoolModel(BaseModel):
 class FleetModel(PipelineModelMixin, BaseModel):
     __tablename__ = "fleets"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(100))
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -936,9 +926,6 @@ class FleetModel(PipelineModelMixin, BaseModel):
 class InstanceModel(PipelineModelMixin, BaseModel):
     __tablename__ = "instances"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(50))
 
     instance_num: Mapped[int] = mapped_column(Integer, default=0)
@@ -1099,9 +1086,6 @@ class InstanceHealthCheckModel(BaseModel):
 class VolumeModel(PipelineModelMixin, BaseModel):
     __tablename__ = "volumes"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(100))
 
     user_id: Mapped["UserModel"] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -1159,9 +1143,6 @@ class VolumeAttachmentModel(BaseModel):
 class PlacementGroupModel(PipelineModelMixin, BaseModel):
     __tablename__ = "placement_groups"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(100))
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -1194,10 +1175,6 @@ class PlacementGroupModel(PipelineModelMixin, BaseModel):
 
 class ComputeGroupModel(PipelineModelMixin, BaseModel):
     __tablename__ = "compute_groups"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
     project: Mapped["ProjectModel"] = relationship(foreign_keys=[project_id])
@@ -1493,9 +1470,6 @@ class UserPublicKeyModel(BaseModel):
 class OrphanCleanupModel(PipelineModelMixin, BaseModel):
     __tablename__ = "orphan_cleanups"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     backend_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("backends.id", ondelete="CASCADE"), unique=True
     )
