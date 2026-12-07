@@ -28,6 +28,8 @@ jobs:
 
   frontend-build:
     runs-on: ubuntu-latest
+    env:
+      NODE_VERSION: "24"
     defaults:
       run:
         working-directory: frontend
@@ -38,14 +40,15 @@ jobs:
         uses: actions/cache@v6
         with:
           path: frontend/build
-          key: frontend-build-${{ hashFiles('frontend/**') }}
+          # The Node version is part of the key so that changing it rebuilds the frontend.
+          key: frontend-build-node${{ env.NODE_VERSION }}-${{ hashFiles('frontend/**') }}
           restore-keys: |
-            frontend-build-
+            frontend-build-node${{ env.NODE_VERSION }}-
       - name: Set up Node
         if: steps.cache-build.outputs.cache-hit != 'true'
         uses: actions/setup-node@v7
         with:
-          node-version: 18
+          node-version: ${{ env.NODE_VERSION }}
       - name: Install packages
         if: steps.cache-build.outputs.cache-hit != 'true'
         run: npm ci
