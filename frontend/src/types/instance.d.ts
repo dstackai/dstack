@@ -29,7 +29,7 @@ declare interface IInstance {
     } | null;
     name: string;
     job_name: string | null;
-    project_name: string | null;
+    project_name: string;
     job_status: TJobStatus | null;
     hostname: string;
     status: TInstanceStatus;

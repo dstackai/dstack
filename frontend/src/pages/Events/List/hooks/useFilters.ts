@@ -242,7 +242,7 @@ export const useFilters = ({
     };
 
     const onChangePropertyFilterHandle = ({ tokens, operation }: PropertyFilterProps.Query) => {
-        let filteredTokens = [...tokens];
+        let filteredTokens: PropertyFilterProps.Query['tokens'] = tokens;
 
         onlyOneFilterGroupPrefixes.forEach((prefix) => {
             try {

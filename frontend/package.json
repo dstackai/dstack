@@ -15,6 +15,7 @@
     "build-sky": "cross-env NODE_ENV=production UI_VERSION=sky webpack build --config webpack.config.js",
     "build-factory": "cross-env NODE_ENV=production UI_VERSION=factory webpack build --config webpack.config.js",
     "build-enterprise": "cross-env NODE_ENV=production UI_VERSION=enterprise webpack build --config webpack.config.js",
+    "typecheck": "tsc --noEmit",
     "eslint": "eslint ./src --ext .js,.jsx,.ts,.tsx",
     "eslint-fix": "eslint ./src --ext .js,.jsx,.ts,.tsx --fix",
     "test": "jest",

@@ -94,3 +94,7 @@ declare module '*.module.sass' {
     const classes: { readonly [key: string]: string };
     export default classes;
 }
+
+interface Array<T> {
+    filter(predicate: BooleanConstructor): Exclude<T, false | 0 | '' | null | undefined>[];
+}

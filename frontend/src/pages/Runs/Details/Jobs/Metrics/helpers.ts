@@ -1,3 +1,5 @@
+import type { LineChartProps } from 'components';
+
 import { GByte, kByte, MByte } from './consts';
 
 export const formatTime = (date: Date) => {
@@ -40,17 +42,15 @@ export const getSeriesData = ({ metricItem, yValueFormater = (value) => value }:
 
 type GetChartPropsArgs = Pick<GetSeriesDataArgs, 'yValueFormater'> & {
     renderTitle: (index: number) => string;
-    type?: string;
-    valueFormatter?: (value: number) => void;
+    valueFormatter?: (value: number) => string;
     metricItems: IMetricsItem[];
-    customSeries?: unknown[];
+    customSeries?: LineChartProps<Date>['series'];
     yDomain?: number[];
 };
 
 export const getChartProps = ({
     metricItems,
     renderTitle,
-    type = 'line',
     valueFormatter,
     yValueFormater,
     customSeries = [],
@@ -58,7 +58,7 @@ export const getChartProps = ({
 }: GetChartPropsArgs) => {
     const series = metricItems.map((metricItem, index) => ({
         title: renderTitle(index),
-        type,
+        type: 'line' as const,
         valueFormatter,
         data: getSeriesData({ metricItem, yValueFormater }),
     }));
