@@ -1103,8 +1103,10 @@ def _patch_claude_command(monkeypatch, script):
     monkeypatch.setattr(
         ClaudePresetAgent,
         "build_command",
-        lambda self, spec, workspace, resume_session_id: [sys.executable, str(script)]
-        + (["--resume", resume_session_id] if resume_session_id else []),
+        lambda self, spec, workspace, resume_session_id: (
+            [sys.executable, str(script)]
+            + (["--resume", resume_session_id] if resume_session_id else [])
+        ),
     )
 
 

@@ -12,7 +12,6 @@ from xml.sax.saxutils import escape
 
 import yaml
 from material.plugins.blog.structure import View
-
 from mkdocs.structure.files import File
 
 mimetypes.add_type("text/plain", ".md")

@@ -58,8 +58,8 @@ class TestLoadPlugins:
         mock_module = MagicMock()
         setattr(mock_module, plugin_class.__name__, plugin_class)
         # if it's a built-in plugin, do the real import
-        mock_import_module.side_effect = (
-            lambda module_path: import_module(module_path)
+        mock_import_module.side_effect = lambda module_path: (
+            import_module(module_path)
             if module_path.startswith("dstack.plugins.builtin")
             else mock_module
         )
@@ -116,8 +116,8 @@ class TestLoadPlugins:
             if not plugin_module_path.startswith("dstack.plugins.builtin"):
                 setattr(mock_module, plugin_class.__name__, plugin_class)
 
-        mock_import_module.side_effect = (
-            lambda module_path: import_module(module_path)
+        mock_import_module.side_effect = lambda module_path: (
+            import_module(module_path)
             if module_path.startswith("dstack.plugins.builtin")
             else mock_module
         )
