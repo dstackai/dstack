@@ -106,7 +106,7 @@ export const CreateProjectWizard: React.FC = () => {
             return [];
         }
 
-        return backendBaseTypesData.map((b: TProjectBackend) => ({
+        return backendBaseTypesData.map((b) => ({
             label: b,
             value: b,
         }));
@@ -117,7 +117,7 @@ export const CreateProjectWizard: React.FC = () => {
             return [];
         }
 
-        return backendTypesData.map((b: TProjectBackend) => ({
+        return backendTypesData.map((b) => ({
             label: b,
             value: b,
         }));
@@ -256,7 +256,7 @@ export const CreateProjectWizard: React.FC = () => {
         if (backendType === 'gpu_marketplace') {
             setValue(
                 'backends',
-                backendBaseOptions.map((b: { value: string }) => b.value),
+                backendBaseOptions.map((b) => b.value),
             );
         } else {
             trigger(['backends']).catch(console.log);
@@ -429,7 +429,7 @@ export const CreateProjectWizard: React.FC = () => {
                                         loading={isBackendTypesLoading}
                                         items={backendOptions}
                                         cardDefinition={{
-                                            header: (item: { label: string }) => item.label,
+                                            header: (item) => item.label,
                                         }}
                                         cardsPerRow={[{ cards: 1 }, { minWidth: 400, cards: 2 }, { minWidth: 800, cards: 3 }]}
                                     />

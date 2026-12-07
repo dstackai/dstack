@@ -3,6 +3,7 @@ import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import reactStringReplace from 'react-string-replace';
 import OpenAI from 'openai';
+import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 
 import {
     Avatar,
@@ -99,7 +100,7 @@ export const ModelDetails: React.FC<{ model: IModelExtended }> = ({ model }) => 
     const [loading, setLoading] = useState<boolean>(false);
     const openai = useRef<OpenAI>();
     const textAreaRef = useRef<HTMLDivElement>(null);
-    const chatList = useRef<HTMLElement>();
+    const chatList = useRef<HTMLDivElement>(null);
     const [pushNotification] = useNotifications();
 
     // '...' stands for a reply that is on its way, while nothing of it has arrived yet
@@ -141,7 +142,7 @@ export const ModelDetails: React.FC<{ model: IModelExtended }> = ({ model }) => 
         return openai.current.chat.completions.create({
             model: model.name,
             // A reply's thinking isn't sent back to the model
-            messages: messages.map(({ role, content }) => ({ role, content })),
+            messages: messages.map(({ role, content }) => ({ role, content })) as ChatCompletionMessageParam[],
             stream: true,
             max_tokens: MAX_TOKENS,
         });

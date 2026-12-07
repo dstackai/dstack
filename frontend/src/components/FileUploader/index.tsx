@@ -19,10 +19,6 @@ export interface IProp {
     onFilesUploaded: (uploadedFiles: File[]) => void;
     onFileRemoved?: (fileIdx: number) => void;
     multiple?: boolean;
-    i18nStrings?: {
-        numberOfBytes: (n: number) => string;
-        lastModified: (d: Date) => string;
-    };
 }
 
 export const FileUploader = ({
@@ -37,7 +33,6 @@ export const FileUploader = ({
     onFilesUploaded,
     onFileRemoved,
     multiple = false,
-    i18nStrings,
     accept,
 }: IProp) => {
     return (
@@ -65,7 +60,7 @@ export const FileUploader = ({
                         onChange={() => {
                             const fileInput = document.getElementById(fileInputId);
 
-                            if (fileInput) onFilesUploaded(Array.from((fileInput as HTMLInputElement).files));
+                            if (fileInput) onFilesUploaded(Array.from((fileInput as HTMLInputElement).files ?? []));
                         }}
                     />
                     {text}
@@ -86,12 +81,12 @@ export const FileUploader = ({
                                             : undefined
                                     }
                                 >
-                                    <FileEntry file={file} showImage i18nStrings={i18nStrings} />
+                                    <FileEntry file={file} showImage />
                                 </Token>
                             </div>
                         ))
                     ) : (
-                        <FileEntry file={files[0]} i18nStrings={i18nStrings} />
+                        <FileEntry file={files[0]} />
                     ))}
             </Box>
         </>

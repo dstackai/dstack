@@ -14,7 +14,7 @@ type ResponseWithDataProp<DataItem> = { data: ListResponse<DataItem>; total_coun
 type LazyQueryResponse<DataItem> = ResponseWithDataProp<DataItem> | ListResponse<DataItem>;
 
 type UseInfinityParams<DataItem, Args extends InfinityListArgs> = {
-    useLazyQuery: UseLazyQuery<QueryDefinition<Args, any, any, LazyQueryResponse<DataItem>, any>>;
+    useLazyQuery: UseLazyQuery<QueryDefinition<Args, any, any, any, any>>;
     args: { limit?: number } & Args;
     getResponseItems?: (listItem: DataItem) => Partial<Args>;
     getPaginationParams: (listItem: DataItem) => Partial<Args>;
