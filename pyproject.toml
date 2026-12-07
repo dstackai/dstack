@@ -92,6 +92,8 @@ dstack-plugin-server = { path = "examples/plugins/example_plugin_server", editab
 [tool.ruff]
 target-version = "py311"
 line-length = 99
+# `ruff format` would otherwise reformat Python code blocks in Markdown files.
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "Q", "W", "PGH", "FLY", "S113", "PLR1722"]
@@ -170,7 +172,7 @@ allowlist_externals = ["pytest"]
 [dependency-groups]
 dev = [
     "pre-commit>=4.2.0",
-    "ruff==0.12.7",  # should match .pre-commit-config.yaml
+    "ruff==0.17.6",  # should match .pre-commit-config.yaml
     "ty==1.1.0",
     "pyinstrument>=5.0.0",
     {include-group = "test"},

@@ -931,8 +931,8 @@ class TestJobSubmittedWorker:
             backend_mock.TYPE = BackendType.AWS
             backend_mock.compute.return_value = compute_mock
             compute_mock.get_offers.return_value = [offer]
-            compute_mock.is_suitable_placement_group.side_effect = (
-                lambda placement_group, _: placement_group.name == selected_pg.name
+            compute_mock.is_suitable_placement_group.side_effect = lambda placement_group, _: (
+                placement_group.name == selected_pg.name
             )
             compute_mock.run_job.return_value = get_job_provisioning_data(
                 backend=BackendType.AWS,

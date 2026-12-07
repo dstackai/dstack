@@ -13,11 +13,11 @@ from typing import Annotated, Any, Dict, Literal, Optional, Type, Union, get_arg
 
 import mkdocs_gen_files
 import yaml
+from mkdocs.structure.files import File
 from pydantic import BaseModel, RootModel
 from pydantic_core import PydanticUndefined
 
 from dstack._internal.core.models.resources import Range
-from mkdocs.structure.files import File
 
 FILE_PATTERN = "docs/reference/**.md"
 logger = logging.getLogger("mkdocs.plugins.dstack.schema")
