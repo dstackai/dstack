@@ -53,6 +53,7 @@ build-backend = "hatchling.build"
 
 [project.scripts]
 dstack = "dstack._internal.cli.main:main"
+dstack-host-agent = "dstack._internal.host_agent.server:main"
 
 [tool.hatch.version]
 path = "src/dstack/version.py"

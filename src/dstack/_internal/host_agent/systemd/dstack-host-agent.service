@@ -1,0 +1,21 @@
+[Unit]
+Description=dstack-host-agent (Direct-Origin Caddy route manager)
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=30
+
+[Service]
+Type=simple
+User=root
+Restart=always
+RestartSec=5
+Environment=DSTACK_HOST_AGENT_LISTEN=127.0.0.1:7420
+Environment=DSTACK_HOST_AGENT_STATE_DIR=/var/lib/dstack-host-agent
+Environment=DSTACK_HOST_AGENT_CADDY_DIR=/etc/caddy
+# Optional: EnvironmentFile=/etc/dstack-host-agent.env
+ExecStart=/usr/bin/env python3 -m dstack._internal.host_agent
+WorkingDirectory=/var/lib/dstack-host-agent
+
+[Install]
+WantedBy=multi-user.target

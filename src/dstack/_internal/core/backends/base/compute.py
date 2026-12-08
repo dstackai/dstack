@@ -20,6 +20,7 @@ from gpuhunt import CPUArchitecture
 
 from dstack._internal import settings
 from dstack._internal.core.backends.base.models import JobConfiguration
+from dstack._internal.host_agent.install import get_host_agent_install_commands
 from dstack._internal.core.backends.base.offers import (
     OfferDiskFitter,
     OfferMatcher,
@@ -1144,6 +1145,10 @@ def get_shim_commands(
         pjrt_device=pjrt_device,
         bin_path=bin_path,
     )
+    # Direct-Origin: install host agent + Caddy layout when enabled for this server process.
+    if os.environ.get("DSTACK_DIRECT_ORIGINS_ENABLED") is not None:
+        commands += ['export "DSTACK_DIRECT_ORIGINS_ENABLED=1"']
+        commands += get_host_agent_install_commands()
     return commands
 
 

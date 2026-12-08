@@ -943,6 +943,43 @@ async def _apply_terminating_result(
         )
         await session.commit()
 
+    new_status = result.run_update_map.get("status")
+    if new_status is not None and isinstance(new_status, RunStatus) and new_status.is_finished():
+        await _sweep_direct_origins_on_run_stopped(context.run_model)
+
+
+async def _sweep_direct_origins_on_run_stopped(run_model: RunModel) -> None:
+    from dstack._internal.server import settings as server_settings
+    from dstack._internal.server.services.runs import get_run_spec
+
+    if not server_settings.DIRECT_ORIGINS_ENABLED:
+        return
+    try:
+        run_spec = get_run_spec(run_model)
+        configuration = run_spec.configuration
+        from dstack._internal.server.services.direct_endpoints.hooks import (
+            direct_endpoints_active,
+            on_run_stopped,
+        )
+
+        if not direct_endpoints_active(configuration):
+            return
+        async with get_session_ctx() as session:
+            project = await session.get(ProjectModel, run_model.project_id)
+            run = await session.get(RunModel, run_model.id)
+            if project is None or run is None:
+                return
+            await on_run_stopped(
+                session,
+                project=project,
+                run=run,
+                configuration=configuration,
+                reason="run_stopped",
+            )
+            await session.commit()
+    except Exception:
+        logger.exception("direct-origin sweep on run stop failed for %s", run_model.id)
+
 
 class _TerminatingRunJobUpdateRow(terminating.TerminatingRunJobUpdateMap, total=False):
     id: uuid.UUID

@@ -30,6 +30,7 @@ from dstack._internal.core.models.common import (
     validate_extra_ignore,
 )
 from dstack._internal.core.models.duration import Duration, parse_off_duration
+from dstack._internal.core.models.direct_endpoints import DirectEndpointConfig
 from dstack._internal.core.models.endpoints import EndpointConfig
 from dstack._internal.core.models.envs import Env
 from dstack._internal.core.models.files import FilePathMapping
@@ -1231,6 +1232,16 @@ class ServiceConfigurationParams(CoreModel):
             )
         ),
     ] = None
+    direct_endpoints: Annotated[
+        Optional[DirectEndpointConfig],
+        Field(
+            description=(
+                "Direct-Origin public URLs (exact Cloudflare DNS + host Caddy). "
+                "Requires DSTACK_DIRECT_ORIGINS_ENABLED and PostgreSQL. "
+                "Mutually exclusive with `endpoints`. Do not use native gateway data-plane."
+            )
+        ),
+    ] = None
 
     replicas: Annotated[
         Optional[Range[int]],
@@ -1553,6 +1564,23 @@ class ServiceConfigurationParams(CoreModel):
         router_groups = [g for g in groups if g.router is not None]
         if len(router_groups) > 1:
             raise ValueError("At most one replica group may specify `router`.")
+        return self
+
+    @model_validator(mode="after")
+    def validate_direct_endpoints_mutex(self) -> Self:
+        endpoints = getattr(self, "endpoints", None)
+        direct = getattr(self, "direct_endpoints", None)
+        endpoints_on = endpoints is not None and getattr(endpoints, "enabled", False)
+        direct_on = direct is not None and getattr(direct, "enabled", False)
+        if endpoints_on and direct_on:
+            raise ValueError(
+                "`endpoints` and `direct_endpoints` cannot both be enabled on the same service"
+            )
+        if direct_on and getattr(self, "gateway", None) is not False:
+            raise ValueError(
+                "`direct_endpoints.enabled` requires `gateway: false` "
+                "(native gateway is not the Direct-Origin data plane)"
+            )
         return self
 
 

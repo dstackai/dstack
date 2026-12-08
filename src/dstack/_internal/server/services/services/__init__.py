@@ -105,6 +105,19 @@ async def assign_service(
         service_spec = await allocate_for_service_submit(
             session, run_model, run_spec.configuration, service_spec
         )
+    if settings.DIRECT_ORIGINS_ENABLED:
+        from dstack._internal.server.services.direct_endpoints.hooks import (
+            allocate_for_service_submit as allocate_direct_for_service_submit,
+        )
+        from dstack._internal.server.services.direct_endpoints.hooks import (
+            direct_endpoints_active,
+        )
+
+        if direct_endpoints_active(run_spec.configuration):
+            # Direct-Origin owns the public URL; native gateway is not the data plane.
+            service_spec = await allocate_direct_for_service_submit(
+                session, run_model, run_spec.configuration, service_spec
+            )
     run_model.service_spec = service_spec.model_dump_json()
 
 

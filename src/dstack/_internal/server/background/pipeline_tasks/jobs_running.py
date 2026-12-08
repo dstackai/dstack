@@ -487,6 +487,7 @@ async def _process_running_job(context: _ProcessContext) -> _ProcessResult:
             )
         await _maybe_register_replica(context=context, result=result)
         await _maybe_bind_endpoint(context=context, result=result)
+        await _maybe_bind_direct_origin(context=context, result=result)
         await _check_gpu_utilization(context=context, result=result)
         _check_service_registration(context=context, result=result)
     elif _server_access_enabled(context) and context.job_model.status == JobStatus.RUNNING:
@@ -495,6 +496,7 @@ async def _process_running_job(context: _ProcessContext) -> _ProcessResult:
         await job_server_connections_pool.remove(context.job_model.id)
     if _get_result_status(context.job_model, result) == JobStatus.TERMINATING:
         await _maybe_release_endpoint(context=context, result=result)
+        await _maybe_release_direct_origin(context=context, result=result)
     return result
 
 
@@ -1204,6 +1206,166 @@ async def _maybe_release_endpoint(
     except Exception:
         logger.exception(
             "%s: endpoint release failed",
+            fmt(context.job_model),
+        )
+
+
+async def _maybe_bind_direct_origin(
+    context: _ProcessContext,
+    result: _ProcessResult,
+) -> None:
+    """Bind Direct-Origin: host route then DNS, then verify before ACTIVE."""
+    if not server_settings.DIRECT_ORIGINS_ENABLED:
+        return
+    if context.run.run_spec.configuration.type != "service":
+        return
+    if not result.job_update_map.get("registered"):
+        return
+    configuration = context.run.run_spec.configuration
+    assert isinstance(configuration, ServiceConfiguration)
+    from dstack._internal.server.services.direct_endpoints.activation import (
+        activate_bound_endpoint,
+        teardown_endpoint_infra,
+    )
+    from dstack._internal.server.services.direct_endpoints.hooks import (
+        direct_endpoints_active,
+        on_replica_ready,
+    )
+    from dstack._internal.server.services.direct_endpoints.target_discovery import (
+        resolve_direct_origin_target,
+    )
+    from dstack._internal.server.services.jobs import get_job_runtime_data
+
+    if not direct_endpoints_active(configuration):
+        return
+
+    jrd = get_job_runtime_data(context.job_model)
+    if "job_runtime_data" in result.job_update_map:
+        raw = result.job_update_map["job_runtime_data"]
+        if raw:
+            from dstack._internal.core.models.runs import JobRuntimeData
+
+            jrd = JobRuntimeData.model_validate_json(raw)
+    discovered = resolve_direct_origin_target(
+        configuration=configuration,
+        jpd=context.job_provisioning_data,
+        jrd=jrd,
+    )
+    if discovered is None:
+        logger.debug("%s: direct-origin target not ready yet", fmt(context.job_model))
+        return
+    private_http_target, machine_id, origin_ip = discovered
+
+    try:
+        async with get_session_ctx() as session:
+            project = await session.get(ProjectModel, context.job_model.project_id)
+            run = await session.get(RunModel, context.run_model.id)
+            job = await session.get(JobModel, context.job_model.id)
+            if project is None or run is None or job is None:
+                return
+            ep = await on_replica_ready(
+                session,
+                project=project,
+                run=run,
+                job=job,
+                configuration=configuration,
+                private_http_target=private_http_target,
+                machine_id=machine_id,
+                origin_ip=origin_ip,
+            )
+            await session.commit()
+            if ep is None:
+                return
+            # Network I/O after commit of bind
+            endpoint_id = ep.id
+            project_id = project.id
+
+        async with get_session_ctx() as session:
+            project = await session.get(ProjectModel, project_id)
+            if project is None:
+                return
+            await activate_bound_endpoint(session, project, endpoint_id)
+            await session.commit()
+    except Exception:
+        logger.exception(
+            "%s: direct-origin bind/activate failed",
+            fmt(context.job_model),
+        )
+        _ = teardown_endpoint_infra  # available for recovery path
+
+
+async def _maybe_release_direct_origin(
+    context: _ProcessContext,
+    result: _ProcessResult,
+) -> None:
+    if not server_settings.DIRECT_ORIGINS_ENABLED:
+        return
+    if context.run.run_spec.configuration.type != "service":
+        return
+    configuration = context.run.run_spec.configuration
+    assert isinstance(configuration, ServiceConfiguration)
+    from dstack._internal.server.models import DirectEndpointDnsModel, DirectEndpointModel
+    from dstack._internal.server.services.direct_endpoints.activation import teardown_endpoint_infra
+    from dstack._internal.server.services.direct_endpoints.hooks import (
+        direct_endpoints_active,
+        on_replica_stopped,
+    )
+    from dstack._internal.server.services.direct_endpoints.lifecycle import finalize_quarantine
+    from sqlalchemy import select
+
+    if not direct_endpoints_active(configuration):
+        return
+    try:
+        teardown_jobs = []
+        async with get_session_ctx() as session:
+            project = await session.get(ProjectModel, context.job_model.project_id)
+            run = await session.get(RunModel, context.run_model.id)
+            job = await session.get(JobModel, context.job_model.id)
+            if project is None or run is None or job is None:
+                return
+            await on_replica_stopped(
+                session,
+                project=project,
+                run=run,
+                job=job,
+                configuration=configuration,
+                reason="job_terminating",
+            )
+            result_eps = await session.execute(
+                select(DirectEndpointModel).where(
+                    DirectEndpointModel.project_id == project.id,
+                    DirectEndpointModel.owner_job_id == job.id,
+                    DirectEndpointModel.state.in_(["draining", "releasing"]),
+                )
+            )
+            for ep in result_eps.scalars().all():
+                dns = await session.get(DirectEndpointDnsModel, ep.id)
+                teardown_jobs.append(
+                    {
+                        "endpoint_id": ep.id,
+                        "hostname": ep.hostname,
+                        "generation": ep.generation,
+                        "route_revision": ep.route_revision,
+                        "record_id": dns.cloudflare_record_id if dns else None,
+                    }
+                )
+            await session.commit()
+
+        for job_info in teardown_jobs:
+            await teardown_endpoint_infra(
+                hostname=job_info["hostname"],
+                origin_record_id=job_info["record_id"],
+                generation=job_info["generation"],
+                route_revision=job_info["route_revision"],
+            )
+            async with get_session_ctx() as session:
+                ep = await session.get(DirectEndpointModel, job_info["endpoint_id"])
+                if ep is not None:
+                    finalize_quarantine(ep)
+                    await session.commit()
+    except Exception:
+        logger.exception(
+            "%s: direct-origin release failed",
             fmt(context.job_model),
         )
 

@@ -2,6 +2,9 @@ import asyncio
 
 from dstack._internal.core.models.backends.orphans import OrphanCleanupMode
 from dstack._internal.server import settings
+from dstack._internal.server.background.pipeline_tasks import (
+    direct_origin as direct_origin_pipelines,
+)
 from dstack._internal.server.background.pipeline_tasks.base import Pipeline
 from dstack._internal.server.background.pipeline_tasks.compute_groups import ComputeGroupPipeline
 from dstack._internal.server.background.pipeline_tasks.fleets import FleetPipeline
@@ -29,6 +32,9 @@ from dstack._internal.server.background.pipeline_tasks.volumes import VolumePipe
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+# Ensure Direct-Origin pipeline names are importable from this package.
+_ = direct_origin_pipelines
 
 
 class PipelineManager:

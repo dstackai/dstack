@@ -4,6 +4,12 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from dstack._internal.core.models.backends.orphans import OrphanCleanupMode
 from dstack._internal.server import settings
+from dstack._internal.server.background.scheduled_tasks.direct_endpoints import (
+    process_direct_origin_health,
+    process_direct_origin_health_retention,
+    process_direct_origin_reconcile,
+    process_direct_origin_recovery,
+)
 from dstack._internal.server.background.scheduled_tasks.endpoints import process_endpoint_routes
 from dstack._internal.server.background.scheduled_tasks.events import delete_events
 from dstack._internal.server.background.scheduled_tasks.gateways import (
@@ -74,6 +80,30 @@ def start_scheduled_tasks() -> AsyncIOScheduler:
     if settings.ENDPOINTS_ENABLED:
         _scheduler.add_job(
             process_endpoint_routes, IntervalTrigger(seconds=5, jitter=1), max_instances=1
+        )
+    if settings.DIRECT_ORIGINS_ENABLED:
+        # DirectOriginHealthPipeline / ReconcilePipeline / RecoveryPipeline (P0 scheduled ticks)
+        _scheduler.add_job(
+            process_direct_origin_health,
+            IntervalTrigger(
+                seconds=settings.DIRECT_ORIGIN_HEALTH_LOCAL_INTERVAL_SECONDS, jitter=2
+            ),
+            max_instances=1,
+        )
+        _scheduler.add_job(
+            process_direct_origin_reconcile,
+            IntervalTrigger(seconds=15, jitter=2),
+            max_instances=1,
+        )
+        _scheduler.add_job(
+            process_direct_origin_recovery,
+            IntervalTrigger(seconds=30, jitter=2),
+            max_instances=1,
+        )
+        _scheduler.add_job(
+            process_direct_origin_health_retention,
+            IntervalTrigger(hours=6),
+            max_instances=1,
         )
     _scheduler.start()
     return _scheduler

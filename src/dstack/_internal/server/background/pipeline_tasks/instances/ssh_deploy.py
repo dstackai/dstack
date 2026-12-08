@@ -292,6 +292,22 @@ def _deploy_instance(
             dev=settings.DSTACK_VERSION is None,
         )
 
+        # Direct-Origin host agent (Caddy routes) alongside shim when enabled
+        try:
+            from dstack._internal.server import settings as server_settings
+            from dstack._internal.server.services.direct_endpoints.host_agent_bootstrap import (
+                run_host_agent_as_systemd_service,
+            )
+
+            if server_settings.DIRECT_ORIGINS_ENABLED:
+                run_host_agent_as_systemd_service(client)
+                logger.debug("dstack-host-agent systemd service installed")
+        except Exception:
+            logger.exception(
+                "Failed installing dstack-host-agent on %s (continuing shim deploy)",
+                remote_details.host,
+            )
+
         # Get host info
         host_info = get_host_info(client, dstack_working_dir)
         logger.debug("Received a host_info %s", host_info)

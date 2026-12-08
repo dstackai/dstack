@@ -1,0 +1,32 @@
+# Laptop POC Postgres for Direct-Origin (no SQLite).
+# Usage:
+#   docker compose -f docker-compose.direct-origin-dev.yml up -d
+# Then in dstack/.env:
+#   DSTACK_DATABASE_URL=postgresql+asyncpg://dstack:dstack@127.0.0.1:5432/dstack
+#   DSTACK_DIRECT_ORIGINS_ENABLED=1
+#   DSTACK_DIRECT_ORIGIN_DOMAIN=winsli.com
+#
+# Port 5432 is published for local tools / ssh -L tunnels.
+
+name: dstack-direct-origin-dev
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${DSTACK_POSTGRES_USER:-dstack}
+      POSTGRES_PASSWORD: ${DSTACK_POSTGRES_PASSWORD:-dstack}
+      POSTGRES_DB: ${DSTACK_POSTGRES_DB:-dstack}
+    volumes:
+      - direct-origin-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  direct-origin-postgres-data:
