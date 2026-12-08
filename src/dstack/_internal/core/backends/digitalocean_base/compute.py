@@ -18,14 +18,13 @@ from dstack._internal.core.backends.base.compute import (
 from dstack._internal.core.backends.base.offers import get_catalog_offers
 from dstack._internal.core.backends.digitalocean_base.api_client import DigitalOceanAPIClient
 from dstack._internal.core.backends.digitalocean_base.models import BaseDigitalOceanConfig
-from dstack._internal.core.errors import BackendError, NotYetTerminated
+from dstack._internal.core.errors import BackendError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import (
     ListedResourceGroup,
     OwnerType,
     ResourceListing,
 )
-from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
 from dstack._internal.core.models.instances import (
     InstanceAvailability,
     InstanceConfiguration,
@@ -40,7 +39,9 @@ logger = get_logger(__name__)
 
 MAX_INSTANCE_NAME_LEN = 60
 
-# DigitalOcean tags are plain names, so the tag is `<key>:<provider_ref>`
+# DigitalOcean tags are plain names, so the tag is `<key>:<provider_ref>`. Tags are never deleted:
+# a `provider_ref` can be shared by several droplets (e.g. retries after a failed create), and
+# deleting a tag untags every droplet that carries it.
 PROVIDER_REF_TAG_PREFIX = "dstack_provider_ref:"
 
 
@@ -152,9 +153,7 @@ class BaseDigitalOceanCompute(
             ssh_port=22,
             dockerized=True,
             ssh_proxy=None,
-            backend_data=DigitalOceanInstanceBackendData(
-                provider_ref_tag=tags[0] if tags else None
-            ).model_dump_json(),
+            backend_data=None,
         )
 
     def update_provisioning_data(
@@ -173,8 +172,7 @@ class BaseDigitalOceanCompute(
     def terminate_instance(
         self, instance_id: str, region: str, backend_data: Optional[str] = None
     ):
-        backend_data_parsed = DigitalOceanInstanceBackendData.load(backend_data)
-        _delete_droplet_and_tag(self.api_client, instance_id, backend_data_parsed.provider_ref_tag)
+        self.api_client.delete_droplet(instance_id)
 
     def list_resource_groups(self) -> ResourceListing:
         resource_groups = []
@@ -199,9 +197,7 @@ class BaseDigitalOceanCompute(
     def delete_resource_group(self, group: ListedResourceGroup) -> None:
         if group.primary_id is None:
             return
-        _delete_droplet_and_tag(
-            self.api_client, group.primary_id, _get_provider_ref_tag(group.provider_ref)
-        )
+        self.api_client.delete_droplet(group.primary_id)
 
     def _get_image_for_instance(self, instance_offer: InstanceOfferWithAvailability) -> _Image:
         if not instance_offer.instance.resources.gpus:
@@ -229,17 +225,6 @@ class BaseDigitalOceanCompute(
                 return _Image("gpu-h100x1-base", ships_docker=True)
 
 
-class DigitalOceanInstanceBackendData(CoreModel):
-    provider_ref_tag: Optional[str] = None
-    """The tag that carries `provider_ref`. Deleted after the droplet."""
-
-    @classmethod
-    def load(cls, raw: Optional[str]) -> "DigitalOceanInstanceBackendData":
-        if raw is None:
-            return cls()
-        return validate_json_extra_ignore(cls, raw)
-
-
 def _get_provider_ref_tag(provider_ref: str) -> str:
     return f"{PROVIDER_REF_TAG_PREFIX}{provider_ref}"
 
@@ -263,17 +248,3 @@ def _parse_droplet_created_at(droplet: Dict[str, Any]) -> Optional[datetime]:
             "Failed to parse created_at %r of droplet %s", droplet.get("created_at"), droplet["id"]
         )
         return None
-
-
-def _delete_droplet_and_tag(
-    api_client: DigitalOceanAPIClient, droplet_id: str, tag: Optional[str]
-) -> None:
-    # Deleting a tag untags the resources that still carry it, so the tag is deleted only
-    # after the droplet is gone. Otherwise a droplet whose deletion fails could lose its
-    # provider_ref and never be cleaned up.
-    if api_client.delete_droplet(droplet_id):
-        if tag is not None:
-            raise NotYetTerminated("Waiting for the droplet to be deleted to delete its tag")
-        return
-    if tag is not None:
-        api_client.delete_tag(tag)

@@ -5,11 +5,7 @@ from unittest.mock import Mock, patch
 import gpuhunt
 import pytest
 
-from dstack._internal.core.backends.digitalocean_base.compute import (
-    BaseDigitalOceanCompute,
-    DigitalOceanInstanceBackendData,
-)
-from dstack._internal.core.errors import NotYetTerminated
+from dstack._internal.core.backends.digitalocean_base.compute import BaseDigitalOceanCompute
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
 from dstack._internal.core.models.instances import (
@@ -98,18 +94,16 @@ def _create_instance(compute, provider_ref: Optional[str]):
 
 class TestCreateInstance:
     def test_tags_droplet_with_provider_ref(self, compute):
-        jpd = _create_instance(compute, "abcdef123456")
+        _create_instance(compute, "abcdef123456")
 
         droplet_config = compute.api_client.create_droplet.call_args.args[0]
         assert droplet_config["tags"] == [TAG]
-        assert DigitalOceanInstanceBackendData.load(jpd.backend_data).provider_ref_tag == TAG
 
     def test_no_provider_ref(self, compute):
-        jpd = _create_instance(compute, None)
+        _create_instance(compute, None)
 
         droplet_config = compute.api_client.create_droplet.call_args.args[0]
         assert droplet_config["tags"] == []
-        assert DigitalOceanInstanceBackendData.load(jpd.backend_data).provider_ref_tag is None
 
 
 def _droplet(droplet_id: int, tags: list[str]) -> dict:
@@ -161,35 +155,6 @@ class TestListResourceGroups:
         assert group.created_at is None
 
 
-class TestTerminateInstance:
-    def _backend_data(self) -> str:
-        return DigitalOceanInstanceBackendData(provider_ref_tag=TAG).model_dump_json()
-
-    def test_keeps_tag_until_droplet_is_gone(self, compute):
-        compute.api_client.delete_droplet.return_value = True
-
-        with pytest.raises(NotYetTerminated):
-            compute.terminate_instance("42", "atl1", self._backend_data())
-
-        compute.api_client.delete_droplet.assert_called_once_with("42")
-        compute.api_client.delete_tag.assert_not_called()
-
-    def test_deletes_tag_after_droplet_is_gone(self, compute):
-        compute.api_client.delete_droplet.return_value = False
-
-        compute.terminate_instance("42", "atl1", self._backend_data())
-
-        compute.api_client.delete_tag.assert_called_once_with(TAG)
-
-    def test_instance_without_tag(self, compute):
-        compute.api_client.delete_droplet.return_value = True
-
-        compute.terminate_instance("42", "atl1", None)
-
-        compute.api_client.delete_droplet.assert_called_once_with("42")
-        compute.api_client.delete_tag.assert_not_called()
-
-
 class TestDeleteResourceGroup:
     def _group(self, primary_id: Optional[str]) -> ListedResourceGroup:
         return ListedResourceGroup(
@@ -203,21 +168,11 @@ class TestDeleteResourceGroup:
             backend_data=None,
         )
 
-    def test_deletes_droplet_first(self, compute):
-        compute.api_client.delete_droplet.return_value = True
-
-        with pytest.raises(NotYetTerminated):
-            compute.delete_resource_group(self._group("42"))
-
-        compute.api_client.delete_droplet.assert_called_once_with("42")
-        compute.api_client.delete_tag.assert_not_called()
-
-    def test_deletes_tag_after_droplet_is_gone(self, compute):
-        compute.api_client.delete_droplet.return_value = False
-
+    def test_deletes_droplet_and_keeps_tag(self, compute):
         compute.delete_resource_group(self._group("42"))
 
-        compute.api_client.delete_tag.assert_called_once_with(TAG)
+        compute.api_client.delete_droplet.assert_called_once_with("42")
+        assert not compute.api_client.delete_tag.called
 
     def test_no_droplet(self, compute):
         compute.delete_resource_group(self._group(None))

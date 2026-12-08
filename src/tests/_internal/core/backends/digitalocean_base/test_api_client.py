@@ -1,3 +1,5 @@
+from typing import Optional
+
 import httpx2
 import pytest
 
@@ -16,9 +18,12 @@ def _client() -> DigitalOceanAPIClient:
     return DigitalOceanAPIClient("key", API_URL)
 
 
-def _page(droplet_ids: list[int], has_next: bool) -> dict:
+def _page(droplet_ids: list[int], has_next: bool, total: Optional[int] = None) -> dict:
     pages = {"next": f"{DROPLETS_URL}?page=2"} if has_next else {}
-    return {"droplets": [{"id": i} for i in droplet_ids], "links": {"pages": pages}}
+    page = {"droplets": [{"id": i} for i in droplet_ids], "links": {"pages": pages}}
+    if total is not None:
+        page["meta"] = {"total": total}
+    return page
 
 
 class TestDigitalOceanAPIClientListDroplets:
@@ -26,9 +31,9 @@ class TestDigitalOceanAPIClientListDroplets:
         http_mock.get(
             DROPLETS_URL,
             [
-                {"json": _page([1, 2], has_next=True)},
-                {"json": _page([3], has_next=False)},
-                {"json": _page([4], has_next=False)},
+                {"json": _page([1, 2], has_next=True, total=3)},
+                {"json": _page([3], has_next=False, total=3)},
+                {"json": _page([4], has_next=False, total=1)},
             ],
         )
 
@@ -40,6 +45,23 @@ class TestDigitalOceanAPIClientListDroplets:
             {"per_page": ["200"], "page": ["2"]},
             {"per_page": ["200"], "type": ["gpus"], "page": ["1"]},
         ]
+
+    def test_deduplicates_droplets_listed_by_both_types(self, http_mock: HTTPMock):
+        http_mock.get(DROPLETS_URL, json=_page([1], has_next=False, total=1))
+
+        assert [droplet["id"] for droplet in _client().list_droplets()] == [1]
+
+    def test_raises_if_droplets_change_while_listing(self, http_mock: HTTPMock):
+        http_mock.get(
+            DROPLETS_URL,
+            [
+                {"json": _page([1, 2], has_next=True, total=4)},
+                {"json": _page([4], has_next=False, total=3)},
+            ],
+        )
+
+        with pytest.raises(ComputeError):
+            _client().list_droplets()
 
     def test_raises_on_body_without_droplets(self, http_mock: HTTPMock):
         http_mock.get(DROPLETS_URL, json={"id": "unauthorized"})
@@ -60,29 +82,3 @@ class TestDigitalOceanAPIClientListDroplets:
             _client().list_droplets()
 
         assert len(http_mock.request_history) == LIST_DROPLETS_MAX_PAGES
-
-
-class TestDigitalOceanAPIClientDeleteDroplet:
-    def test_returns_true_if_deletion_requested(self, http_mock: HTTPMock):
-        http_mock.delete(f"{DROPLETS_URL}/42", status_code=204)
-
-        assert _client().delete_droplet("42")
-
-    def test_returns_false_if_droplet_not_found(self, http_mock: HTTPMock):
-        http_mock.delete(f"{DROPLETS_URL}/42", status_code=404)
-
-        assert not _client().delete_droplet("42")
-
-
-class TestDigitalOceanAPIClientDeleteTag:
-    def test_deletes_tag(self, http_mock: HTTPMock):
-        http_mock.delete(f"{API_URL}/v2/tags/dstack_provider_ref:abcdef123456", status_code=204)
-
-        _client().delete_tag("dstack_provider_ref:abcdef123456")
-
-        assert http_mock.request_history[0].method == "DELETE"
-
-    def test_ignores_missing_tag(self, http_mock: HTTPMock):
-        http_mock.delete(f"{API_URL}/v2/tags/dstack_provider_ref:abcdef123456", status_code=404)
-
-        _client().delete_tag("dstack_provider_ref:abcdef123456")

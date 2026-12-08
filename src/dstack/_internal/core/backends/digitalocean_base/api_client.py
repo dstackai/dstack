@@ -92,32 +92,20 @@ class DigitalOceanAPIClient:
         GPU droplets only with `type=gpus`, so both are listed. Raises instead of returning
         a partial listing.
         """
-        droplets = self._list_droplets_of_type(None)
-        droplets.extend(self._list_droplets_of_type("gpus"))
-        return droplets
+        droplets = self._list_droplets_of_type(None) + self._list_droplets_of_type("gpus")
+        # Deduplicated in case an API ignores `type`
+        return list({droplet["id"]: droplet for droplet in droplets}.values())
 
-    def delete_droplet(self, droplet_id: str) -> bool:
-        """
-        Requests the droplet deletion. Returns `False` if the droplet does not exist.
-        """
+    def delete_droplet(self, droplet_id: str) -> None:
         response = self._make_request("DELETE", f"/v2/droplets/{droplet_id}")
         if response.status_code == 404:
             logger.debug("DigitalOcean droplet %s not found", droplet_id)
-            return False
-        response.raise_for_status()
-        return True
-
-    def delete_tag(self, name: str) -> None:
-        """
-        Deletes the tag. Deleting a tag also untags the resources that still carry it.
-        """
-        response = self._make_request("DELETE", f"/v2/tags/{name}")
-        if response.status_code == 404:
             return
         response.raise_for_status()
 
     def _list_droplets_of_type(self, droplet_type: Optional[str]) -> List[Dict[str, Any]]:
         droplets = []
+        totals = set()
         params: Dict[str, Any] = {"per_page": LIST_DROPLETS_PAGE_LIMIT}
         if droplet_type is not None:
             params["type"] = droplet_type
@@ -129,7 +117,11 @@ class DigitalOceanAPIClient:
             if not isinstance(response_json.get("droplets"), list):
                 raise ComputeError(f"Unexpected DigitalOcean droplets listing: {response.text}")
             droplets.extend(response_json["droplets"])
+            totals.add(response_json.get("meta", {}).get("total"))
             if not response_json.get("links", {}).get("pages", {}).get("next"):
+                # Page-number paging skips droplets if droplets are deleted between pages
+                if None not in totals and totals != {len(droplets)}:
+                    raise ComputeError("DigitalOcean droplets changed while listing")
                 return droplets
         raise ComputeError(
             f"DigitalOcean droplets listing exceeded {LIST_DROPLETS_MAX_PAGES} pages"

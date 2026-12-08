@@ -964,6 +964,7 @@ projects:
     * `regions` - read
     * `sizes` - read
     * `ssh_key` - create, read, update, delete
+    * `tag` - create, read
 
 
 ### Digital Ocean
@@ -998,6 +999,7 @@ projects:
     * `regions` - read
     * `sizes` - read
     * `ssh_key` - create, read, update,delete
+    * `tag` - create, read
 
 ### Hot Aisle
 
