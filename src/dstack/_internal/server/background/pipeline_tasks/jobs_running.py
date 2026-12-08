@@ -1219,10 +1219,14 @@ async def _maybe_bind_direct_origin(
         return
     if context.run.run_spec.configuration.type != "service":
         return
-    if not result.job_update_map.get("registered"):
+    newly_registered = bool(result.job_update_map.get("registered"))
+    already_registered = bool(context.job_model.registered)
+    if not newly_registered and not already_registered:
         return
     configuration = context.run.run_spec.configuration
     assert isinstance(configuration, ServiceConfiguration)
+    from dstack._internal.core.models.direct_endpoints import DirectEndpointState
+    from dstack._internal.server.models import DirectEndpointModel
     from dstack._internal.server.services.direct_endpoints.activation import (
         activate_bound_endpoint,
         teardown_endpoint_infra,
@@ -1235,9 +1239,36 @@ async def _maybe_bind_direct_origin(
         resolve_direct_origin_target,
     )
     from dstack._internal.server.services.jobs import get_job_runtime_data
+    from sqlalchemy import select
 
     if not direct_endpoints_active(configuration):
         return
+
+    # Skip if this job already has an ACTIVE/VERIFYING Direct-Origin endpoint.
+    async with get_session_ctx() as session:
+        existing = await session.execute(
+            select(DirectEndpointModel.id).where(
+                DirectEndpointModel.owner_job_id == context.job_model.id,
+                DirectEndpointModel.state.in_(
+                    [
+                        DirectEndpointState.ACTIVE.value,
+                        DirectEndpointState.VERIFYING.value,
+                        DirectEndpointState.BINDING.value,
+                    ]
+                ),
+            )
+        )
+        if existing.scalar_one_or_none() is not None and not newly_registered:
+            # Still allow activate retry for BINDING/VERIFYING below via reconcile.
+            pass
+        active_only = await session.execute(
+            select(DirectEndpointModel.id).where(
+                DirectEndpointModel.owner_job_id == context.job_model.id,
+                DirectEndpointModel.state == DirectEndpointState.ACTIVE.value,
+            )
+        )
+        if active_only.scalar_one_or_none() is not None:
+            return
 
     jrd = get_job_runtime_data(context.job_model)
     if "job_runtime_data" in result.job_update_map:

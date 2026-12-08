@@ -128,7 +128,7 @@ async def bind_direct_endpoint(
     if ep.generation != expected_generation:
         raise DirectGenerationMismatch()
 
-    # Ensure machine inventory row exists
+    # Ensure machine inventory row exists BEFORE setting endpoint.machine_id FK.
     machine = await session.get(DirectOriginMachineModel, machine_id)
     if machine is None:
         machine = DirectOriginMachineModel(
@@ -140,10 +140,12 @@ async def bind_direct_endpoint(
             capabilities_json="{}",
         )
         session.add(machine)
+        await session.flush()  # insert parent before FK update on direct_endpoints
     else:
         machine.public_ipv4 = origin_ip or machine.public_ipv4
         machine.direct_origin_capable = True
         machine.updated_at = get_current_datetime()
+        await session.flush()
 
     ep.state = DirectEndpointState.BINDING.value
     ep.machine_id = machine_id

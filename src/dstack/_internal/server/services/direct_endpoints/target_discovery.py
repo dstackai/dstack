@@ -37,6 +37,12 @@ def resolve_direct_origin_target(
             host_port = int(mapped)
 
     private_target = f"127.0.0.1:{host_port}"
-    machine_id = jpd.instance_id
+    # SSH fleets historically store a placeholder instance_id="instance_id".
+    # Prefer a stable host identity for Direct-Origin machine inventory.
+    raw_id = (jpd.instance_id or "").strip()
+    if not raw_id or raw_id == "instance_id":
+        machine_id = f"host-{jpd.hostname}" if jpd.hostname else "host-unknown"
+    else:
+        machine_id = raw_id
     origin_ip = jpd.hostname
     return private_target, machine_id, origin_ip

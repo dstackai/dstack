@@ -14,6 +14,14 @@ DEFAULT_STATE_DIR = Path(os.environ.get("DSTACK_HOST_AGENT_STATE_DIR", "/var/lib
 DEFAULT_CADDY_DIR = Path(os.environ.get("DSTACK_HOST_AGENT_CADDY_DIR", "/etc/caddy"))
 DEFAULT_LISTEN = os.environ.get("DSTACK_HOST_AGENT_LISTEN", "127.0.0.1:7420")
 DEFAULT_TOKEN = os.environ.get("DSTACK_HOST_AGENT_TOKEN") or ""
+DEFAULT_CADDYFILE_HEADER = (
+    "# Managed by dstack-host-agent\n"
+    "{\n"
+    "\tadmin 127.0.0.1:2019\n"
+    "\tauto_https disable_redirects\n"
+    "}\n"
+    "import endpoints/*.caddy\n"
+)
 
 
 class RouteStateStore:

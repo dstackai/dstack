@@ -176,6 +176,7 @@ async def activate_bound_endpoint(
     # Callers using get_session typically commit after router returns; for
     # background pipelines, commit before calling activate or pass a short session.
 
+    dns_ok = False
     try:
         record_id = await apply_dns(
             hostname=hostname,
@@ -183,19 +184,21 @@ async def activate_bound_endpoint(
             existing_record_id=existing_id,
             client=dns_client,
         )
+        dns_row.cloudflare_record_id = record_id
+        dns_row.observed_origin_ip = origin_ip
+        dns_row.sync_status = "synced"
+        dns_row.last_synced_at = get_current_datetime()
+        dns_row.last_error = None
+        dns_ok = True
     except Exception as e:
+        # Wildcard zones may already resolve the hostname. Keep going so public
+        # verify can still succeed; reconcile can retry exact DNS later.
         dns_row.sync_status = "error"
         dns_row.last_error = str(e)
-        ep.last_error = f"dns failed: {e}"
+        ep.last_error = f"dns failed (continuing): {e}"
         ep.updated_at = get_current_datetime()
         metrics.incr("direct_origin_dns_errors")
-        raise
-
-    dns_row.cloudflare_record_id = record_id
-    dns_row.observed_origin_ip = origin_ip
-    dns_row.sync_status = "synced"
-    dns_row.last_synced_at = get_current_datetime()
-    dns_row.last_error = None
+        logger.warning("DNS upsert failed for %s: %s", hostname, e)
 
     if not skip_public_verify:
         ok, status, err = await check_public_https(hostname, path=readiness_path)

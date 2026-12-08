@@ -30,16 +30,25 @@ class CaddyRouteManager:
 
     def ensure_layout(self) -> None:
         self.endpoints_dir.mkdir(parents=True, exist_ok=True)
-        (self.caddy_dir / "certs").mkdir(parents=True, exist_ok=True)
+        certs = self.caddy_dir / "certs"
+        certs.mkdir(parents=True, exist_ok=True)
+        # Packaged Caddy runs as user `caddy`; keep certs group-readable.
+        try:
+            os.chmod(certs, 0o755)
+            for p in certs.glob("origin.*"):
+                if p.suffix == ".key":
+                    os.chmod(p, 0o640)
+                else:
+                    os.chmod(p, 0o644)
+        except OSError:
+            pass
+        from dstack._internal.host_agent.state import DEFAULT_CADDYFILE_HEADER
+
         if not self.caddyfile.exists():
-            self.caddyfile.write_text(
-                "# Managed by dstack-host-agent\n"
-                "{\n"
-                "\tadmin 127.0.0.1:2019\n"
-                "}\n"
-                "import endpoints/*.caddy\n",
-                encoding="utf-8",
-            )
+            self.caddyfile.write_text(DEFAULT_CADDYFILE_HEADER, encoding="utf-8")
+        elif "auto_https disable_redirects" not in self.caddyfile.read_text(encoding="utf-8"):
+            # Upgrade older layouts so host-network :80 workloads do not collide.
+            self.caddyfile.write_text(DEFAULT_CADDYFILE_HEADER, encoding="utf-8")
 
     def apply_all(self) -> None:
         """Re-render all routes from disk state (agent boot)."""
@@ -86,8 +95,10 @@ class CaddyRouteManager:
             target = f"http://{target}"
         cert = entry.get("tls_cert_path", "/etc/caddy/certs/origin.pem")
         key = entry.get("tls_key_path", "/etc/caddy/certs/origin.key")
+        # Use https:// site address so Caddy does not also bind :80
+        # (host-network workloads often already own :80).
         body = (
-            f"{hostname} {{\n"
+            f"https://{hostname} {{\n"
             f"\ttls {cert} {key}\n"
             f"\treverse_proxy {target}\n"
             f"}}\n"
