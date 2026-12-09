@@ -158,7 +158,7 @@ class TestGetImageIdAndUsername:
             [
                 True,
                 "Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) *",
-                "898082745236",
+                "amazon",
             ],
         ],
     )
