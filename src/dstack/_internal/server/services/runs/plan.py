@@ -326,25 +326,27 @@ async def select_run_candidate_fleet_models_with_filters(
     res = await session.execute(stmt)
     fleet_models_with_instances = list(res.unique().scalars().all())
     fleet_models_with_instances_ids = [f.id for f in fleet_models_with_instances]
+    has_matching_instances = (
+        select(InstanceModel.id)
+        .where(
+            InstanceModel.fleet_id == FleetModel.id,
+            *instance_filters,
+        )
+        .exists()
+    )
     res = await session.execute(
         select(FleetModel)
         .join(FleetModel.project)  # can be referenced by fleet_filters
-        .outerjoin(FleetModel.instances)
         .where(
             *fleet_filters,
             FleetModel.id.not_in(fleet_models_with_instances_ids),
-        )
-        .where(
-            or_(
-                InstanceModel.id.is_(None),
-                not_(and_(*instance_filters)),
-            )
+            not_(has_matching_instances),
         )
         .options(raiseload(FleetModel.instances))
         .options(contains_eager(FleetModel.project).selectinload(ProjectModel.backends))
         .execution_options(populate_existing=True)
     )
-    fleet_models_without_instances = list(res.unique().scalars().all())
+    fleet_models_without_instances = list(res.scalars().all())
     for fleet_model in fleet_models_without_instances:
         # No instances match the filters, consistent with contains_eager() in the first query
         set_committed_value(fleet_model, "instances", [])
