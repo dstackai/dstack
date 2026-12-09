@@ -432,6 +432,11 @@
             "provider_name": "Provider",
             "status": "Status",
             "probe": "Probes",
+            "image_pull_progress": {
+                "extracted": "{{value}} {{unit}} extracted",
+                "downloaded": "{{value}} {{unit}} downloaded",
+                "total": "{{value}} {{unit}} total"
+            },
             "submitted_at": "Submitted",
             "finished_at": "Finished",
             "metrics": {

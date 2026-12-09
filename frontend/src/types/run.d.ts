@@ -297,6 +297,15 @@ declare interface IJobRuntimeData {
     username?: string | null;
 }
 
+declare interface IImagePullProgress {
+    downloaded_bytes: number;
+    extracted_bytes: number;
+    // Excludes layers that were cached on the instance before the pull
+    total_bytes: number;
+    // If false, total_bytes is a lower estimate
+    is_total_bytes_final: boolean;
+}
+
 declare interface IJobSubmission {
     id: string;
     job_provisioning_data?: IJobProvisioningData | null;
@@ -312,6 +321,7 @@ declare interface IJobSubmission {
     status_message?: string | null;
     error?: string | null;
     probes?: Array<{ success_streak: number }>;
+    image_pull_progress?: IImagePullProgress | null;
 }
 
 declare interface IJobConnectionInfo {

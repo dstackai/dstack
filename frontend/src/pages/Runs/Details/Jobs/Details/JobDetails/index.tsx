@@ -5,9 +5,12 @@ import { Box, ColumnLayout, Container, Header, Loader, StatusIndicator } from 'c
 
 import { getStatusIconType } from 'libs/run';
 
+import { ImagePullProgress } from 'pages/Runs/components/ImagePullProgress';
+
 import {
     getJobError,
     getJobFinishedAt,
+    getJobImagePullProgress,
     getJobListItemBackend,
     getJobListItemInstance,
     getJobListItemPrice,
@@ -37,6 +40,8 @@ export const JobDetails = () => {
 
     if (!jobData) return null;
 
+    const pullProgress = getJobImagePullProgress(jobData);
+
     return (
         <div className={styles.details}>
             <Container header={<Header variant="h2">{t('common.general')}</Header>}>
@@ -56,6 +61,12 @@ export const JobDetails = () => {
                         <div>
                             <StatusIndicator type={getStatusIconType(getJobStatus(jobData), getJobTerminationReason(jobData))}>
                                 {getJobStatusMessage(jobData)}
+                                {pullProgress && (
+                                    <>
+                                        &nbsp;
+                                        <ImagePullProgress progress={pullProgress} />
+                                    </>
+                                )}
                             </StatusIndicator>
                         </div>
                     </div>
