@@ -125,7 +125,6 @@ Billing automation is optional and made for inference providers. You set each mo
 
 dstack Factory is self-hosted: it runs on your infrastructure, owned or rented, for serving tokens internally and to your own customers.
 
-1. Read the [dstack Factory whitepaper](https://dstack.ai/static-assets/static-assets/docs/dstack-factory-whitepaper.pdf) and see the [dstack Factory](https://dstack.ai/products/factory/) page
-2. [Book a demo](https://calendly.com/dstackai/discovery-call) to talk about your infrastructure, models and requirements, or write to [hello@dstack.ai](mailto:hello@dstack.ai)
-3. See how the [GLM-5.3 preset](glm53-gb200-nvl72-coding-agents.md) was built and how the [presets](presets.md) toolkit works
-4. Learn about [fleets](../../docs/concepts/fleets.md), [services](../../docs/concepts/services.md), [gateways](../../docs/concepts/gateways.md) and [presets](../../docs/concepts/presets.md) in the docs
+1. Read the [dstack Factory whitepaper](https://dstack.ai/static-assets/static-assets/docs/dstack-factory-whitepaper.pdf) and [book a demo](https://calendly.com/dstackai/discovery-call) to talk about your infrastructure, models and requirements
+2. Read about the [GLM-5.3 preset](glm53-gb200-nvl72-coding-agents.md) and the benchmarks done together with Crusoe
+3. Learn about [fleets](../../docs/concepts/fleets.md), [services](../../docs/concepts/services.md), [gateways](../../docs/concepts/gateways.md) and [presets](../../docs/concepts/presets.md) in the docs
