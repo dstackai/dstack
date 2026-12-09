@@ -1980,9 +1980,9 @@ img.border {
 a[href^="http"]:not(:where(
   /* skip if marked with external-skip */
   .external-skip,
-  /* exclude dstack.ai links, except non-docs product pages */
-  [href^="http://dstack.ai"]:not([href*="dstack.ai/products"]),
-  [href^="https://dstack.ai"]:not([href*="dstack.ai/products"]),
+  /* exclude dstack.ai links, except non-docs product pages and static assets (PDFs, etc.) */
+  [href^="http://dstack.ai"]:not([href*="dstack.ai/products"]):not([href*="dstack.ai/static-assets"]),
+  [href^="https://dstack.ai"]:not([href*="dstack.ai/products"]):not([href*="dstack.ai/static-assets"]),
   /* exclude md-content__button links */
   .md-content__button,
 )):after {
