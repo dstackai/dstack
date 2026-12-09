@@ -8,6 +8,7 @@ import { DATE_TIME_FORMAT } from 'consts';
 import {
     getRepoNameFromRun,
     getRunError,
+    getRunImagePullProgress,
     getRunPriority,
     getRunStatus,
     getRunStatusMessage,
@@ -15,6 +16,8 @@ import {
     getStatusIconType,
 } from 'libs/run';
 import { ROUTES } from 'routes';
+
+import { ImagePullProgress } from 'pages/Runs/components/ImagePullProgress';
 
 import {
     getRunListFinishedAt,
@@ -79,6 +82,7 @@ export const useColumnsDefinitions = () => {
             cell: (item: IRun) => {
                 const { status, terminationReason } = getRunStatus(item);
                 const statusMessage = getRunStatusMessage(item);
+                const pullProgress = getRunImagePullProgress(item);
 
                 return (
                     <StatusIndicator
@@ -86,6 +90,12 @@ export const useColumnsDefinitions = () => {
                         colorOverride={getStatusIconColor(status, terminationReason, statusMessage)}
                     >
                         {statusMessage}
+                        {pullProgress && (
+                            <>
+                                &nbsp;
+                                <ImagePullProgress progress={pullProgress} />
+                            </>
+                        )}
                     </StatusIndicator>
                 );
             },
