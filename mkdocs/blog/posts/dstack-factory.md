@@ -12,19 +12,19 @@ categories:
 
 Demand for inference keeps growing, and open frontier models such as GLM, DeepSeek and Qwen now make it possible to self-host AI. More and more GPU data centers come online, and their operators look to become efficient inference providers.
 
-Today we're introducing dstack Factory, the open AI factory stack for operators of GPU data centers and inference providers. It takes raw GPU capacity to serverless inference on NVIDIA, AMD and Tenstorrent accelerators, on bare metal or Kubernetes, owned or rented.
+Today we're introducing `dstack` Factory, the open AI factory stack for operators of GPU data centers and inference providers. It takes raw GPU capacity to serverless inference on NVIDIA, AMD and Tenstorrent accelerators, on bare metal or Kubernetes, owned or rented.
 
 <img src="https://dstack.ai/static-assets/static-assets/images/dstack-factory.png" width="630" />
 
 <!-- more -->
 
-dstack Factory has four parts: capacity management, production-grade inference, inference optimization, and multi-tenancy with metering and billing. Every token is metered per tenant and model, so it can be billed. For an inference provider, efficiency comes down to tokens per megawatt, how many tokens each megawatt of power produces; dstack Factory raises it with cache-aware routing, prefill-decode disaggregation and inference optimization for your hardware.
+`dstack` Factory has four parts: capacity management, production-grade inference, inference optimization, and multi-tenancy with metering and billing. Every token is metered per tenant and model, so it can be billed. For an inference provider, efficiency comes down to tokens per megawatt, how many tokens each megawatt of power produces; `dstack` Factory raises it with cache-aware routing, prefill-decode disaggregation and inference optimization for your hardware.
 
 <img src="https://dstack.ai/static-assets/static-assets/images/dstack-factory-fig-1.png" width="750" />
 
-dstack Factory runs on any silicon: NVIDIA, AMD and Tenstorrent accelerators side by side, and new accelerators through the agent-based toolkit, which adds support for them and optimizes inference.
+`dstack` Factory runs on any silicon: NVIDIA, AMD and Tenstorrent accelerators side by side, and new accelerators through the agent-based toolkit, which adds support for them and optimizes inference.
 
-dstack Factory is built for two use cases:
+`dstack` Factory is built for two use cases:
 
 | | |
 |---|---|
@@ -33,13 +33,13 @@ dstack Factory is built for two use cases:
 
 ## Capacity management
 
-Bare-metal hosts and Kubernetes clusters, owned or rented, join one control plane, in one data center or across many. On bare metal or VMs, dstack Factory schedules on your hosts itself, with no Kubernetes to install or run: a host can be split into blocks that several runs share, and a multi-node run spans hosts over InfiniBand or RoCE. Where you already run Kubernetes, dstack Factory runs fully on top of your clusters.
+Bare-metal hosts and Kubernetes clusters, owned or rented, join one control plane, in one data center or across many. On bare metal or VMs, `dstack` Factory schedules on your hosts itself, with no Kubernetes to install or run: a host can be split into blocks that several runs share, and a multi-node run spans hosts over InfiniBand or RoCE. Where you already run Kubernetes, `dstack` Factory runs fully on top of your clusters.
 
 <img src="https://dstack.ai/static-assets/static-assets/images/dstack-factory-fig-2.png" width="750" />
 
 The control plane scales horizontally: each replica handles at least 1,000 active instances, and replicas share one Postgres database, up to hundreds of thousands of GPUs.
 
-> *dstack's a modern, ground-up approach to running workloads at scale. If you're choosing an orchestration platform, dstack is the place to start.*
+> *`dstack`'s a modern, ground-up approach to running workloads at scale. If you're choosing an orchestration platform, `dstack` is the place to start.*
 >
 > *— Jon Stevens, CEO, Hot Aisle*
 
@@ -71,7 +71,7 @@ Serving is framework-agnostic, with open-source engines and routers: vLLM, SGLan
 
 ## Frontier models, day 0
 
-dstack Factory provides a registry of [presets](../../docs/concepts/presets.md) for running frontier open models on your GPUs. Each preset is a serving setup tuned for one model on specific hardware and verified there, with its benchmark attached, so you know its speed before you deploy. A preset runs as a service on your fleets, bare metal or Kubernetes, and new frontier open models are ready to serve from the day they are released. The registry also holds your own presets, private or public.
+`dstack` Factory provides a registry of [presets](../../docs/concepts/presets.md) for running frontier open models on your GPUs. Each preset is a serving setup tuned for one model on specific hardware and verified there, with its benchmark attached, so you know its speed before you deploy. A preset runs as a service on your fleets, bare metal or Kubernetes, and new frontier open models are ready to serve from the day they are released. The registry also holds your own presets, private or public.
 
 Deploying a preset from the registry takes three commands:
 
@@ -93,11 +93,11 @@ Self-hosting costs less than buying the same tokens: each GPU-hour of the GB200 
 
 ## Inference optimization
 
-Beyond ready presets, dstack Factory provides an agent-based toolkit that optimizes the deployment of any model on your hardware, so the same GPUs produce more tokens. Agents tune each model for your hardware, your real traffic and your targets for latency and context length, from a single GPU to a whole rack. Each result is benchmarked and verified as a service before it is kept, so it can go straight into production or into the registry as your own preset.
+Beyond ready presets, `dstack` Factory provides an agent-based toolkit that optimizes the deployment of any model on your hardware, so the same GPUs produce more tokens. Agents tune each model for your hardware, your real traffic and your targets for latency and context length, from a single GPU to a whole rack. Each result is benchmarked and verified as a service before it is kept, so it can go straight into production or into the registry as your own preset.
 
 | | |
 |---|---|
-| **Optimized baseline** | The best setup of existing engines for your workload, hardware and layout, with no code changes |
+| **Optimized baseline** | The best setup of existing engines for your workload, hardware and layout, without patches or custom kernels |
 | **Optimization through patching** | More speed than configuration alone allows, from changes to the serving framework, kernels, libraries and drivers |
 | **New hardware** | New accelerators made ready for production, with inference optimized on them |
 
@@ -107,24 +107,24 @@ A preset keeps improving from session to session: each session builds on what th
 
 For example, with GLM-5.3 on [Crusoe](https://crusoe.ai)'s GB200 NVL72, three sessions took output from 2,188 to 5,114 tokens per second (+134%) by optimizing the layout alone, without patching the engine or writing custom kernels, which the toolkit can also do for further gains.
 
-> *We did not hand-tune the fleet. We gave a dstack preset agent the workload and let it design the deployment.*
+> *We did not hand-tune the fleet. We gave a `dstack` preset agent the workload and let it design the deployment.*
 >
 > *— Martin Cala, Staff Solutions Engineer, [Crusoe](https://www.crusoe.ai/resources/blog/serving-glm-5-3-coding-agents-faster-on-nvidia-gb200-nvl72)*
 
 ## Multi-tenancy and metering
 
-dstack Factory serves your models to many tenants, internal teams or external customers. Each tenant works in its own [project](../../docs/concepts/projects.md), with its own members, model endpoint and authentication keys. For a tenant, your models are serverless: it sends requests to its endpoint and never deploys or scales a model itself, while you make a model available to many tenants without deploying it again.
+`dstack` Factory serves your models to many tenants, internal teams or external customers. Each tenant works in its own [project](../../docs/concepts/projects.md), with its own members, model endpoint and authentication keys. For a tenant, your models are serverless: it sends requests to its endpoint and never deploys or scales a model itself, while you make a model available to many tenants without deploying it again.
 
 <img src="https://dstack.ai/static-assets/static-assets/images/dstack-factory-fig-6.png" width="750" />
 
 The gateway meters the input, cached input and output tokens of every request, per tenant, user and model. Admins see each tenant's tokens by day or month on a model's Metering tab and read them through the API. Quotas cap each tenant's requests and tokens per minute, hour or day.
 
-Billing automation is optional and made for inference providers. You set each model's prices per million input, cached input and output tokens, with different terms for different groups of tenants, and dstack Factory charges each request's cost to the tenant's prepaid balance, stopping requests when it runs out. If you already have a billing system, metering feeds it through the API.
+Billing automation is optional and made for inference providers. You set each model's prices per million input, cached input and output tokens, with different terms for different groups of tenants, and `dstack` Factory charges each request's cost to the tenant's prepaid balance, stopping requests when it runs out. If you already have a billing system, metering feeds it through the API.
 
 ## What's next?
 
-dstack Factory is self-hosted: it runs on your infrastructure, owned or rented, for serving tokens internally and to your own customers.
+`dstack` Factory is self-hosted: it runs on your infrastructure, owned or rented, for serving tokens internally and to your own customers.
 
-1. Read the [dstack Factory whitepaper](https://dstack.ai/static-assets/static-assets/docs/dstack-factory-whitepaper.pdf) and [book a demo](https://calendly.com/dstackai/discovery-call) to talk about your infrastructure, models and requirements
+1. Read the [`dstack` Factory whitepaper](https://dstack.ai/static-assets/static-assets/docs/dstack-factory-whitepaper.pdf) and [book a demo](https://calendly.com/dstackai/discovery-call) to talk about your infrastructure, models and requirements
 2. Read about the [GLM-5.3 preset](glm53-gb200-nvl72-coding-agents.md) and the benchmarks done together with Crusoe
 3. Learn about [fleets](../../docs/concepts/fleets.md), [services](../../docs/concepts/services.md), [gateways](../../docs/concepts/gateways.md) and [presets](../../docs/concepts/presets.md) in the docs
