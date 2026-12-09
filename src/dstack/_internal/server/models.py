@@ -448,6 +448,10 @@ class RunModel(PipelineModelMixin, BaseModel):
     termination_reason: Mapped[Optional[RunTerminationReason]] = mapped_column(
         EnumAsString(RunTerminationReason, 100)
     )
+    termination_reason_message: Mapped[Optional[str]] = mapped_column(Text)
+    """`termination_reason_message` details a run-level failure that no job explains,
+    e.g. job specs that cannot be built on resubmission. Set together with `termination_reason`.
+    """
     resubmission_attempt: Mapped[int] = mapped_column(Integer, default=0)
     """`resubmission_attempt` counts consecutive transitions to pending without provisioning.
     It can be used to choose a retry delay based on the attempt number.

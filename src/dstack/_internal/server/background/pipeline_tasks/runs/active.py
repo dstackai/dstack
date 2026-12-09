@@ -7,10 +7,15 @@ from typing import Dict, List, Optional, Set, Tuple
 from sqlalchemy import select
 from sqlalchemy.orm import load_only
 
-from dstack._internal.core.errors import ServerError
+from dstack._internal.core.errors import (
+    JobConfigurationError,
+    ServerError,
+    TransientJobConfigurationError,
+)
 from dstack._internal.core.models.configurations import ServiceConfiguration
 from dstack._internal.core.models.profiles import RetryEvent, StopCriteria
 from dstack._internal.core.models.runs import (
+    JobSpec,
     JobStatus,
     JobTerminationReason,
     RunSpec,
@@ -33,6 +38,7 @@ from dstack._internal.server.services.jobs import (
     group_jobs_by_replica_latest,
     job_spec_updatable_in_place,
 )
+from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.runs import (
     create_job_model_for_new_submission,
     gateway_registration_failed,
@@ -54,6 +60,7 @@ ROLLING_DEPLOYMENT_MAX_SURGE = 1  # at most one extra replica during rolling dep
 class ActiveRunUpdateMap(ItemUpdateMap, total=False):
     status: RunStatus
     termination_reason: Optional[RunTerminationReason]
+    termination_reason_message: Optional[str]
     fleet_id: Optional[uuid.UUID]
     resubmission_attempt: int
     desired_replica_count: int
@@ -120,6 +127,7 @@ class _RunAnalysis:
 class _ActiveRunTransition:
     new_status: RunStatus
     termination_reason: Optional[RunTerminationReason] = None
+    termination_reason_message: Optional[str] = None
 
 
 async def process_active_run(context: ActiveContext) -> ActiveResult:
@@ -138,10 +146,9 @@ async def process_active_run(context: ActiveContext) -> ActiveResult:
         job_id_to_update_map = _build_terminate_retrying_jobs_map(analysis.replicas_to_retry)
     elif transition.new_status not in {RunStatus.TERMINATING, RunStatus.PENDING}:
         if analysis.replicas_to_retry:
-            new_job_models = await _build_retry_job_models(context, analysis.replicas_to_retry)
-            # In a multi-node replica, one job may fail while siblings are still running.
-            # Terminate those siblings so the entire replica retries cleanly.
-            job_id_to_update_map = _build_terminate_retrying_jobs_map(analysis.replicas_to_retry)
+            return await _build_replica_retry_result(
+                context, analysis.replicas_to_retry, run_update_map, fleet_id
+            )
         elif run_spec.configuration.type == "service":
             per_group_desired = _apply_desired_counts_to_update_map(run_update_map, context)
             # Service processing has multiple stages that never conflict:
@@ -442,6 +449,7 @@ def _build_run_update_map(
 
     update_map["status"] = transition.new_status
     update_map["termination_reason"] = transition.termination_reason
+    update_map["termination_reason_message"] = transition.termination_reason_message
 
     if transition.new_status == RunStatus.PROVISIONING:
         update_map["resubmission_attempt"] = 0
@@ -467,6 +475,50 @@ def _build_terminate_retrying_jobs_map(
                 termination_reason_message="Run is to be resubmitted",
             )
     return job_id_to_update_map
+
+
+async def _build_replica_retry_result(
+    context: ActiveContext,
+    replicas_to_retry: List[Tuple[int, List[JobModel]]],
+    run_update_map: ActiveRunUpdateMap,
+    fleet_id: Optional[uuid.UUID],
+) -> ActiveResult:
+    try:
+        new_job_models = await _build_retry_job_models(context, replicas_to_retry)
+    except TransientJobConfigurationError as e:
+        logger.warning(
+            "%s: failed to build jobs to retry replicas, will retry: %s",
+            fmt(context.run_model),
+            e.msg,
+        )
+        return ActiveResult(
+            run_update_map=run_update_map, new_job_models=[], job_id_to_update_map={}
+        )
+    except JobConfigurationError as e:
+        # The replicas cannot be retried, which fails the run
+        # like any other non-retryable replica failure.
+        logger.warning(
+            "%s: failed to build jobs to retry replicas: %s", fmt(context.run_model), e.msg
+        )
+        transition = _ActiveRunTransition(
+            new_status=RunStatus.TERMINATING,
+            termination_reason=RunTerminationReason.SERVER_ERROR,
+            termination_reason_message=e.msg,
+        )
+        return ActiveResult(
+            run_update_map=_build_run_update_map(
+                context.run_model, context.run_spec, transition, fleet_id
+            ),
+            new_job_models=[],
+            job_id_to_update_map={},
+        )
+    return ActiveResult(
+        run_update_map=run_update_map,
+        new_job_models=new_job_models,
+        # In a multi-node replica, one job may fail while siblings are still running.
+        # Terminate those siblings so the entire replica retries cleanly.
+        job_id_to_update_map=_build_terminate_retrying_jobs_map(replicas_to_retry),
+    )
 
 
 async def _build_retry_job_models(
@@ -520,12 +572,11 @@ async def _build_deployment_update_map(
             job_spec = get_job_spec(job_models[0])
             replica_group_name = job_spec.replica_group
 
-        new_job_specs = await get_job_specs_from_run_spec(
-            run_spec=run_spec,
-            secrets=context.secrets,
-            replica_num=replica_num,
-            replica_group_name=replica_group_name,
+        new_job_specs = await _get_job_specs_for_in_place_update(
+            context, replica_num, replica_group_name
         )
+        if new_job_specs is None:
+            continue
         assert len(new_job_specs) == len(job_models), (
             "Changing the number of jobs within a replica is not yet supported"
         )
@@ -542,6 +593,29 @@ async def _build_deployment_update_map(
                 )
 
     return job_id_to_update_map
+
+
+async def _get_job_specs_for_in_place_update(
+    context: ActiveContext,
+    replica_num: int,
+    replica_group_name: Optional[str],
+) -> Optional[list[JobSpec]]:
+    """Returns None if the job specs cannot be built, so the replica is not updated in place."""
+    try:
+        return await get_job_specs_from_run_spec(
+            run_spec=context.run_spec,
+            secrets=context.secrets,
+            replica_num=replica_num,
+            replica_group_name=replica_group_name,
+        )
+    except JobConfigurationError as e:
+        logger.warning(
+            "%s: failed to build jobs to update replica %s in place: %s",
+            fmt(context.run_model),
+            replica_num,
+            e.msg,
+        )
+        return None
 
 
 def _compute_last_scaled_at(run_model: RunModel) -> Optional[datetime]:
@@ -618,10 +692,8 @@ async def _build_service_scaling_maps(
             continue
 
         if diff > 0:
-            new_jobs = await build_scale_up_job_models(
-                run_model=run_model,
-                run_spec=context.run_spec,
-                secrets=context.secrets,
+            new_jobs = await _build_scale_up_job_models_or_skip(
+                context,
                 replicas_diff=diff,
                 group_name=group.name,
                 replica_num_start=next_replica_num,
@@ -639,6 +711,32 @@ async def _build_service_scaling_maps(
         new_job_models,
         job_id_to_update_map,
     )
+
+
+async def _build_scale_up_job_models_or_skip(
+    context: ActiveContext,
+    replicas_diff: int,
+    group_name: str,
+    replica_num_start: int,
+) -> list[JobModel]:
+    """Returns no jobs if they cannot be built, so the group is not scaled up this time."""
+    try:
+        return await build_scale_up_job_models(
+            run_model=context.run_model,
+            run_spec=context.run_spec,
+            secrets=context.secrets,
+            replicas_diff=replicas_diff,
+            group_name=group_name,
+            replica_num_start=replica_num_start,
+        )
+    except JobConfigurationError as e:
+        logger.warning(
+            "%s: failed to build jobs to scale up replica group %s: %s",
+            fmt(context.run_model),
+            group_name,
+            e.msg,
+        )
+        return []
 
 
 def _has_out_of_date_replicas(
@@ -690,10 +788,8 @@ async def _build_rolling_deployment_maps(
 
         # Scale up: create new up-to-date replicas if below max
         if state.non_terminated_replica_count < group_max:
-            new_jobs = await build_scale_up_job_models(
-                run_model=run_model,
-                run_spec=context.run_spec,
-                secrets=context.secrets,
+            new_jobs = await _build_scale_up_job_models_or_skip(
+                context,
                 replicas_diff=group_max - state.non_terminated_replica_count,
                 group_name=group.name,
                 replica_num_start=next_replica_num,

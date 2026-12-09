@@ -78,7 +78,13 @@ export const getRunStatus = (run: IRun) => {
 };
 
 export const getRunStatusMessage = (run: IRun): string => {
-    if (finishedRunStatuses.includes(run.status) && run.latest_job_submission?.status_message) {
+    // The run's own termination message means that no job explains the failure,
+    // so the latest job submission would show an unrelated earlier status.
+    if (
+        finishedRunStatuses.includes(run.status) &&
+        !run.termination_reason_message &&
+        run.latest_job_submission?.status_message
+    ) {
         return capitalize(run.latest_job_submission.status_message);
     } else {
         return capitalize(run.status_message || run.status);

@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from dstack._internal.core.errors import JobConfigurationError, TransientJobConfigurationError
 from dstack._internal.core.models.configurations import (
     ScalingSpec,
     ServiceConfiguration,
@@ -34,6 +35,7 @@ from dstack._internal.core.models.runs import (
 from dstack._internal.server.background.pipeline_tasks.runs import RunWorker
 from dstack._internal.server.models import (
     JobModel,
+    RunModel,
     ServiceRegistrationModel,
     ServiceReplicaRegistrationModel,
 )
@@ -56,6 +58,11 @@ from dstack._internal.utils.common import get_current_datetime
 from tests._internal.server.background.pipeline_tasks.runs.helpers import (
     lock_run,
     run_to_pipeline_item,
+)
+
+_IMAGE_CONFIG_FETCH = (
+    "dstack._internal.server.services.jobs.configurators.base"
+    "._get_image_config_and_cpu_architectures"
 )
 
 
@@ -559,6 +566,85 @@ class TestRunActiveWorker:
         assert retried_job.status == JobStatus.SUBMITTED
         assert len(jobs) == 3
 
+    async def test_terminates_run_when_replica_retry_jobs_cannot_be_built(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        run = await self._create_service_with_replica_to_retry(session)
+
+        error_message = "Error pulling configuration for image 'ubuntu': 403 Forbidden"
+        with patch(_IMAGE_CONFIG_FETCH, side_effect=JobConfigurationError(error_message)):
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.TERMINATING
+        assert run.termination_reason == RunTerminationReason.SERVER_ERROR
+        assert run.termination_reason_message == error_message
+        assert run.lock_token is None
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 2
+
+    async def test_skips_replica_retry_when_jobs_cannot_be_built_temporarily(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        run = await self._create_service_with_replica_to_retry(session)
+
+        with patch(_IMAGE_CONFIG_FETCH, side_effect=TransientJobConfigurationError("503")):
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.RUNNING
+        assert run.termination_reason is None
+        assert run.termination_reason_message is None
+        assert run.lock_token is None
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 2
+
+    async def _create_service_with_replica_to_retry(self, session: AsyncSession) -> RunModel:
+        """A running service with one healthy replica and one failed replica to retry."""
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            profile=Profile(
+                name="default",
+                retry=ProfileRetry(duration=Duration(3600), on_events=[RetryEvent.ERROR]),
+            ),
+            configuration=ServiceConfiguration(
+                port=8080,
+                image="ubuntu",
+                commands=["echo Hi!"],
+                replicas=Range[int](min=2, max=2),
+            ),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=run_spec,
+            status=RunStatus.RUNNING,
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.CONTAINER_EXITED_WITH_ERROR,
+            replica_num=0,
+            job_provisioning_data=get_job_provisioning_data(),
+            last_processed_at=get_current_datetime(),
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            replica_num=1,
+            job_provisioning_data=get_job_provisioning_data(),
+        )
+        lock_run(run)
+        await session.commit()
+        return run
+
     async def test_replica_retry_deletes_superseded_no_capacity_submissions(
         self, test_db, session: AsyncSession, worker: RunWorker
     ) -> None:
@@ -1031,6 +1117,53 @@ class TestRunActiveWorker:
         assert jobs[0].replica_num == 0
         assert jobs[1].status == JobStatus.SUBMITTED
         assert jobs[1].replica_num == 1
+
+    @pytest.mark.parametrize(
+        "error",
+        [JobConfigurationError("403 Forbidden"), TransientJobConfigurationError("503")],
+        ids=["permanent", "transient"],
+    )
+    async def test_service_scale_up_skipped_when_jobs_cannot_be_built(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: RunWorker,
+        error: JobConfigurationError,
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            configuration=ServiceConfiguration(
+                port=8080,
+                image="ubuntu",
+                commands=["echo Hi!"],
+                replicas=Range[int](min=2, max=2),
+            ),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=run_spec,
+            status=RunStatus.RUNNING,
+        )
+        await create_job(session=session, run=run, status=JobStatus.RUNNING, replica_num=0)
+        lock_run(run)
+        await session.commit()
+
+        with patch(_IMAGE_CONFIG_FETCH, side_effect=error):
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.RUNNING
+        assert run.termination_reason is None
+        assert run.desired_replica_count == 2
+        assert run.lock_token is None
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 1
 
     async def test_service_scale_down(
         self, test_db, session: AsyncSession, worker: RunWorker

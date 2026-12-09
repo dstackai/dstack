@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
 
+from dstack._internal.core.errors import JobConfigurationError, TransientJobConfigurationError
 from dstack._internal.core.models.configurations import ServiceConfiguration
 from dstack._internal.core.models.runs import RunSpec, RunStatus, RunTerminationReason
 from dstack._internal.proxy.gateway.schemas.stats import PerWindowStats
@@ -13,6 +14,7 @@ from dstack._internal.server.background.pipeline_tasks.runs.common import (
     compute_desired_replica_counts,
 )
 from dstack._internal.server.models import JobModel, RunModel
+from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.runs import gateway_registration_failed
 from dstack._internal.utils.common import get_current_datetime
 from dstack._internal.utils.logging import get_logger
@@ -23,6 +25,7 @@ logger = get_logger(__name__)
 class PendingRunUpdateMap(ItemUpdateMap, total=False):
     status: RunStatus
     termination_reason: Optional[RunTerminationReason]
+    termination_reason_message: Optional[str]
     desired_replica_count: int
     desired_replica_counts: Optional[str]
 
@@ -56,6 +59,7 @@ async def process_pending_run(context: PendingContext) -> Optional[PendingResult
             run_update_map=PendingRunUpdateMap(
                 status=RunStatus.TERMINATING,
                 termination_reason=RunTerminationReason.GATEWAY_ERROR,
+                termination_reason_message=None,
             ),
             new_job_models=[],
         )
@@ -67,12 +71,15 @@ async def process_pending_run(context: PendingContext) -> Optional[PendingResult
         return await _process_pending_service(context)
 
     desired_replica_count = 1
-    new_job_models = await build_scale_up_job_models(
-        run_model=run_model,
-        run_spec=run_spec,
-        secrets=context.secrets,
-        replicas_diff=desired_replica_count,
-    )
+    try:
+        new_job_models = await build_scale_up_job_models(
+            run_model=run_model,
+            run_spec=run_spec,
+            secrets=context.secrets,
+            replicas_diff=desired_replica_count,
+        )
+    except JobConfigurationError as e:
+        return _get_job_configuration_error_result(run_model, e)
     return PendingResult(
         run_update_map=PendingRunUpdateMap(
             status=RunStatus.SUBMITTED,
@@ -104,14 +111,17 @@ async def _process_pending_service(context: PendingContext) -> Optional[PendingR
         group_desired = per_group_desired.get(group.name, 0)
         if group_desired <= 0:
             continue
-        new_job_models = await build_scale_up_job_models(
-            run_model=run_model,
-            run_spec=run_spec,
-            secrets=context.secrets,
-            replicas_diff=group_desired,
-            group_name=group.name,
-            replica_num_start=next_replica_num,
-        )
+        try:
+            new_job_models = await build_scale_up_job_models(
+                run_model=run_model,
+                run_spec=run_spec,
+                secrets=context.secrets,
+                replicas_diff=group_desired,
+                group_name=group.name,
+                replica_num_start=next_replica_num,
+            )
+        except JobConfigurationError as e:
+            return _get_job_configuration_error_result(run_model, e)
         next_replica_num += group_desired
         all_new_job_models.extend(new_job_models)
 
@@ -122,6 +132,27 @@ async def _process_pending_service(context: PendingContext) -> Optional[PendingR
             desired_replica_counts=json.dumps(per_group_desired),
         ),
         new_job_models=all_new_job_models,
+    )
+
+
+def _get_job_configuration_error_result(
+    run_model: RunModel, error: JobConfigurationError
+) -> Optional[PendingResult]:
+    """
+    Returns None to retry later if the error is transient.
+    Otherwise, terminates the run since its jobs cannot be resubmitted.
+    """
+    if isinstance(error, TransientJobConfigurationError):
+        logger.warning("%s: failed to build jobs, will retry: %s", fmt(run_model), error.msg)
+        return None
+    logger.warning("%s: failed to build jobs: %s", fmt(run_model), error.msg)
+    return PendingResult(
+        run_update_map=PendingRunUpdateMap(
+            status=RunStatus.TERMINATING,
+            termination_reason=RunTerminationReason.SERVER_ERROR,
+            termination_reason_message=error.msg,
+        ),
+        new_job_models=[],
     )
 
 

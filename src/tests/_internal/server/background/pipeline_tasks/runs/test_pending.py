@@ -7,7 +7,13 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from dstack._internal.core.models.configurations import ScalingSpec, ServiceConfiguration
+from dstack._internal.core.errors import JobConfigurationError, TransientJobConfigurationError
+from dstack._internal.core.models.configurations import (
+    AnyRunConfiguration,
+    ScalingSpec,
+    ServiceConfiguration,
+    TaskConfiguration,
+)
 from dstack._internal.core.models.gateways import GatewayStatus
 from dstack._internal.core.models.resources import Range
 from dstack._internal.core.models.runs import (
@@ -17,7 +23,7 @@ from dstack._internal.core.models.runs import (
     RunTerminationReason,
 )
 from dstack._internal.server.background.pipeline_tasks.runs import RunWorker
-from dstack._internal.server.models import JobModel, ServiceRegistrationModel
+from dstack._internal.server.models import JobModel, RunModel, ServiceRegistrationModel
 from dstack._internal.server.testing.common import (
     create_backend,
     create_gateway,
@@ -29,6 +35,7 @@ from dstack._internal.server.testing.common import (
     create_user,
     get_job_provisioning_data,
     get_run_spec,
+    list_events,
 )
 from dstack._internal.utils.common import get_current_datetime
 from tests._internal.server.background.pipeline_tasks.runs.helpers import (
@@ -153,6 +160,93 @@ class TestRunPendingWorker:
         assert new_job.status == JobStatus.SUBMITTED
         assert new_job.replica_num == old_job.replica_num
         assert new_job.submission_num == old_job.submission_num + 1
+
+    @pytest.mark.parametrize(
+        "configuration",
+        [
+            TaskConfiguration(image="ubuntu", commands=["echo"]),
+            ServiceConfiguration(image="ubuntu", commands=["echo"], port=80),
+        ],
+        ids=["task", "service"],
+    )
+    async def test_terminates_run_when_jobs_cannot_be_built(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: RunWorker,
+        configuration: AnyRunConfiguration,
+    ) -> None:
+        run = await self._create_resubmittable_run(session, configuration)
+
+        error_message = "Error pulling configuration for image 'ubuntu': 403 Forbidden"
+        with patch(
+            "dstack._internal.server.services.jobs.configurators.base"
+            "._get_image_config_and_cpu_architectures",
+            side_effect=JobConfigurationError(error_message),
+        ):
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.TERMINATING
+        assert run.termination_reason == RunTerminationReason.SERVER_ERROR
+        assert run.termination_reason_message == error_message
+        assert run.lock_token is None
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 1
+        events = await list_events(session)
+        assert any(
+            e.message
+            == "Run status changed PENDING -> TERMINATING. Termination reason: SERVER_ERROR"
+            f" ({error_message})"
+            for e in events
+        )
+
+    async def test_keeps_run_pending_when_jobs_cannot_be_built_temporarily(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        run = await self._create_resubmittable_run(
+            session, TaskConfiguration(image="ubuntu", commands=["echo"])
+        )
+
+        with patch(
+            "dstack._internal.server.services.jobs.configurators.base"
+            "._get_image_config_and_cpu_architectures",
+            side_effect=TransientJobConfigurationError("503 Service Unavailable"),
+        ):
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.PENDING
+        assert run.termination_reason is None
+        assert run.termination_reason_message is None
+        assert run.lock_token is None
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 1
+
+    async def _create_resubmittable_run(
+        self, session: AsyncSession, configuration: AnyRunConfiguration
+    ) -> RunModel:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(repo_id=repo.name, configuration=configuration),
+            status=RunStatus.PENDING,
+            resubmission_attempt=1,
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.FAILED,
+            last_processed_at=get_current_datetime() - timedelta(minutes=1),
+        )
+        lock_run(run)
+        await session.commit()
+        return run
 
     async def test_resubmission_deletes_superseded_no_capacity_submissions(
         self, test_db, session: AsyncSession, worker: RunWorker

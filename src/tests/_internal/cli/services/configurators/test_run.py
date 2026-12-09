@@ -13,6 +13,7 @@ from dstack._internal.cli.services.configurators import get_run_configurator_cla
 from dstack._internal.cli.services.configurators.run import (
     ServiceConfigurator,
     TaskConfigurator,
+    print_finished_message,
     render_run_spec_diff,
 )
 from dstack._internal.core.errors import CLIError, ConfigurationError
@@ -196,6 +197,48 @@ class TestApplyConfiguration:
             configurator_args=configurator_args,
             ssh_identity_file=None,
         )
+
+
+class TestPrintFinishedMessage:
+    def test_shows_job_failure(self):
+        run = self._make_run(run_termination_reason_message=None)
+
+        output = self._print(run)
+
+        assert "Failed (Container exited with error)" in output
+        assert "Exit code 1" in output
+        assert "dstack logs -d test-run" in output
+
+    def test_prefers_run_failure_over_latest_job(self):
+        run = self._make_run(
+            run_termination_reason_message="Error pulling configuration for image 'ubuntu'"
+        )
+
+        output = self._print(run)
+
+        assert "Failed (Server error)" in output
+        assert "Error pulling configuration for image 'ubuntu'" in output
+        assert "Exit code 1" not in output
+        assert "dstack logs" not in output
+
+    def _make_run(self, run_termination_reason_message: Optional[str]) -> MagicMock:
+        run = MagicMock(status=RunStatus.FAILED)
+        run.name = "test-run"
+        run._run.status_message = "failed"
+        run._run.error = "server error" if run_termination_reason_message else None
+        run._run.termination_reason_message = run_termination_reason_message
+        run._run.latest_job_submission = MagicMock(
+            status_message="failed",
+            error="container exited with error",
+            termination_reason="container_exited_with_error",
+            termination_reason_message="Exit code 1",
+        )
+        return run
+
+    def _print(self, run: MagicMock) -> str:
+        with run_configurator_module.console.capture() as capture:
+            print_finished_message(run)
+        return capture.get()
 
 
 class TestApplyPlan:

@@ -82,6 +82,16 @@ class GatewayError(ServerClientError):
     msg = "Gateway error"
 
 
+class JobConfigurationError(ServerClientError):
+    """Failed to build job specs from the run spec, e.g. the image config cannot be fetched."""
+
+    msg = "Job configuration error"
+
+
+class TransientJobConfigurationError(JobConfigurationError):
+    """A `JobConfigurationError` that may succeed on retry, e.g. the registry is unavailable."""
+
+
 class BackendError(DstackError):
     pass
 
@@ -175,6 +185,11 @@ class SSHPortInUseError(SSHError):
 
 class DockerRegistryError(DstackError):
     pass
+
+
+class TransientDockerRegistryError(DockerRegistryError):
+    """The registry request may succeed on retry: a connection error, a timeout,
+    a rate limit, or a server-side error."""
 
 
 class RepoError(DstackError):

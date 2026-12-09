@@ -135,6 +135,7 @@ def emit_run_status_change_event(
             old_status=old_status,
             new_status=new_status,
             termination_reason=run_model.termination_reason,
+            termination_reason_message=run_model.termination_reason_message,
         ),
         actor=actor,
         targets=[events.Target.from_model(run_model)],
@@ -145,12 +146,15 @@ def get_run_status_change_message(
     old_status: RunStatus,
     new_status: RunStatus,
     termination_reason: Optional[RunTerminationReason],
+    termination_reason_message: Optional[str],
 ) -> str:
     msg = f"Run status changed {old_status.upper()} -> {new_status.upper()}"
     if new_status == RunStatus.TERMINATING:
         if termination_reason is None:
             raise ValueError("termination_reason must be set when switching to TERMINATING status")
         msg += f". Termination reason: {termination_reason.upper()}"
+        if termination_reason_message:
+            msg += f" ({termination_reason_message})"
     return msg
 
 
@@ -938,6 +942,7 @@ async def stop_runs(
                 run_model.termination_reason = RunTerminationReason.ABORTED_BY_USER
             else:
                 run_model.termination_reason = RunTerminationReason.STOPPED_BY_USER
+            run_model.termination_reason_message = None
             switch_run_status(
                 session, run_model, RunStatus.TERMINATING, actor=events.UserActor.from_user(user)
             )
@@ -1040,6 +1045,7 @@ def run_model_to_run(
         termination_reason=run_model.termination_reason.value
         if run_model.termination_reason
         else None,
+        termination_reason_message=run_model.termination_reason_message,
         run_spec=run_spec,
         jobs=jobs,
         latest_job_submission=latest_job_submission,

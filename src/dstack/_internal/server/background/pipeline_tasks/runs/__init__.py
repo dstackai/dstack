@@ -449,6 +449,10 @@ async def _apply_pending_result(
         # Set termination_reason on the model so emit_run_status_change_event can read it.
         if "termination_reason" in result.run_update_map:
             context.run_model.termination_reason = result.run_update_map["termination_reason"]
+        if "termination_reason_message" in result.run_update_map:
+            context.run_model.termination_reason_message = result.run_update_map[
+                "termination_reason_message"
+            ]
         emit_run_status_change_event(
             session=session,
             run_model=context.run_model,
@@ -662,6 +666,10 @@ async def _apply_active_result(
         # Set termination_reason on the model so emit_run_status_change_event can read it.
         if "termination_reason" in result.run_update_map:
             run_model.termination_reason = result.run_update_map["termination_reason"]
+        if "termination_reason_message" in result.run_update_map:
+            run_model.termination_reason_message = result.run_update_map[
+                "termination_reason_message"
+            ]
         emit_run_status_change_event(
             session=session,
             run_model=run_model,
