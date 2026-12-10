@@ -453,14 +453,16 @@ class RunModel(PipelineModelMixin, BaseModel):
     e.g. job specs that cannot be built on resubmission. Set together with `termination_reason`.
     """
     resubmission_attempt: Mapped[int] = mapped_column(Integer, default=0)
-    """`resubmission_attempt` counts consecutive failed attempts to submit the run:
-    transitions to pending without provisioning and failures to create new job submissions.
+    """`resubmission_attempt` counts consecutive transitions to pending without provisioning.
     It can be used to choose a retry delay based on the attempt number.
     """
-    resubmission_attempt_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
-    """`resubmission_attempt_at` is when `resubmission_attempt` was last incremented.
-    The retry delay is counted from it. Reset together with `resubmission_attempt`.
+    job_submission_failures: Mapped[int] = mapped_column(Integer, server_default="0")
+    """`job_submission_failures` counts consecutive failures to create new job submissions,
+    e.g. when the image config cannot be fetched from the registry.
+    Jobs are not built again until the retry delay since `job_submission_failed_at` passes.
+    Reset once jobs are built.
     """
+    job_submission_failed_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
     run_spec: Mapped[str] = mapped_column(Text)
     service_spec: Mapped[Optional[str]] = mapped_column(Text)
     priority: Mapped[int] = mapped_column(Integer, default=0)

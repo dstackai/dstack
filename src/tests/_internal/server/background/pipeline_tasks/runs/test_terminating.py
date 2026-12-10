@@ -216,7 +216,8 @@ class TestRunTerminatingWorker:
             termination_reason=RunTerminationReason.ALL_JOBS_DONE,
             resubmission_attempt=1,
         )
-        run.resubmission_attempt_at = get_current_datetime()
+        run.job_submission_failures = 2
+        run.job_submission_failed_at = get_current_datetime()
         lock_run(run)
         await session.commit()
 
@@ -226,7 +227,8 @@ class TestRunTerminatingWorker:
         assert run.status == RunStatus.PENDING
         assert run.next_triggered_at == datetime(2023, 1, 2, 3, 15, tzinfo=timezone.utc)
         assert run.resubmission_attempt == 0
-        assert run.resubmission_attempt_at is None
+        assert run.job_submission_failures == 0
+        assert run.job_submission_failed_at is None
         assert run.fleet_id is None
         assert run.lock_token is None
         assert run.lock_expires_at is None

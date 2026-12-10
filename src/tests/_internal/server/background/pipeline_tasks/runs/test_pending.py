@@ -202,22 +202,23 @@ class TestRunPendingWorker:
         )
 
     @pytest.mark.parametrize(
-        ("resubmission_attempt", "retry_delay"),
+        ("job_submission_failures", "retry_delay"),
         [(0, "1m"), (1, "2m"), (10, "10m")],
     )
-    async def test_delays_resubmission_when_jobs_cannot_be_built_temporarily(
+    async def test_delays_job_submissions_when_jobs_cannot_be_built_temporarily(
         self,
         test_db,
         session: AsyncSession,
         worker: RunWorker,
-        resubmission_attempt: int,
+        job_submission_failures: int,
         retry_delay: str,
     ) -> None:
         run = await self._create_resubmittable_run(
-            session,
-            TaskConfiguration(image="ubuntu", commands=["echo"]),
-            resubmission_attempt=resubmission_attempt,
+            session, TaskConfiguration(image="ubuntu", commands=["echo"])
         )
+        run.job_submission_failures = job_submission_failures
+        run.job_submission_failed_at = get_current_datetime() - timedelta(hours=1)
+        await session.commit()
 
         with patch(
             "dstack._internal.server.services.jobs.configurators.base"
@@ -230,9 +231,10 @@ class TestRunPendingWorker:
         assert run.status == RunStatus.PENDING
         assert run.termination_reason is None
         assert run.termination_reason_message is None
-        assert run.resubmission_attempt == resubmission_attempt + 1
-        assert run.resubmission_attempt_at is not None
-        assert get_current_datetime() - run.resubmission_attempt_at < timedelta(minutes=1)
+        assert run.resubmission_attempt == 1
+        assert run.job_submission_failures == job_submission_failures + 1
+        assert run.job_submission_failed_at is not None
+        assert get_current_datetime() - run.job_submission_failed_at < timedelta(minutes=1)
         assert run.lock_token is None
         jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
         assert len(jobs) == 1
@@ -243,36 +245,40 @@ class TestRunPendingWorker:
         ]
 
     @pytest.mark.parametrize(
-        ("resubmission_attempt_ago", "resubmitted"),
+        ("job_submission_failed_ago", "submitted"),
         [(timedelta(seconds=50), False), (timedelta(seconds=70), True)],
     )
-    async def test_counts_retry_delay_from_resubmission_attempt_at(
+    async def test_waits_for_retry_delay_after_job_submission_failure(
         self,
         test_db,
         session: AsyncSession,
         worker: RunWorker,
-        resubmission_attempt_ago: timedelta,
-        resubmitted: bool,
+        job_submission_failed_ago: timedelta,
+        submitted: bool,
     ) -> None:
         run = await self._create_resubmittable_run(
             session, TaskConfiguration(image="ubuntu", commands=["echo"])
         )
-        # The jobs alone would allow resubmission. The later attempt delays it.
-        run.resubmission_attempt_at = get_current_datetime() - resubmission_attempt_ago
+        run.job_submission_failures = 1
+        run.job_submission_failed_at = get_current_datetime() - job_submission_failed_ago
         await session.commit()
 
         await worker.process(run_to_pipeline_item(run))
 
         await session.refresh(run)
-        assert run.status == (RunStatus.SUBMITTED if resubmitted else RunStatus.PENDING)
         jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
-        assert len(jobs) == (2 if resubmitted else 1)
+        if submitted:
+            assert run.status == RunStatus.SUBMITTED
+            assert run.job_submission_failures == 0
+            assert run.job_submission_failed_at is None
+            assert len(jobs) == 2
+        else:
+            assert run.status == RunStatus.PENDING
+            assert run.job_submission_failures == 1
+            assert len(jobs) == 1
 
     async def _create_resubmittable_run(
-        self,
-        session: AsyncSession,
-        configuration: AnyRunConfiguration,
-        resubmission_attempt: int = 1,
+        self, session: AsyncSession, configuration: AnyRunConfiguration
     ) -> RunModel:
         project = await create_project(session=session)
         user = await create_user(session=session)
@@ -284,7 +290,7 @@ class TestRunPendingWorker:
             user=user,
             run_spec=get_run_spec(repo_id=repo.name, configuration=configuration),
             status=RunStatus.PENDING,
-            resubmission_attempt=resubmission_attempt,
+            resubmission_attempt=1,
         )
         await create_job(
             session=session,

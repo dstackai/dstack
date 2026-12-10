@@ -2,7 +2,7 @@ import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Awaitable, Callable, Dict, List, Optional, Set, Tuple, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.orm import load_only
@@ -26,7 +26,9 @@ from dstack._internal.server.background.pipeline_tasks.base import ItemUpdateMap
 from dstack._internal.server.background.pipeline_tasks.runs.common import (
     PerGroupDesiredCounts,
     build_scale_up_job_models,
+    can_create_job_submissions,
     compute_desired_replica_counts,
+    get_job_submission_failure_event_message,
 )
 from dstack._internal.server.db import get_session_ctx
 from dstack._internal.server.models import JobModel, RunModel
@@ -62,7 +64,8 @@ class ActiveRunUpdateMap(ItemUpdateMap, total=False):
     termination_reason_message: Optional[str]
     fleet_id: Optional[uuid.UUID]
     resubmission_attempt: int
-    resubmission_attempt_at: Optional[datetime]
+    job_submission_failures: int
+    job_submission_failed_at: Optional[datetime]
     desired_replica_count: int
     desired_replica_counts: Optional[str]  # JSON
 
@@ -81,6 +84,10 @@ class ActiveContext:
     secrets: dict
     locked_job_ids: set[uuid.UUID]
     gateway_stats: Optional[PerWindowStats] = None
+    job_submission_error: Optional[JobConfigurationError] = None
+    """The first failure to build jobs during processing. Later builds are skipped."""
+    job_submissions_built: bool = False
+    """Whether jobs were built during processing."""
 
 
 @dataclass
@@ -88,6 +95,8 @@ class ActiveResult:
     run_update_map: ActiveRunUpdateMap
     new_job_models: list[JobModel]
     job_id_to_update_map: dict[uuid.UUID, ActiveRunJobUpdateMap]
+    event_message: Optional[str] = None
+    """A run event to emit along with the update, e.g. why new jobs are not created."""
 
 
 @dataclass
@@ -182,7 +191,54 @@ async def process_active_run(context: ActiveContext) -> ActiveResult:
         run_update_map=run_update_map,
         new_job_models=new_job_models,
         job_id_to_update_map=job_id_to_update_map,
+        event_message=_update_job_submission_failures(context, run_update_map),
     )
+
+
+def _update_job_submission_failures(
+    context: ActiveContext, run_update_map: ActiveRunUpdateMap
+) -> Optional[str]:
+    """
+    Counts a failure to build jobs during processing, or resets the count once jobs are built.
+    Returns a run event message for the failure.
+    """
+    run_model = context.run_model
+    error = context.job_submission_error
+    if error is not None:
+        job_submission_failures = run_model.job_submission_failures + 1
+        run_update_map["job_submission_failures"] = job_submission_failures
+        run_update_map["job_submission_failed_at"] = get_current_datetime()
+        return get_job_submission_failure_event_message(job_submission_failures, error)
+    if context.job_submissions_built and run_model.job_submission_failures > 0:
+        run_update_map["job_submission_failures"] = 0
+        run_update_map["job_submission_failed_at"] = None
+    return None
+
+
+_T = TypeVar("_T")
+
+
+async def _build_jobs_or_skip(
+    context: ActiveContext,
+    build: Callable[[], Awaitable[_T]],
+    failure_message: str,
+) -> Optional[_T]:
+    """
+    Returns None if jobs are not built: within the retry delay after the last failure,
+    after a failure earlier in processing, or on a new failure.
+    """
+    if context.job_submission_error is not None or not can_create_job_submissions(
+        context.run_model
+    ):
+        return None
+    try:
+        result = await build()
+    except JobConfigurationError as e:
+        logger.warning("%s: %s: %s", fmt(context.run_model), failure_message, e.msg)
+        context.job_submission_error = e
+        return None
+    context.job_submissions_built = True
+    return result
 
 
 def _detect_fleet_id_from_jobs(run_model: RunModel) -> Optional[uuid.UUID]:
@@ -459,10 +515,8 @@ def _build_run_update_map(
 
     if transition.new_status == RunStatus.PROVISIONING:
         update_map["resubmission_attempt"] = 0
-        update_map["resubmission_attempt_at"] = None
     elif transition.new_status == RunStatus.PENDING:
         update_map["resubmission_attempt"] = run_model.resubmission_attempt + 1
-        update_map["resubmission_attempt_at"] = get_current_datetime()
         # Unassign run from fleet so that a new fleet can be chosen when retrying
         update_map["fleet_id"] = None
 
@@ -490,16 +544,15 @@ async def _build_retry_job_models_or_skip(
     replicas_to_retry: List[Tuple[int, List[JobModel]]],
 ) -> list[JobModel]:
     """
-    Returns no jobs if they cannot be built, so the replicas are retried on a later pass
+    Returns no jobs if they are not built, so the replicas are retried on a later pass
     until the retry duration is exceeded.
     """
-    try:
-        return await _build_retry_job_models(context, replicas_to_retry)
-    except JobConfigurationError as e:
-        logger.warning(
-            "%s: failed to build jobs to retry replicas: %s", fmt(context.run_model), e.msg
-        )
-        return []
+    new_job_models = await _build_jobs_or_skip(
+        context,
+        lambda: _build_retry_job_models(context, replicas_to_retry),
+        "failed to build jobs to retry replicas",
+    )
+    return new_job_models or []
 
 
 async def _build_retry_job_models(
@@ -587,22 +640,17 @@ async def _get_job_specs_for_in_place_update(
     replica_num: int,
     replica_group_name: Optional[str],
 ) -> Optional[list[JobSpec]]:
-    """Returns None if the job specs cannot be built, so the replica is not updated in place."""
-    try:
-        return await get_job_specs_from_run_spec(
+    """Returns None if the job specs are not built, so the replica is not updated in place."""
+    return await _build_jobs_or_skip(
+        context,
+        lambda: get_job_specs_from_run_spec(
             run_spec=context.run_spec,
             secrets=context.secrets,
             replica_num=replica_num,
             replica_group_name=replica_group_name,
-        )
-    except JobConfigurationError as e:
-        logger.warning(
-            "%s: failed to build jobs to update replica %s in place: %s",
-            fmt(context.run_model),
-            replica_num,
-            e.msg,
-        )
-        return None
+        ),
+        f"failed to build jobs to update replica {replica_num} in place",
+    )
 
 
 def _compute_last_scaled_at(run_model: RunModel) -> Optional[datetime]:
@@ -706,26 +754,20 @@ async def _build_scale_up_job_models_or_skip(
     group_name: str,
     replica_num_start: int,
 ) -> list[JobModel]:
-    """Returns no jobs if they cannot be built, so the group is not scaled up this time."""
-    try:
-        return await build_scale_up_job_models(
+    """Returns no jobs if they are not built, so the group is not scaled up this time."""
+    new_job_models = await _build_jobs_or_skip(
+        context,
+        lambda: build_scale_up_job_models(
             run_model=context.run_model,
             run_spec=context.run_spec,
             secrets=context.secrets,
             replicas_diff=replicas_diff,
             group_name=group_name,
             replica_num_start=replica_num_start,
-        )
-    except JobConfigurationError as e:
-        # TODO: Emit a run event so that the user knows why the service is not scaled up.
-        # Events need deduplication since active runs are processed every few seconds.
-        logger.warning(
-            "%s: failed to build jobs to scale up replica group %s: %s",
-            fmt(context.run_model),
-            group_name,
-            e.msg,
-        )
-        return []
+        ),
+        f"failed to build jobs to scale up replica group {group_name}",
+    )
+    return new_job_models or []
 
 
 def _has_out_of_date_replicas(

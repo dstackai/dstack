@@ -3627,6 +3627,9 @@ class TestApplyPlan:
             run_name=run_spec.run_name,
             run_spec=run_spec,
         )
+        run_model.job_submission_failures = 3
+        run_model.job_submission_failed_at = run_model.submitted_at
+        await session.commit()
         run = run_model_to_run(run_model)
         run_spec.configuration_path = "new.dstack.yml"
         assert isinstance(run_spec.configuration, ServiceConfiguration)
@@ -3650,6 +3653,9 @@ class TestApplyPlan:
         updated_run = run_model_to_run(run_model)
         assert run.deployment_num == 0
         assert updated_run.deployment_num == 1
+        # The new configuration may fix job submissions, so they are retried right away
+        assert run_model.job_submission_failures == 0
+        assert run_model.job_submission_failed_at is None
         assert run.run_spec.configuration_path == "old.dstack.yml"
         assert updated_run.run_spec.configuration_path == "new.dstack.yml"
         assert isinstance(run.run_spec.configuration, ServiceConfiguration)

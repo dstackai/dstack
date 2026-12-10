@@ -2,7 +2,7 @@ import json
 import uuid
 from datetime import timedelta
 from typing import Optional
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import gpuhunt
 import pytest
@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.errors import JobConfigurationError, TransientJobConfigurationError
 from dstack._internal.core.models.configurations import (
+    ReplicaGroup,
     ScalingSpec,
     ServiceConfiguration,
     TaskConfiguration,
@@ -53,6 +54,7 @@ from dstack._internal.server.testing.common import (
     create_user,
     get_job_provisioning_data,
     get_run_spec,
+    list_events,
 )
 from dstack._internal.utils.common import get_current_datetime
 from tests._internal.server.background.pipeline_tasks.runs.helpers import (
@@ -485,7 +487,6 @@ class TestRunActiveWorker:
         # Retryable failure → PENDING with resubmission_attempt incremented
         assert run.status == RunStatus.PENDING
         assert run.resubmission_attempt == 1
-        assert run.resubmission_attempt_at is not None
         assert run.lock_token is None
 
     async def test_retries_no_capacity_replica_and_keeps_service_running(
@@ -587,6 +588,7 @@ class TestRunActiveWorker:
         assert run.status == RunStatus.RUNNING
         assert run.termination_reason is None
         assert run.termination_reason_message is None
+        assert run.job_submission_failures == 1
         assert run.lock_token is None
         jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
         assert len(jobs) == 2
@@ -1122,18 +1124,89 @@ class TestRunActiveWorker:
         worker: RunWorker,
         error: JobConfigurationError,
     ) -> None:
+        run = await self._create_service_to_scale_up(session, replica_groups=2)
+
+        with patch(_IMAGE_CONFIG_FETCH, side_effect=error) as fetch_mock:
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.RUNNING
+        assert run.termination_reason is None
+        assert run.lock_token is None
+        # The first failure skips building jobs for the other group
+        fetch_mock.assert_called_once()
+        assert run.job_submission_failures == 1
+        assert run.job_submission_failed_at is not None
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 1
+        events = await list_events(session)
+        assert [e.message for e in events] == [
+            f"Failed to create job submissions, will retry in 1m: {error.msg}"
+        ]
+
+    async def test_service_scale_up_waits_for_retry_delay_after_failure(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        run = await self._create_service_to_scale_up(session)
+        run.job_submission_failures = 2
+        run.job_submission_failed_at = get_current_datetime() - timedelta(minutes=1)
+        await session.commit()
+
+        fetch_mock = Mock()
+        with patch(_IMAGE_CONFIG_FETCH, fetch_mock):
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        fetch_mock.assert_not_called()
+        assert run.job_submission_failures == 2
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 1
+        assert await list_events(session) == []
+
+    async def test_service_scale_up_resets_failures_once_jobs_are_built(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        run = await self._create_service_to_scale_up(session)
+        run.job_submission_failures = 2
+        run.job_submission_failed_at = get_current_datetime() - timedelta(minutes=3)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.job_submission_failures == 0
+        assert run.job_submission_failed_at is None
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 2
+
+    async def _create_service_to_scale_up(
+        self, session: AsyncSession, replica_groups: int = 1
+    ) -> RunModel:
+        """A running service with one replica that needs one more replica in each group."""
         project = await create_project(session=session)
         user = await create_user(session=session)
         repo = await create_repo(session=session, project_id=project.id)
-        run_spec = get_run_spec(
-            repo_id=repo.name,
-            configuration=ServiceConfiguration(
+        if replica_groups == 1:
+            configuration = ServiceConfiguration(
                 port=8080,
                 image="ubuntu",
                 commands=["echo Hi!"],
                 replicas=Range[int](min=2, max=2),
-            ),
-        )
+            )
+        else:
+            configuration = ServiceConfiguration(
+                port=8080,
+                image="ubuntu",
+                groups=[
+                    ReplicaGroup(
+                        name=f"group{i}",
+                        replicas=Range[int](min=1, max=1),
+                        commands=["echo Hi!"],
+                    )
+                    for i in range(replica_groups + 1)
+                ],
+            )
+        run_spec = get_run_spec(repo_id=repo.name, configuration=configuration)
         run = await create_run(
             session=session,
             project=project,
@@ -1142,20 +1215,14 @@ class TestRunActiveWorker:
             run_spec=run_spec,
             status=RunStatus.RUNNING,
         )
-        await create_job(session=session, run=run, status=JobStatus.RUNNING, replica_num=0)
+        job = await create_job(session=session, run=run, status=JobStatus.RUNNING, replica_num=0)
+        if replica_groups > 1:
+            job_spec = get_job_spec(job)
+            job_spec.replica_group = "group0"
+            job.job_spec_data = job_spec.model_dump_json()
         lock_run(run)
         await session.commit()
-
-        with patch(_IMAGE_CONFIG_FETCH, side_effect=error):
-            await worker.process(run_to_pipeline_item(run))
-
-        await session.refresh(run)
-        assert run.status == RunStatus.RUNNING
-        assert run.termination_reason is None
-        assert run.desired_replica_count == 2
-        assert run.lock_token is None
-        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
-        assert len(jobs) == 1
+        return run
 
     async def test_service_scale_down(
         self, test_db, session: AsyncSession, worker: RunWorker

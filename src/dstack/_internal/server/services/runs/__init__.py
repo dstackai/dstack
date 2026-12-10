@@ -700,6 +700,9 @@ async def apply_plan(
             run_spec=run_spec.model_dump_json(),
             priority=run_spec.configuration.priority,
             deployment_num=new_deployment_num,
+            # The new configuration may fix the failure, e.g. registry credentials.
+            job_submission_failures=0,
+            job_submission_failed_at=None,
         )
     )
     await ensure_service_router_worker_sync_row(session, current_resource_model, run_spec)

@@ -1,11 +1,12 @@
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from dstack._internal.core.errors import JobConfigurationError
 from dstack._internal.core.models.configurations import (
     ServiceConfiguration,
 )
@@ -16,6 +17,7 @@ from dstack._internal.server.services.jobs import get_job_spec, get_jobs_from_ru
 from dstack._internal.server.services.runs import create_job_model_for_new_submission
 from dstack._internal.server.services.runs.replicas import build_replica_lists
 from dstack._internal.server.services.services.autoscalers import get_service_scaler
+from dstack._internal.utils.common import format_pretty_duration, get_current_datetime
 
 PerGroupDesiredCounts = dict[str, int]
 """Maps group_name → desired replica count"""
@@ -138,3 +140,37 @@ async def delete_superseded_no_capacity_job_submissions(
                 JobModel.job_provisioning_data.is_(None),
             )
         )
+
+
+# We use exponentially increasing retry delays for runs stuck in pending and for runs that fail
+# to create new job submissions. This prevents creation of too many job submissions and requests
+# to external services, e.g. when users set retry for a long period without capacity.
+_RETRY_DELAYS = [
+    timedelta(minutes=1),
+    timedelta(minutes=2),
+    timedelta(minutes=5),
+    timedelta(minutes=10),
+]
+
+
+def get_retry_delay(attempt: int) -> timedelta:
+    if attempt - 1 < len(_RETRY_DELAYS):
+        return _RETRY_DELAYS[attempt - 1]
+    return _RETRY_DELAYS[-1]
+
+
+def can_create_job_submissions(run_model: RunModel) -> bool:
+    """Returns False until the retry delay after the last failure to create job submissions."""
+    if run_model.job_submission_failures == 0 or run_model.job_submission_failed_at is None:
+        return True
+    duration_since_failure = get_current_datetime() - run_model.job_submission_failed_at
+    return duration_since_failure >= get_retry_delay(run_model.job_submission_failures)
+
+
+def get_job_submission_failure_event_message(
+    job_submission_failures: int, error: JobConfigurationError
+) -> str:
+    retry_delay = format_pretty_duration(
+        int(get_retry_delay(job_submission_failures).total_seconds())
+    )
+    return f"Failed to create job submissions, will retry in {retry_delay}: {error.msg}"

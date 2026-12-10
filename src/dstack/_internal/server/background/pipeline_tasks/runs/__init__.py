@@ -683,6 +683,13 @@ async def _apply_active_result(
             old_status=old_status,
             new_status=new_status,
         )
+        if result.event_message is not None:
+            events.emit(
+                session,
+                result.event_message,
+                actor=events.SystemActor(),
+                targets=[events.Target.from_model(run_model)],
+            )
         await session.commit()
 
 
