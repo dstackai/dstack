@@ -140,7 +140,14 @@ def configure_logging():
 
 def confirm_ask(prompt, **kwargs) -> bool:
     kwargs["console"] = console
-    return Confirm.ask(prompt=prompt, **kwargs)
+    try:
+        return Confirm.ask(prompt=prompt, **kwargs)
+    except EOFError:
+        console.print()
+        raise CLIError(
+            "Cannot ask for confirmation: no input available."
+            " Pass a flag such as -y/--yes if the command supports it."
+        )
 
 
 def add_row_from_dict(table: Table, data: dict[str, Any], **kwargs):

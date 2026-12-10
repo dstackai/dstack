@@ -17,10 +17,12 @@ from dstack._internal import settings
 from dstack._internal.cli.utils.common import (
     _get_cli_log_file,
     configure_logging,
+    confirm_ask,
     error_console,
     resolve_url,
     warn,
 )
+from dstack._internal.core.errors import CLIError
 from tests.http_mock import HTTPMock
 
 
@@ -207,3 +209,10 @@ class TestResolveURL:
     def test_raises_value_error_on_invalid_url(self):
         with pytest.raises(ValueError, match="Failed to resolve url"):
             resolve_url("http://server.test:abc")
+
+
+class TestConfirmAsk:
+    def test_raises_cli_error_when_input_is_closed(self):
+        with patch("dstack._internal.cli.utils.common.Confirm.ask", side_effect=EOFError):
+            with pytest.raises(CLIError, match="no input available"):
+                confirm_ask("Proceed?")

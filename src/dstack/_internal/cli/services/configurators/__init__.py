@@ -100,6 +100,9 @@ def load_apply_configuration(
             conf = parse_apply_configuration(yaml.safe_load(f))
     except OSError:
         raise ConfigurationError(f"Failed to load configuration from {configuration_path}")
+    except yaml.YAMLError as e:
+        source = APPLY_STDIN_NAME if isinstance(configuration_path, int) else configuration_path
+        raise ConfigurationError(f"Failed to parse configuration from {source}:\n{e}")
     if isinstance(configuration_path, int):
         return APPLY_STDIN_NAME, conf
     absolute_path = configuration_path.absolute()
