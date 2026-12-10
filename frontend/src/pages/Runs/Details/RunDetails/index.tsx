@@ -145,7 +145,11 @@ export const RunDetails = () => {
 
                     <div>
                         <Box variant="awsui-key-label">{t('projects.run.error')}</Box>
-                        <div>{runData.termination_reason_message ?? getRunError(runData) ?? '-'}</div>
+                        <div>
+                            {(runIsStopped(runData.status) ? runData.termination_reason_message : null) ??
+                                getRunError(runData) ??
+                                '-'}
+                        </div>
                     </div>
 
                     <div>

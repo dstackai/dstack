@@ -485,6 +485,7 @@ class TestRunActiveWorker:
         # Retryable failure → PENDING with resubmission_attempt incremented
         assert run.status == RunStatus.PENDING
         assert run.resubmission_attempt == 1
+        assert run.resubmission_attempt_at is not None
         assert run.lock_token is None
 
     async def test_retries_no_capacity_replica_and_keeps_service_running(
@@ -566,29 +567,20 @@ class TestRunActiveWorker:
         assert retried_job.status == JobStatus.SUBMITTED
         assert len(jobs) == 3
 
-    async def test_terminates_run_when_replica_retry_jobs_cannot_be_built(
-        self, test_db, session: AsyncSession, worker: RunWorker
+    @pytest.mark.parametrize(
+        "error",
+        [
+            JobConfigurationError("Error pulling configuration for image 'ubuntu': 403 Forbidden"),
+            TransientJobConfigurationError("503 Service Unavailable"),
+        ],
+        ids=["permanent", "transient"],
+    )
+    async def test_skips_replica_retry_when_jobs_cannot_be_built(
+        self, test_db, session: AsyncSession, worker: RunWorker, error: JobConfigurationError
     ) -> None:
         run = await self._create_service_with_replica_to_retry(session)
 
-        error_message = "Error pulling configuration for image 'ubuntu': 403 Forbidden"
-        with patch(_IMAGE_CONFIG_FETCH, side_effect=JobConfigurationError(error_message)):
-            await worker.process(run_to_pipeline_item(run))
-
-        await session.refresh(run)
-        assert run.status == RunStatus.TERMINATING
-        assert run.termination_reason == RunTerminationReason.SERVER_ERROR
-        assert run.termination_reason_message == error_message
-        assert run.lock_token is None
-        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
-        assert len(jobs) == 2
-
-    async def test_skips_replica_retry_when_jobs_cannot_be_built_temporarily(
-        self, test_db, session: AsyncSession, worker: RunWorker
-    ) -> None:
-        run = await self._create_service_with_replica_to_retry(session)
-
-        with patch(_IMAGE_CONFIG_FETCH, side_effect=TransientJobConfigurationError("503")):
+        with patch(_IMAGE_CONFIG_FETCH, side_effect=error):
             await worker.process(run_to_pipeline_item(run))
 
         await session.refresh(run)
@@ -1551,6 +1543,56 @@ class TestRunActiveWorker:
         assert jobs[0].id == job.id
         assert jobs[0].status == JobStatus.RUNNING
         assert jobs[0].deployment_num == 1
+
+    async def test_service_keeps_out_of_date_replica_when_jobs_cannot_be_built(
+        self, test_db, session: AsyncSession, worker: RunWorker, image_config_mock
+    ) -> None:
+        """
+        An out-of-date replica not receiving traffic is not replaced when it cannot be checked
+        for in-place update, since the replacement cannot be built either.
+        """
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            run_name="service-run",
+            configuration=ServiceConfiguration(
+                port=8080,
+                image="debian",
+                commands=["echo Hi!"],
+            ),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_name="service-run",
+            run_spec=run_spec,
+            status=RunStatus.PROVISIONING,
+            deployment_num=1,
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.PROVISIONING,
+            deployment_num=0,
+        )
+        run_id, job_id = run.id, job.id
+        lock_run(run)
+        await session.commit()
+
+        with patch(_IMAGE_CONFIG_FETCH, side_effect=TransientJobConfigurationError("503")):
+            await worker.process(run_to_pipeline_item(run))
+
+        session.expire_all()
+        res = await session.execute(select(JobModel).where(JobModel.run_id == run_id))
+        jobs = list(res.scalars().all())
+        assert len(jobs) == 1
+        assert jobs[0].id == job_id
+        assert jobs[0].status == JobStatus.PROVISIONING
+        assert jobs[0].deployment_num == 0
 
     async def test_service_rolling_deployment_scale_up(
         self, test_db, session: AsyncSession, worker: RunWorker

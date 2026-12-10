@@ -83,13 +83,11 @@ class GatewayError(ServerClientError):
 
 
 class JobConfigurationError(ServerClientError):
-    """Failed to build job specs from the run spec, e.g. the image config cannot be fetched."""
-
     msg = "Job configuration error"
 
 
 class TransientJobConfigurationError(JobConfigurationError):
-    """A `JobConfigurationError` that may succeed on retry, e.g. the registry is unavailable."""
+    """A `JobConfigurationError` that may succeed on retry"""
 
 
 class BackendError(DstackError):

@@ -862,8 +862,6 @@ def _print_dev_environment_connection_info(run: Run) -> None:
 def print_finished_message(run: Run):
     job_submission = run._run.latest_job_submission
     if job_submission is None or run._run.termination_reason_message is not None:
-        # The run's own message means that it failed for a reason no job explains,
-        # so the latest job submission would show an unrelated earlier failure.
         status_message = run._run.status_message
         error = run._run.error
         termination_reason = None

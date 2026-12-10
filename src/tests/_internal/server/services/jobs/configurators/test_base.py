@@ -1,8 +1,50 @@
+from typing import Type
+from unittest.mock import patch
+
 import pytest
 
-from dstack._internal.core.errors import ServerClientError
+from dstack._internal.core.errors import (
+    DockerRegistryError,
+    JobConfigurationError,
+    ServerClientError,
+    TransientDockerRegistryError,
+    TransientJobConfigurationError,
+)
 from dstack._internal.core.models.volumes import InstanceMountPoint, MountPoint, VolumeMountPoint
-from dstack._internal.server.services.jobs.configurators.base import interpolate_job_volumes
+from dstack._internal.server.services.jobs.configurators.base import (
+    _get_image_config_and_cpu_architectures,
+    interpolate_job_volumes,
+)
+
+
+class TestGetImageConfigAndCpuArchitectures:
+    @pytest.mark.parametrize(
+        ("registry_error", "expected_error"),
+        [
+            (TransientDockerRegistryError("503 Server Error"), TransientJobConfigurationError),
+            (DockerRegistryError("403 Client Error"), JobConfigurationError),
+        ],
+        ids=["transient", "permanent"],
+    )
+    def test_raises_job_configuration_error(
+        self,
+        registry_error: DockerRegistryError,
+        expected_error: Type[JobConfigurationError],
+    ):
+        with (
+            patch(
+                "dstack._internal.server.services.jobs.configurators.base"
+                ".get_image_config_and_cpu_architectures",
+                side_effect=registry_error,
+            ),
+            pytest.raises(expected_error) as exc_info,
+        ):
+            _get_image_config_and_cpu_architectures("registry.example.com/image:tag", None)
+        assert type(exc_info.value) is expected_error
+        assert exc_info.value.msg == (
+            "Error pulling configuration for image 'registry.example.com/image:tag'"
+            f" from the docker registry: {registry_error}"
+        )
 
 
 class TestInterpolateJobVolumes:

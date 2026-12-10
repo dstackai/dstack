@@ -1,7 +1,7 @@
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 
 from dstack._internal.core.errors import JobConfigurationError, TransientJobConfigurationError
@@ -16,7 +16,7 @@ from dstack._internal.server.background.pipeline_tasks.runs.common import (
 from dstack._internal.server.models import JobModel, RunModel
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.runs import gateway_registration_failed
-from dstack._internal.utils.common import get_current_datetime
+from dstack._internal.utils.common import format_pretty_duration, get_current_datetime
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -26,6 +26,8 @@ class PendingRunUpdateMap(ItemUpdateMap, total=False):
     status: RunStatus
     termination_reason: Optional[RunTerminationReason]
     termination_reason_message: Optional[str]
+    resubmission_attempt: int
+    resubmission_attempt_at: Optional[datetime]
     desired_replica_count: int
     desired_replica_counts: Optional[str]
 
@@ -43,6 +45,8 @@ class PendingContext:
 class PendingResult:
     run_update_map: PendingRunUpdateMap
     new_job_models: list[JobModel]
+    event_message: Optional[str] = None
+    """A run event to emit along with the update, e.g. why the run keeps pending."""
 
 
 async def process_pending_run(context: PendingContext) -> Optional[PendingResult]:
@@ -137,15 +141,33 @@ async def _process_pending_service(context: PendingContext) -> Optional[PendingR
 
 def _get_job_configuration_error_result(
     run_model: RunModel, error: JobConfigurationError
-) -> Optional[PendingResult]:
+) -> PendingResult:
     """
-    Returns None to retry later if the error is transient.
+    Delays the next resubmission attempt if the error is transient.
     Otherwise, terminates the run since its jobs cannot be resubmitted.
     """
     if isinstance(error, TransientJobConfigurationError):
-        logger.warning("%s: failed to build jobs, will retry: %s", fmt(run_model), error.msg)
-        return None
-    logger.warning("%s: failed to build jobs: %s", fmt(run_model), error.msg)
+        resubmission_attempt = run_model.resubmission_attempt + 1
+        retry_delay = format_pretty_duration(
+            int(_get_retry_delay(resubmission_attempt).total_seconds())
+        )
+        logger.warning(
+            "%s: failed to create job submissions, will retry in %s: %s",
+            fmt(run_model),
+            retry_delay,
+            error.msg,
+        )
+        return PendingResult(
+            run_update_map=PendingRunUpdateMap(
+                resubmission_attempt=resubmission_attempt,
+                resubmission_attempt_at=get_current_datetime(),
+            ),
+            new_job_models=[],
+            event_message=(
+                f"Failed to create job submissions, will retry in {retry_delay}: {error.msg}"
+            ),
+        )
+    logger.warning("%s: failed to create job submissions: %s", fmt(run_model), error.msg)
     return PendingResult(
         run_update_map=PendingRunUpdateMap(
             status=RunStatus.TERMINATING,
@@ -157,20 +179,20 @@ def _get_job_configuration_error_result(
 
 
 def _is_ready_for_resubmission(run_model: RunModel) -> bool:
-    if not run_model.jobs:
-        # No jobs yet — should not be possible for resubmission, but allow processing.
-        return True
-    last_processed_at = max(job.last_processed_at for job in run_model.jobs)
-    duration_since_processing = get_current_datetime() - last_processed_at
-    return duration_since_processing >= _get_retry_delay(run_model.resubmission_attempt)
+    resubmission_attempt_at = run_model.resubmission_attempt_at
+    if resubmission_attempt_at is None:
+        # Runs that became pending before `resubmission_attempt_at` was introduced.
+        if not run_model.jobs:
+            return True
+        resubmission_attempt_at = max(job.last_processed_at for job in run_model.jobs)
+    duration_since_attempt = get_current_datetime() - resubmission_attempt_at
+    return duration_since_attempt >= _get_retry_delay(run_model.resubmission_attempt)
 
 
 # We use exponentially increasing retry delays for pending runs.
 # This prevents creation of too many job submissions for runs stuck in pending,
 # e.g. when users set retry for a long period without capacity.
 _PENDING_RETRY_DELAYS = [
-    timedelta(seconds=15),
-    timedelta(seconds=30),
     timedelta(minutes=1),
     timedelta(minutes=2),
     timedelta(minutes=5),

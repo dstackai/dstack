@@ -128,8 +128,8 @@ class TestRunPendingWorker:
             status=RunStatus.PENDING,
             resubmission_attempt=1,
         )
-        # Create a job with old last_processed_at so retry delay is met (>15s for attempt 1)
-        old_time = get_current_datetime() - timedelta(minutes=1)
+        # Create a job with old last_processed_at so retry delay is met (>1m for attempt 1)
+        old_time = get_current_datetime() - timedelta(minutes=2)
         old_job = await create_job(
             session=session,
             run=run,
@@ -201,11 +201,22 @@ class TestRunPendingWorker:
             for e in events
         )
 
-    async def test_keeps_run_pending_when_jobs_cannot_be_built_temporarily(
-        self, test_db, session: AsyncSession, worker: RunWorker
+    @pytest.mark.parametrize(
+        ("resubmission_attempt", "retry_delay"),
+        [(0, "1m"), (1, "2m"), (10, "10m")],
+    )
+    async def test_delays_resubmission_when_jobs_cannot_be_built_temporarily(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: RunWorker,
+        resubmission_attempt: int,
+        retry_delay: str,
     ) -> None:
         run = await self._create_resubmittable_run(
-            session, TaskConfiguration(image="ubuntu", commands=["echo"])
+            session,
+            TaskConfiguration(image="ubuntu", commands=["echo"]),
+            resubmission_attempt=resubmission_attempt,
         )
 
         with patch(
@@ -219,12 +230,49 @@ class TestRunPendingWorker:
         assert run.status == RunStatus.PENDING
         assert run.termination_reason is None
         assert run.termination_reason_message is None
+        assert run.resubmission_attempt == resubmission_attempt + 1
+        assert run.resubmission_attempt_at is not None
+        assert get_current_datetime() - run.resubmission_attempt_at < timedelta(minutes=1)
         assert run.lock_token is None
         jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
         assert len(jobs) == 1
+        events = await list_events(session)
+        assert [e.message for e in events] == [
+            f"Failed to create job submissions, will retry in {retry_delay}:"
+            " 503 Service Unavailable"
+        ]
+
+    @pytest.mark.parametrize(
+        ("resubmission_attempt_ago", "resubmitted"),
+        [(timedelta(seconds=50), False), (timedelta(seconds=70), True)],
+    )
+    async def test_counts_retry_delay_from_resubmission_attempt_at(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: RunWorker,
+        resubmission_attempt_ago: timedelta,
+        resubmitted: bool,
+    ) -> None:
+        run = await self._create_resubmittable_run(
+            session, TaskConfiguration(image="ubuntu", commands=["echo"])
+        )
+        # The jobs alone would allow resubmission. The later attempt delays it.
+        run.resubmission_attempt_at = get_current_datetime() - resubmission_attempt_ago
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == (RunStatus.SUBMITTED if resubmitted else RunStatus.PENDING)
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == (2 if resubmitted else 1)
 
     async def _create_resubmittable_run(
-        self, session: AsyncSession, configuration: AnyRunConfiguration
+        self,
+        session: AsyncSession,
+        configuration: AnyRunConfiguration,
+        resubmission_attempt: int = 1,
     ) -> RunModel:
         project = await create_project(session=session)
         user = await create_user(session=session)
@@ -236,13 +284,13 @@ class TestRunPendingWorker:
             user=user,
             run_spec=get_run_spec(repo_id=repo.name, configuration=configuration),
             status=RunStatus.PENDING,
-            resubmission_attempt=1,
+            resubmission_attempt=resubmission_attempt,
         )
         await create_job(
             session=session,
             run=run,
             status=JobStatus.FAILED,
-            last_processed_at=get_current_datetime() - timedelta(minutes=1),
+            last_processed_at=get_current_datetime() - timedelta(hours=1),
         )
         lock_run(run)
         await session.commit()

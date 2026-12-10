@@ -188,10 +188,17 @@ def _is_job_active(status: JobStatus) -> bool:
     )
 
 
+def _has_run_level_failure(run: CoreRun) -> bool:
+    """Whether the run failed for a reason that its latest job submission does not show."""
+    return run.status.is_finished() and run.termination_reason_message is not None
+
+
 def _format_run_status(run) -> str:
     status_text = (
         run.latest_job_submission.status_message
-        if run.status.is_finished() and run.latest_job_submission
+        if run.status.is_finished()
+        and run.latest_job_submission
+        and not _has_run_level_failure(run)
         else run.status_message
     )
     # Inline of _get_run_status_style
@@ -496,7 +503,8 @@ def get_runs_table(
                 job_row["RESOURCES"] = _resources
                 job_row["GPU"] = _gpu
                 job_row["PRICE"] = _price
-                job_row["STATUS"] = _status
+                if not _has_run_level_failure(run):
+                    job_row["STATUS"] = _status
             add_row_from_dict(table, job_row, style="secondary" if len(run.jobs) != 1 else None)
 
     return table

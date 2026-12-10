@@ -23,6 +23,7 @@ class TerminatingRunUpdateMap(ItemUpdateMap, total=False):
     next_triggered_at: Optional[datetime]
     fleet_id: Optional[uuid.UUID]
     resubmission_attempt: int
+    resubmission_attempt_at: Optional[datetime]
 
 
 class TerminatingRunJobUpdateMap(ItemUpdateMap, total=False):
@@ -117,5 +118,6 @@ def _get_run_update_map(run_model: models.RunModel) -> TerminatingRunUpdateMap:
             next_triggered_at=_get_next_triggered_at(run_spec),
             fleet_id=None,
             resubmission_attempt=0,
+            resubmission_attempt_at=None,
         )
     return TerminatingRunUpdateMap(status=termination_reason.to_status())

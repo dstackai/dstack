@@ -192,7 +192,10 @@ def _is_transient_registry_error(error: Exception) -> bool:
         status_code = error.got
     if status_code is None:
         return False
-    return status_code == HTTPStatus.TOO_MANY_REQUESTS or status_code >= 500
+    return (
+        status_code in (HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_MANY_REQUESTS)
+        or status_code >= 500
+    )
 
 
 def _cpu_arch_from_string(architecture: str) -> Optional[gpuhunt.CPUArchitecture]:

@@ -459,6 +459,13 @@ async def _apply_pending_result(
             old_status=context.run_model.status,
             new_status=result.run_update_map.get("status", context.run_model.status),
         )
+        if result.event_message is not None:
+            events.emit(
+                session,
+                result.event_message,
+                actor=events.SystemActor(),
+                targets=[events.Target.from_model(context.run_model)],
+            )
         await _unlock_related_jobs(
             session=session,
             item=item,
