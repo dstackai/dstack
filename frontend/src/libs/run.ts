@@ -78,7 +78,11 @@ export const getRunStatus = (run: IRun) => {
 };
 
 export const getRunStatusMessage = (run: IRun): string => {
-    if (finishedRunStatuses.includes(run.status) && run.latest_job_submission?.status_message) {
+    if (
+        finishedRunStatuses.includes(run.status) &&
+        !run.termination_reason_message &&
+        run.latest_job_submission?.status_message
+    ) {
         return capitalize(run.latest_job_submission.status_message);
     } else {
         return capitalize(run.status_message || run.status);

@@ -41,6 +41,8 @@ def get_apply_plan_excludes(plan: ApplyRunPlanInput) -> Optional[IncludeExcludeS
     if current_resource is not None:
         current_resource_excludes: IncludeExcludeStrDictType = {}
         apply_plan_excludes["current_resource"] = current_resource_excludes
+        if current_resource.termination_reason_message is None:
+            current_resource_excludes["termination_reason_message"] = True
         current_resource_excludes["run_spec"] = get_run_spec_excludes(current_resource.run_spec)
         current_resource_excludes["jobs"] = {
             "__all__": {

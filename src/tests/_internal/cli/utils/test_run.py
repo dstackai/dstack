@@ -355,6 +355,22 @@ class TestGetRunsTable:
         status_style = get_table_cell_style(table, "STATUS", 0)
         assert status_style == expected_style
 
+    async def test_status_shows_run_level_failure(self, session: AsyncSession):
+        api_run = await create_run_with_job(
+            session=session,
+            job_status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            termination_reason_message="No matching fleet found.",
+        )
+        # The run failed later, when its jobs could not be resubmitted
+        api_run._run.termination_reason_message = "Error pulling configuration for image"
+
+        table = get_runs_table([api_run], verbose=False)
+        cells = get_table_cells(table)
+
+        assert len(cells) == 1
+        assert cells[0]["STATUS"] == "failed"
+
     async def test_multi_node_task_with_multiple_jobs(self, session: AsyncSession):
         # Verifies that a multi-node task with 3 jobs (all same replica_num=0, different job_num=0,1,2)
         # displays only job= in table rows, not replica=, since all jobs share the same replica.

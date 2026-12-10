@@ -700,6 +700,8 @@ class Run(CoreModel):
     """`termination_reason` stores `RunTerminationReason`.
     `str` allows adding new enum members without breaking compatibility with old clients.
     """
+    termination_reason_message: Optional[str] = None
+    """`termination_reason_message` details a run-level failure that no job explains."""
     run_spec: RunSpec
     jobs: List[Job]
     latest_job_submission: Optional[JobSubmission] = None

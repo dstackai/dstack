@@ -397,6 +397,7 @@ declare interface IRun {
     submitted_at: string;
     status: TJobStatus;
     error?: string | null;
+    termination_reason_message?: string | null;
     jobs: IJob[];
     run_spec: IRunSpec;
     latest_job_submission?: IJobSubmission;

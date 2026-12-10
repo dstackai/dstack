@@ -1,15 +1,16 @@
 import contextlib
 import re
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import Annotated, List, Optional
 
 import gpuhunt
 import requests
 from dxf import DXF, DXFBase
-from dxf.exceptions import DXFError
+from dxf.exceptions import DXFError, DXFUnexpectedStatusCodeError
 from pydantic import Field, ValidationError, field_validator
 
-from dstack._internal.core.errors import DockerRegistryError
+from dstack._internal.core.errors import DockerRegistryError, TransientDockerRegistryError
 from dstack._internal.core.models.common import CoreModel, RegistryAuth, validate_json_extra_ignore
 from dstack._internal.server import settings as server_settings
 from dstack._internal.server.utils.common import join_byte_stream_checked
@@ -135,7 +136,9 @@ def get_image_config_and_cpu_architectures(
             return image_config, cpu_architectures
 
         except (DXFError, requests.RequestException, ValidationError) as e:
-            raise DockerRegistryError(e)
+            if _is_transient_registry_error(e):
+                raise TransientDockerRegistryError(e) from e
+            raise DockerRegistryError(e) from e
         except (ValueError, KeyError) as e:
             # E.g. a non-JSON manifest or a manifest without the fields DXF expects
             raise DockerRegistryError(f"Unexpected image manifest from the registry: {e!r}") from e
@@ -170,6 +173,29 @@ def is_valid_docker_volume_target(path: str) -> bool:
     if path.endswith("/") and path != "/":
         return False
     return DOCKER_TARGET_PATH_PATTERN.match(path) is not None
+
+
+def _is_transient_registry_error(error: Exception) -> bool:
+    if isinstance(
+        error,
+        (
+            requests.ConnectionError,
+            requests.Timeout,
+            requests.exceptions.ChunkedEncodingError,
+        ),
+    ):
+        return True
+    status_code = None
+    if isinstance(error, requests.HTTPError) and error.response is not None:
+        status_code = error.response.status_code
+    elif isinstance(error, DXFUnexpectedStatusCodeError):
+        status_code = error.got
+    if status_code is None:
+        return False
+    return (
+        status_code in (HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_MANY_REQUESTS)
+        or status_code >= 500
+    )
 
 
 def _cpu_arch_from_string(architecture: str) -> Optional[gpuhunt.CPUArchitecture]:

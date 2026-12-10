@@ -4,9 +4,11 @@ from unittest.mock import MagicMock, patch
 
 import gpuhunt
 import pytest
+import requests
+from dxf.exceptions import DXFUnauthorizedError, DXFUnexpectedStatusCodeError
 
 import dstack._internal.server.settings as server_settings
-from dstack._internal.core.errors import DockerRegistryError
+from dstack._internal.core.errors import DockerRegistryError, TransientDockerRegistryError
 from dstack._internal.core.models.common import RegistryAuth, validate_extra_ignore
 from dstack._internal.server.services import docker as docker_services
 from dstack._internal.server.services.docker import (
@@ -280,6 +282,12 @@ def _image_manifest(digest: str) -> str:
     return json.dumps({"config": {"digest": digest, "size": 7023}})
 
 
+def _http_error(status_code: int) -> requests.HTTPError:
+    response = requests.Response()
+    response.status_code = status_code
+    return requests.HTTPError(f"{status_code} Error", response=response)
+
+
 class TestGetImageConfigAndCpuArchitectures:
     """
     `get_manifest()` returns a dict of platform -> manifest JSON for an image index
@@ -410,4 +418,42 @@ class TestGetImageConfigAndCpuArchitectures:
             patch.object(docker_services, "DXF", return_value=registry_client),
             pytest.raises(DockerRegistryError, match="Unexpected image manifest"),
         ):
+            get_image_config_and_cpu_architectures("debian", None)
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            _http_error(500),
+            _http_error(503),
+            _http_error(429),
+            DXFUnexpectedStatusCodeError(502, 200),
+            requests.ConnectionError("Connection refused"),
+            requests.Timeout("Read timed out"),
+        ],
+        ids=["500", "503", "429", "dxf-502", "connection-error", "timeout"],
+    )
+    def test_reports_transient_registry_errors(self, error: Exception):
+        with pytest.raises(TransientDockerRegistryError):
+            self._get_image_config_with_error(error)
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            _http_error(403),
+            _http_error(404),
+            DXFUnauthorizedError(),
+            DXFUnexpectedStatusCodeError(400, 200),
+        ],
+        ids=["403", "404", "dxf-unauthorized", "dxf-400"],
+    )
+    def test_reports_permanent_registry_errors(self, error: Exception):
+        with pytest.raises(DockerRegistryError) as exc_info:
+            self._get_image_config_with_error(error)
+        assert not isinstance(exc_info.value, TransientDockerRegistryError)
+
+    def _get_image_config_with_error(self, error: Exception) -> None:
+        registry_client = MagicMock()
+        registry_client.__enter__.return_value = registry_client
+        registry_client.get_manifest.side_effect = error
+        with patch.object(docker_services, "DXF", return_value=registry_client):
             get_image_config_and_cpu_architectures("debian", None)
