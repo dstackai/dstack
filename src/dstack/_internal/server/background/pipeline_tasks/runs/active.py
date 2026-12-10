@@ -162,6 +162,9 @@ async def process_active_run(context: ActiveContext) -> ActiveResult:
     if transition.new_status == RunStatus.PENDING:
         job_id_to_update_map = _build_terminate_retrying_jobs_map(analysis.replicas_to_retry)
     elif transition.new_status not in {RunStatus.TERMINATING, RunStatus.PENDING}:
+        # Retries and service processing are exclusive:
+        # scaling and rolling don't count retrying replicas as active.
+        # While the retry is skipped, service processing is held back too.
         if analysis.replicas_to_retry:
             new_job_models = await _build_retry_job_models_or_skip(
                 context, job_builds_state, analysis.replicas_to_retry

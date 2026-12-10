@@ -701,6 +701,9 @@ async def apply_plan(
             priority=run_spec.configuration.priority,
             deployment_num=new_deployment_num,
             # The new configuration may fix the failure, e.g. registry credentials.
+            # A pipeline pass that loaded the run before this update may still count
+            # a failure from the old spec and delay the next attempt. That is acceptable:
+            # the pass after the delay uses the new spec.
             job_submission_failures=0,
             job_submission_failed_at=None,
         )
