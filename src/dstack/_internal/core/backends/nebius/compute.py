@@ -86,10 +86,12 @@ CONFIGURABLE_DISK_SIZE = Range[Memory](
 RESOURCE_ADVICE_CACHE_TTL = 600
 """Seconds to cache tenant advice across offer refreshes; matches AWS's quota cache."""
 WAIT_FOR_DISK_TIMEOUT = 20
-WAIT_FOR_PRICING_POLICY_TIMEOUT = 30
+WAIT_FOR_PRICING_POLICY_TIMEOUT = 120
 WAIT_FOR_INSTANCE_TIMEOUT = 30
 WAIT_FOR_INSTANCE_UPDATE_INTERVAL = 2.5
 DELETE_INSTANCE_TIMEOUT = 25
+DELETE_PRICING_POLICY_TIMEOUT = 30
+DELETE_PRICING_POLICY_RETRY_INTERVAL = 2.5
 DOCKER_DAEMON_CONFIG = {
     "runtimes": {"nvidia": {"args": [], "path": "nvidia-container-runtime"}},
     # Workaround for https://github.com/NVIDIA/nvidia-container-toolkit/issues/48
@@ -318,6 +320,10 @@ class NebiusCompute(
                     # Prevent the spot price from growing above what dstack shows
                     max_price=str(_get_pricing_policy_max_price(instance_offer)),
                 )
+                logger.debug(
+                    "Blocking until pricing policy %s is created",
+                    create_pricing_policy_op.resource_id,
+                )
                 resources.wait_for_operation(
                     create_pricing_policy_op, timeout=WAIT_FOR_PRICING_POLICY_TIMEOUT
                 )
@@ -350,9 +356,12 @@ class NebiusCompute(
             _wait_for_instance(self._sdk, create_instance_op)
         except BaseException:
             # Best-effort rollback. It may leave resources behind, e.g. the boot disk if
-            # the instance is not deleted within DELETE_INSTANCE_TIMEOUT. This is accepted:
+            # the instance is not deleted within DELETE_INSTANCE_TIMEOUT, or a pricing policy
+            # still creating after DELETE_PRICING_POLICY_TIMEOUT. This is accepted:
             # leftovers carry provider_ref in labels or names and are handled by orphan cleanup.
+            instance_deleted = True
             if create_instance_op is not None:
+                instance_deleted = False
                 try:
                     with resources.ignore_errors([StatusCode.NOT_FOUND]):
                         delete_instance_op = resources.delete_instance(
@@ -361,21 +370,10 @@ class NebiusCompute(
                         resources.wait_for_operation(
                             delete_instance_op, timeout=DELETE_INSTANCE_TIMEOUT
                         )
+                    instance_deleted = True
                 except Exception as e:
                     logger.exception(
                         "Could not delete instance %s: %s", create_instance_op.resource_id, e
-                    )
-            if create_pricing_policy_op is not None:
-                try:
-                    with resources.ignore_errors([StatusCode.NOT_FOUND]):
-                        resources.delete_pricing_policy(
-                            self._sdk, create_pricing_policy_op.resource_id
-                        )
-                except Exception as e:
-                    logger.exception(
-                        "Could not delete pricing policy %s: %s",
-                        create_pricing_policy_op.resource_id,
-                        e,
                     )
             try:
                 with resources.ignore_errors([StatusCode.NOT_FOUND]):
@@ -384,6 +382,19 @@ class NebiusCompute(
                 logger.exception(
                     "Could not delete boot disk %s: %s", create_disk_op.resource_id, e
                 )
+            if create_pricing_policy_op is not None:
+                try:
+                    _delete_pricing_policy_on_rollback(
+                        self._sdk,
+                        create_pricing_policy_op,
+                        timeout=DELETE_PRICING_POLICY_TIMEOUT if instance_deleted else 0,
+                    )
+                except Exception as e:
+                    logger.exception(
+                        "Could not delete pricing policy %s: %s",
+                        create_pricing_policy_op.resource_id,
+                        e,
+                    )
             raise
         return JobProvisioningData(
             backend=instance_offer.backend,
@@ -680,6 +691,49 @@ def _wait_for_instance(sdk: SDK, op: resources.NebiusOperation) -> None:
             per_retry_timeout=resources.REQUEST_TIMEOUT,
             auth_options=resources.REQUEST_AUTH_OPTIONS,
         )
+
+
+def _delete_pricing_policy_on_rollback(
+    sdk: SDK, create_op: resources.NebiusOperation, timeout: float
+) -> None:
+    """
+    Deletes a pricing policy created during a failed launch. Waits for creation to finish
+    and retries while Nebius rejects deletion with FAILED_PRECONDITION (e.g. still CREATING).
+    """
+    deadline = time.monotonic() + timeout
+    if not create_op.done():
+        if timeout <= 0:
+            logger.warning(
+                "Pricing policy %s is still being created; leaving it for orphan cleanup",
+                create_op.resource_id,
+            )
+            return
+        try:
+            resources.wait_for_operation(create_op, timeout=timeout)
+        except TimeoutError:
+            logger.warning(
+                "Pricing policy %s is still being created; leaving it for orphan cleanup",
+                create_op.resource_id,
+            )
+            return
+    while True:
+        try:
+            with resources.ignore_errors([StatusCode.NOT_FOUND]):
+                resources.delete_pricing_policy(sdk, create_op.resource_id)
+            return
+        except RequestError as e:
+            if e.status.code != StatusCode.FAILED_PRECONDITION:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning(
+                    "Pricing policy %s could not be deleted yet (%s);"
+                    " leaving it for orphan cleanup",
+                    create_op.resource_id,
+                    e.status.message,
+                )
+                return
+            time.sleep(min(DELETE_PRICING_POLICY_RETRY_INTERVAL, remaining))
 
 
 def _delete_resources(
