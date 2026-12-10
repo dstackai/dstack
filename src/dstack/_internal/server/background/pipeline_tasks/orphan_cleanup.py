@@ -543,10 +543,9 @@ def _get_resource_group_decision(
         )
     # Backends may list owner types that orphan cleanup does not support yet
     logger.warning(
-        "Ignoring resource group %s in %s/%s with unsupported owner type %s",
+        "Ignoring resource group %s in %s with unsupported owner type %s",
         resource_group.provider_ref,
-        orphan_cleanup_model.backend.project.name,
-        orphan_cleanup_model.backend.type.value,
+        _get_location(orphan_cleanup_model, resource_group),
         resource_group.owner_type.value,
     )
     return _ResourceGroupDecision.IGNORE
@@ -562,18 +561,16 @@ async def _handle_orphaned_resource_group(
         # is reported (logged, sent to Sentry, emitted as an event) on every cleanup
         # of the backend, i.e. at most once per cleanup interval while the backend is eligible.
         logger.info(
-            "Found orphaned %s %s in %s/%s",
+            "Found orphaned %s %s in %s",
             resource_group.owner_type.value,
             resource_group.provider_ref,
-            orphan_cleanup_model.backend.project.name,
-            orphan_cleanup_model.backend.type.value,
+            _get_location(orphan_cleanup_model, resource_group),
         )
         sentry_sdk.capture_message(
-            "Detected orphaned {} {} in {}/{}".format(
+            "Detected orphaned {} {} in {}".format(
                 resource_group.owner_type.value,
                 resource_group.provider_ref,
-                orphan_cleanup_model.backend.project.name,
-                orphan_cleanup_model.backend.type.value,
+                _get_location(orphan_cleanup_model, resource_group),
             )
         )
         return _ResourceGroupDecision.ORPHAN
@@ -584,48 +581,64 @@ async def _handle_orphaned_resource_group(
         # so a listed owner resource has just been requested to be deleted.
         if resource_group.primary_id is not None:
             logger.info(
-                "Started cleaning up orphaned %s %s in %s/%s",
+                "Started cleaning up orphaned %s %s in %s",
                 resource_group.owner_type.value,
                 resource_group.provider_ref,
-                orphan_cleanup_model.backend.project.name,
-                orphan_cleanup_model.backend.type.value,
+                _get_location(orphan_cleanup_model, resource_group),
             )
             return _ResourceGroupDecision.DELETING
         logger.info(
-            "Cleanup of orphaned %s %s in %s/%s is skipped because the termination is in progress",
+            "Cleanup of orphaned %s %s in %s is skipped because the termination is in progress",
             resource_group.owner_type.value,
             resource_group.provider_ref,
-            orphan_cleanup_model.backend.project.name,
-            orphan_cleanup_model.backend.type.value,
+            _get_location(orphan_cleanup_model, resource_group),
         )
         return _ResourceGroupDecision.SKIP
     except Exception as e:
         if isinstance(e, BackendError):
             logger.warning(
-                "Cleanup of orphaned %s %s in %s/%s is skipped due to error: %s",
+                "Cleanup of orphaned %s %s in %s is skipped due to error: %s",
                 resource_group.owner_type.value,
                 resource_group.provider_ref,
-                orphan_cleanup_model.backend.project.name,
-                orphan_cleanup_model.backend.type.value,
+                _get_location(orphan_cleanup_model, resource_group),
                 repr(e),
             )
         else:
             logger.exception(
-                "Cleanup of orphaned %s %s in %s/%s is skipped because of unexpected exception",
+                "Cleanup of orphaned %s %s in %s is skipped because of unexpected exception",
                 resource_group.owner_type.value,
                 resource_group.provider_ref,
-                orphan_cleanup_model.backend.project.name,
-                orphan_cleanup_model.backend.type.value,
+                _get_location(orphan_cleanup_model, resource_group),
             )
         return _ResourceGroupDecision.DELETE_FAILED
     logger.info(
-        "Cleaned up orphaned %s %s in %s/%s",
+        "Cleaned up orphaned %s %s in %s",
         resource_group.owner_type.value,
         resource_group.provider_ref,
-        orphan_cleanup_model.backend.project.name,
-        orphan_cleanup_model.backend.type.value,
+        _get_location(orphan_cleanup_model, resource_group),
     )
     return _ResourceGroupDecision.ORPHAN
+
+
+def _get_location(
+    orphan_cleanup_model: OrphanCleanupModel, resource_group: ListedResourceGroup
+) -> str:
+    """
+    Returns `project/backend (resource_backend/region)`. The resource group's backend
+    is shown since it may differ from the configured backend, e.g. for dstack Sky base backends.
+    """
+    return "{}/{} ({})".format(
+        orphan_cleanup_model.backend.project.name,
+        orphan_cleanup_model.backend.type.value,
+        _get_resource_group_location(resource_group),
+    )
+
+
+def _get_resource_group_location(resource_group: ListedResourceGroup) -> str:
+    location = resource_group.backend.value
+    if resource_group.region is not None:
+        location += f"/{resource_group.region}"
+    return location
 
 
 def _get_orphan_event(
@@ -664,9 +677,7 @@ def _get_orphan_event_message(
         action = "being deleted"
     else:
         action = "deleted"
-    location = resource_group.backend.value
-    if resource_group.region is not None:
-        location += f"/{resource_group.region}"
+    location = _get_resource_group_location(resource_group)
     message = (
         f"Orphaned resources {action} in {location}, provider_ref {resource_group.provider_ref}"
     )
@@ -699,11 +710,10 @@ def _get_instance_group_decision(
             # Stuck pending instances are unexpected. If this changes,
             # we may treat them as orphans instead of error log and skip.
             logger.error(
-                "Resource group %s in %s/%s was created at %s for instance %s"
+                "Resource group %s in %s was created at %s for instance %s"
                 " that is still pending. The instance may be stuck in pending.",
                 resource_group.provider_ref,
-                orphan_cleanup_model.backend.project.name,
-                orphan_cleanup_model.backend.type.value,
+                _get_location(orphan_cleanup_model, resource_group),
                 resource_group.created_at,
                 instance_model.name,
             )
@@ -718,11 +728,10 @@ def _get_instance_group_decision(
     provisioning_data = get_instance_provisioning_data(instance_model)
     if provisioning_data is None:
         logger.error(
-            "Failed to classify resource group %s in %s/%s:"
+            "Failed to classify resource group %s in %s:"
             " provisioning_data is None for active instance %s",
             resource_group.provider_ref,
-            orphan_cleanup_model.backend.project.name,
-            orphan_cleanup_model.backend.type.value,
+            _get_location(orphan_cleanup_model, resource_group),
             instance_model.name,
         )
         return _ResourceGroupDecision.IGNORE

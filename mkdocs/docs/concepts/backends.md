@@ -1658,6 +1658,11 @@ projects:
     * Creating volumes: `read:volumes`, `write:volumes`, and `delete:volumes`
     * Registering existing volumes: `read:volumes`
 
+!!! warning "Limitations"
+    Runs using the Daytona backend are limited to approximately 24 hours. After that,
+    `dstack` terminates the instance, and the run fails by default. With `retry: true`,
+    `dstack` resubmits the run.
+
 ### Lium
 
 Create an API key under **Access → API Keys** in the

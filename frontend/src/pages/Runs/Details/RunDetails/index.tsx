@@ -9,6 +9,7 @@ import { Box, ColumnLayout, Container, Header, Loader, NavigateLink, StatusIndic
 import { DATE_TIME_FORMAT } from 'consts';
 import {
     getRunError,
+    getRunImagePullProgress,
     getRunPriority,
     getRunProbeStatuses,
     getRunStatus,
@@ -19,6 +20,7 @@ import {
 import { ROUTES } from 'routes';
 import { useGetRunQuery } from 'services/run';
 
+import { ImagePullProgress } from 'pages/Runs/components/ImagePullProgress';
 import { runIsStopped } from 'pages/Runs/utils';
 
 import {
@@ -73,6 +75,8 @@ export const RunDetails = () => {
 
     const statusMessage = getRunStatusMessage(runData);
 
+    const pullProgress = getRunImagePullProgress(runData);
+
     const renderRobeStatuses = () => {
         const statuses = getRunProbeStatuses(runData);
 
@@ -114,6 +118,12 @@ export const RunDetails = () => {
                                 colorOverride={getStatusIconColor(status, terminationReason, statusMessage)}
                             >
                                 {statusMessage}
+                                {pullProgress && (
+                                    <>
+                                        &nbsp;
+                                        <ImagePullProgress progress={pullProgress} />
+                                    </>
+                                )}
                             </StatusIndicator>
                         </div>
                     </div>
@@ -145,7 +155,11 @@ export const RunDetails = () => {
 
                     <div>
                         <Box variant="awsui-key-label">{t('projects.run.error')}</Box>
-                        <div>{getRunError(runData) ?? '-'}</div>
+                        <div>
+                            {(runIsStopped(runData.status) ? runData.termination_reason_message : null) ??
+                                getRunError(runData) ??
+                                '-'}
+                        </div>
                     </div>
 
                     <div>

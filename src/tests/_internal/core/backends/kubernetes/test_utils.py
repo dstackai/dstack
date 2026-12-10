@@ -106,7 +106,7 @@ class TestGetClustersFromBackendConfig:
         assert cluster.region == ""
         assert cluster.namespace == "default"
         assert cluster.proxy_jump == KubernetesProxyJumpConfig()
-        assert cluster.api_client.configuration.host == "https://ctx-a.example.com:6443"  # pyright: ignore[reportAttributeAccessIssue]
+        assert cluster.api_client.configuration.host == "https://ctx-a.example.com:6443"
 
     def test_single_context_uses_namespace_from_backend_config(self):
         config = self.make_config(
@@ -214,8 +214,8 @@ class TestGetClustersFromBackendConfig:
         assert [c.region for c in clusters] == ["ctx-a", "ctx-b"]
         assert [c.namespace for c in clusters] == ["ns-a", "ns-b"]
         assert all(c.proxy_jump == KubernetesProxyJumpConfig() for c in clusters)
-        assert clusters[0].api_client.configuration.host == "https://ctx-a.example.com:6443"  # pyright: ignore[reportAttributeAccessIssue]
-        assert clusters[1].api_client.configuration.host == "https://ctx-b.example.com:6443"  # pyright: ignore[reportAttributeAccessIssue]
+        assert clusters[0].api_client.configuration.host == "https://ctx-a.example.com:6443"
+        assert clusters[1].api_client.configuration.host == "https://ctx-b.example.com:6443"
 
     def test_contexts_with_per_context_proxy_jump(self):
         proxy_jump_a = KubernetesProxyJumpConfig(hostname="a.example.com", port=2201)
@@ -318,7 +318,7 @@ class TestGetClustersFromBackendConfig:
         clusters = get_clusters_from_backend_config(config, request_timeout=7, retries=5)
 
         api_client = clusters[0].api_client
-        assert api_client.configuration.retries == 5  # pyright: ignore[reportAttributeAccessIssue]
+        assert api_client.configuration.retries == 5
         assert getattr(api_client, "_ApiClient__request_timeout", None) == 7
 
 

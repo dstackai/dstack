@@ -1,4 +1,4 @@
-from typing import List, Optional, Protocol
+from typing import Any, List, Optional, Protocol
 from uuid import UUID
 
 import httpx2
@@ -61,22 +61,19 @@ else:
         ) -> JobSubmissionLogs:
             sort_order = "desc" if request.descending else "asc"
 
-            query: dict = {
-                "bool": {
-                    "must": [
-                        {"term": {"stream.keyword": stream_name}},
-                    ]
-                }
+            bool_query: dict[str, Any] = {
+                "must": [
+                    {"term": {"stream.keyword": stream_name}},
+                ]
             }
-
+            filters: list[dict[str, Any]] = []
             if request.start_time:
-                query["bool"].setdefault("filter", []).append(
-                    {"range": {"@timestamp": {"gt": request.start_time.isoformat()}}}
-                )
+                filters.append({"range": {"@timestamp": {"gt": request.start_time.isoformat()}}})
             if request.end_time:
-                query["bool"].setdefault("filter", []).append(
-                    {"range": {"@timestamp": {"lt": request.end_time.isoformat()}}}
-                )
+                filters.append({"range": {"@timestamp": {"lt": request.end_time.isoformat()}}})
+            if filters:
+                bool_query["filter"] = filters
+            query = {"bool": bool_query}
 
             search_params: dict = {
                 "index": self._index,

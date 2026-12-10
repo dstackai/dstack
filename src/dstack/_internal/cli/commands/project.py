@@ -54,11 +54,10 @@ def select_default_project(
         menu_entries.append((entry, i))
 
     choices = [questionary.Choice(title=entry, value=index) for entry, index in menu_entries]
-    default_value = default_index
     selected_index = questionary.select(
         message="Select the default project:",
         choices=choices,
-        default=default_value,  # pyright: ignore[reportArgumentType]
+        default=choices[default_index] if default_index is not None else None,
         qmark="",
         instruction="(↑↓ Enter)",
     ).unsafe_ask()

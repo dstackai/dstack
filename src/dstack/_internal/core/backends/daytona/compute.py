@@ -45,9 +45,8 @@ logger = get_logger(__name__)
 
 MAX_INSTANCE_NAME_LEN = 63
 RUNNER_SESSION = "dstack-runner"
-# A replacement token revokes the previous one for new connections. Request one
-# ten-year credential at provisioning and reuse it for the sandbox's lifetime.
-SSH_ACCESS_MINUTES = 3650 * 24 * 60
+# Daytona limits SSH credentials to 24 hours.
+SSH_ACCESS_MINUTES = 24 * 60
 VOLUME_READY_TIMEOUT_SECONDS = 60
 
 

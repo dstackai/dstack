@@ -15,7 +15,12 @@ from dstack._internal.core.consts import (
     DSTACK_RUN_SERVER_URL,
     DSTACK_SERVER_URL_ENV,
 )
-from dstack._internal.core.errors import DockerRegistryError, ServerClientError
+from dstack._internal.core.errors import (
+    DockerRegistryError,
+    JobConfigurationError,
+    TransientDockerRegistryError,
+    TransientJobConfigurationError,
+)
 from dstack._internal.core.models.common import RegistryAuth
 from dstack._internal.core.models.configurations import (
     DEFAULT_PROBE_INTERVAL,
@@ -96,7 +101,7 @@ def get_default_python_verison() -> str:
     try:
         return PythonVersion(python_version_str).value
     except ValueError:
-        raise ServerClientError(
+        raise JobConfigurationError(
             "Failed to use the system Python version. "
             f"Python {python_version_str} is not supported."
         )
@@ -187,7 +192,7 @@ class JobConfigurator(ABC):
                     password=interpolate(registry_auth.password),
                 )
             except InterpolatorError as e:
-                raise ServerClientError(e.args[0])
+                raise JobConfigurationError(e.args[0])
         image_name, registry_auth = apply_server_docker_defaults(image_name, registry_auth)
         image_config, cpu_architectures = await run_async(
             _get_image_config_and_cpu_architectures,
@@ -278,7 +283,7 @@ class JobConfigurator(ABC):
 
         result = entrypoint + commands
         if not result:
-            raise ServerClientError(
+            raise JobConfigurationError(
                 "Could not determine what command to run. "
                 "Please specify either `commands` or `entrypoint` in your run configuration"
             )
@@ -563,7 +568,7 @@ def interpolate_job_volumes(
         try:
             interpolated_names = [interpolator.interpolate_or_error(n) for n in names]
         except InterpolatorError as e:
-            raise ServerClientError(e.args[0])
+            raise JobConfigurationError(e.args[0])
         job_volumes.append(
             VolumeMountPoint(
                 name=interpolated_names,
@@ -629,8 +634,12 @@ def _get_image_config_and_cpu_architectures(
         image_config, cpu_architectures = get_image_config_and_cpu_architectures(
             image, registry_auth
         )
+    except TransientDockerRegistryError as e:
+        raise TransientJobConfigurationError(_get_image_config_error_message(image, e)) from e
     except DockerRegistryError as e:
-        raise ServerClientError(
-            f"Error pulling configuration for image {image!r} from the docker registry: {e}"
-        )
+        raise JobConfigurationError(_get_image_config_error_message(image, e)) from e
     return image_config.config, cpu_architectures
+
+
+def _get_image_config_error_message(image: str, error: DockerRegistryError) -> str:
+    return f"Error pulling configuration for image {image!r} from the docker registry: {error}"

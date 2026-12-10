@@ -913,13 +913,14 @@ class TestRecordMirror:
 
 
 class TestDirectoryMirror:
-    def _mirror(self, tmp_path, **kwargs):
+    def _mirror(self, tmp_path):
         from dstack._internal.cli.services.presets.tail import DirectoryMirror
 
         return DirectoryMirror(
             source=tmp_path / "w" / "trials",
             target=tmp_path / "session" / "trials",
-            **{"redacted_values": ["dstack-secret"], "echo": False, **kwargs},
+            redacted_values=["dstack-secret"],
+            echo=False,
         )
 
     def test_copies_the_tree_redacted(self, tmp_path):
@@ -993,7 +994,7 @@ class TestDirectoryMirror:
         source = tmp_path / "w" / "trials" / "1"
         source.mkdir(parents=True)
         (source / "trial.json").write_text('{"learned": "far larger than eight bytes"}')
-        mirror = self._mirror(tmp_path, echo=False)
+        mirror = self._mirror(tmp_path)
 
         mirror.flush()
 
@@ -1102,8 +1103,10 @@ def _patch_claude_command(monkeypatch, script):
     monkeypatch.setattr(
         ClaudePresetAgent,
         "build_command",
-        lambda self, spec, workspace, resume_session_id: [sys.executable, str(script)]
-        + (["--resume", resume_session_id] if resume_session_id else []),
+        lambda self, spec, workspace, resume_session_id: (
+            [sys.executable, str(script)]
+            + (["--resume", resume_session_id] if resume_session_id else [])
+        ),
     )
 
 
@@ -1794,6 +1797,7 @@ class TestFileLineReader:
 class TestStopOrDetach:
     @pytest.mark.skipif(IS_WINDOWS, reason="exercises POSIX process groups")
     def test_detach_keeps_the_agent_and_stop_terminates_it(self, tmp_path, monkeypatch, capsys):
+        assert sys.platform != "win32"  # Skipped on Windows, which has no process groups
         from dstack._internal.cli.services.presets import create as create_module
         from dstack._internal.cli.services.presets.create import _stop_or_detach_agent_session
 
@@ -1826,7 +1830,7 @@ class TestStopOrDetach:
             assert get_or_error(session.read_state()).status == "interrupted"
         finally:
             with suppress(OSError):
-                os.killpg(agent.pid, signal.SIGKILL)  # pyright: ignore[reportAttributeAccessIssue]
+                os.killpg(agent.pid, signal.SIGKILL)
 
 
 class TestOffsetStoreSharing:

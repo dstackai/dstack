@@ -6,9 +6,12 @@ import { NavigateLink, StatusIndicator } from 'components';
 import { getStatusIconType } from 'libs/run';
 import { ROUTES } from 'routes';
 
+import { ImagePullProgress } from 'pages/Runs/components/ImagePullProgress';
+
 import {
     getJobError,
     getJobFinishedAt,
+    getJobImagePullProgress,
     getJobListItemBackend,
     getJobListItemInstance,
     getJobListItemPrice,
@@ -55,10 +58,17 @@ export const useColumnsDefinitions = ({ projectName, runPriority }: { projectNam
             header: t('projects.run.status'),
             cell: (item: IJob) => {
                 const status = getJobStatus(item);
+                const pullProgress = getJobImagePullProgress(item);
 
                 return (
                     <StatusIndicator type={getStatusIconType(status, getJobTerminationReason(item))}>
                         {getJobStatusMessage(item)}
+                        {pullProgress && (
+                            <>
+                                &nbsp;
+                                <ImagePullProgress progress={pullProgress} />
+                            </>
+                        )}
                     </StatusIndicator>
                 );
             },

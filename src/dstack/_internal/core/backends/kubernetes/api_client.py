@@ -19,10 +19,25 @@ class ApiClient(_BaseApiClient):
         self.__request_timeout = request_timeout
         super().__init__(configuration=configuration)
 
-    def request(self, *args, **kwargs):
-        if kwargs.get("_request_timeout") is None:
-            kwargs["_request_timeout"] = self.__request_timeout
-        return super().request(*args, **kwargs)  # pyright: ignore[reportAttributeAccessIssue]
+    def call_api(
+        self,
+        method,
+        url,
+        header_params=None,
+        body=None,
+        post_params=None,
+        _request_timeout=None,
+    ):
+        if _request_timeout is None:
+            _request_timeout = self.__request_timeout
+        return super().call_api(
+            method,
+            url,
+            header_params=header_params,
+            body=body,
+            post_params=post_params,
+            _request_timeout=_request_timeout,
+        )
 
 
 def get_api_client_from_kubeconfig_dict(
@@ -37,7 +52,7 @@ def get_api_client_from_kubeconfig_dict(
     if retries is None:
         retries = DEFAULT_RETRIES
     client_configuration = _ClientConfiguration()
-    client_configuration.retries = retries  # pyright: ignore[reportAttributeAccessIssue]
+    client_configuration.retries = retries
     load_kube_config_from_dict(
         config_dict=kubeconfig_dict,
         context=context,

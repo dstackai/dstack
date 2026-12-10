@@ -23,6 +23,7 @@ from dstack._internal.core.models.profiles import (
     Profile,
 )
 from dstack._internal.core.models.resources import CPUSpec, GPUSpec, Memory, Range, ResourcesSpec
+from dstack._internal.server.models import FleetModel, InstanceModel
 from dstack._internal.server.services.jobs import get_jobs_from_run_spec
 from dstack._internal.server.services.projects import get_project_model_by_name
 from dstack._internal.server.services.runs import get_plan
@@ -33,6 +34,7 @@ from dstack._internal.server.services.runs.plan import (
     get_backend_offers_in_run_candidate_fleets,
     get_job_plans,
     get_targeted_instance_offers,
+    select_run_candidate_fleet_models_with_filters,
 )
 from dstack._internal.server.testing.common import (
     create_export,
@@ -385,6 +387,60 @@ class TestGetPlan:
         )
 
         select_instances_mock.assert_not_awaited()
+
+
+class TestSelectRunCandidateFleetModelsWithFilters:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @pytest.mark.parametrize("lock_instances", [False, True])
+    async def test_splits_fleets_by_matching_instances(
+        self, test_db, session: AsyncSession, lock_instances: bool
+    ) -> None:
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        empty_fleet = await create_fleet(session=session, project=project, name="empty")
+        deleted_only_fleet = await create_fleet(
+            session=session, project=project, name="deleted-only"
+        )
+        for i in range(3):
+            instance = await create_instance(
+                session=session, project=project, fleet=deleted_only_fleet, instance_num=i
+            )
+            instance.deleted = True
+        mixed_fleet = await create_fleet(session=session, project=project, name="mixed")
+        deleted_instance = await create_instance(
+            session=session, project=project, fleet=mixed_fleet, instance_num=0
+        )
+        deleted_instance.deleted = True
+        live_instance = await create_instance(
+            session=session, project=project, fleet=mixed_fleet, instance_num=1
+        )
+        detaching_fleet = await create_fleet(session=session, project=project, name="detaching")
+        detaching_instance = await create_instance(
+            session=session, project=project, fleet=detaching_fleet
+        )
+        await session.commit()
+
+        (
+            fleets_with_instances,
+            fleets_without_instances,
+        ) = await select_run_candidate_fleet_models_with_filters(
+            session=session,
+            fleet_filters=[FleetModel.project_id == project.id, FleetModel.deleted == False],
+            instance_filters=[
+                InstanceModel.deleted == False,
+                InstanceModel.id.not_in([detaching_instance.id]),
+            ],
+            lock_instances=lock_instances,
+        )
+
+        assert [f.id for f in fleets_with_instances] == [mixed_fleet.id]
+        assert [i.id for i in fleets_with_instances[0].instances] == [live_instance.id]
+        assert sorted(f.id for f in fleets_without_instances) == sorted(
+            [empty_fleet.id, deleted_only_fleet.id, detaching_fleet.id]
+        )
+        for fleet in fleets_without_instances:
+            assert fleet.instances == []
 
 
 class TestGetTargetedInstanceOffers:

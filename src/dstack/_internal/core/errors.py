@@ -82,6 +82,14 @@ class GatewayError(ServerClientError):
     msg = "Gateway error"
 
 
+class JobConfigurationError(ServerClientError):
+    msg = "Job configuration error"
+
+
+class TransientJobConfigurationError(JobConfigurationError):
+    """A `JobConfigurationError` that may succeed on retry"""
+
+
 class BackendError(DstackError):
     pass
 
@@ -175,6 +183,11 @@ class SSHPortInUseError(SSHError):
 
 class DockerRegistryError(DstackError):
     pass
+
+
+class TransientDockerRegistryError(DockerRegistryError):
+    """The registry request may succeed on retry: a connection error, a timeout,
+    a rate limit, or a server-side error."""
 
 
 class RepoError(DstackError):

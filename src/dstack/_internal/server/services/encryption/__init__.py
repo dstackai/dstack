@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from typing import List, Tuple, Union
+from typing import List, Tuple, Union, assert_never
 
 from dstack._internal.core.errors import DstackError
 from dstack._internal.server.models import EncryptedString
@@ -27,16 +27,13 @@ AnyEncryptionKeyConfig = Union[
 ]
 
 
-_ENCRYPTION_KEY_CLASSES = [
-    IdentityEncryptionKey,
-    AESEncryptionKey,
-]
-_ENCRYPTION_KEY_TYPE_TO_ENCRYPTION_KEY_CLASS = {c.TYPE: c for c in _ENCRYPTION_KEY_CLASSES}
-
-
 # TODO: Introduce EncryptionKeyConfigurator to support external providers
 def get_encryption_key(config: AnyEncryptionKeyConfig) -> EncryptionKey:
-    return _ENCRYPTION_KEY_TYPE_TO_ENCRYPTION_KEY_CLASS[config.type](config)
+    if isinstance(config, AESEncryptionKeyConfig):
+        return AESEncryptionKey(config)
+    if isinstance(config, IdentityEncryptionKeyConfig):
+        return IdentityEncryptionKey(config)
+    assert_never(config)
 
 
 def get_identity_encryption_key() -> IdentityEncryptionKey:

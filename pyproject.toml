@@ -33,7 +33,7 @@ dependencies = [
     "python-multipart>=0.0.31",
     "filelock",
     "psutil",
-    "gpuhunt==0.1.38",
+    "gpuhunt==0.1.39",
     "argcomplete>=3.5.0",
     "ignore-python>=0.2.0",
     "apscheduler<4",
@@ -92,6 +92,8 @@ dstack-plugin-server = { path = "examples/plugins/example_plugin_server", editab
 [tool.ruff]
 target-version = "py311"
 line-length = 99
+# `ruff format` would otherwise reformat Python code blocks in Markdown files.
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "Q", "W", "PGH", "FLY", "S113", "PLR1722"]
@@ -103,8 +105,7 @@ ignore = [
 [tool.ruff.lint.isort]
 known-first-party = ["dstack"]
 
-[tool.pyright]
-typeCheckingMode = "standard"
+[tool.ty.src]
 include = [
     "src/dstack/plugins",
     "src/dstack/_internal/server",
@@ -115,15 +116,10 @@ include = [
     "src/tests",
 ]
 exclude = [
-    # OCI has pyright errors. Excluded rather than ignored because checking it makes pyright analyze
-    # the large OCI SDK, which is slow and takes a lot of memory. Editors still show its errors
-    "src/dstack/_internal/core/backends/oci",
-]
-ignore = [
     "src/dstack/_internal/server/migrations/versions",
 ]
 
-[tool.pytest.ini_options]
+[tool.pytest]
 testpaths = ["src/tests"]
 addopts = [
     "--disable-socket",
@@ -176,14 +172,14 @@ allowlist_externals = ["pytest"]
 [dependency-groups]
 dev = [
     "pre-commit>=4.2.0",
-    "ruff==0.12.7",  # should match .pre-commit-config.yaml
+    "ruff==0.17.6",  # should match .pre-commit-config.yaml
+    "ty==1.1.0",
     "pyinstrument>=5.0.0",
-    "kubernetes-stubs-elephant-fork>=35.0.0.post3",
     {include-group = "test"},
     {include-group = "docs"},
 ]
 test = [
-    "pytest~=8.0",
+    "pytest~=9.2",
     "pytest-asyncio>=0.25.2",
     "pytest-mock>=3.14.0",
     "pytest-httpbin>=2.1.0",
@@ -218,7 +214,7 @@ gateway = [
     "uvicorn",
     # Supervise long-lived SSH children without a waiting thread for each replica.
     "uvloop>=0.18.0; sys_platform != 'win32' and platform_python_implementation != 'PyPy'",
-    "aiorwlock",
+    "aiorwlock>=1.6.0",
     "aiocache",
     "jinja2",
     # Always installed so that OpenTelemetry can be enabled without reinstalling the gateway.
@@ -233,7 +229,7 @@ server = [
     "fastapi",
     "starlette>=1.2.0",
     "uvicorn[standard]",
-    "aiorwlock",
+    "aiorwlock>=1.6.0",
     "aiocache",
     "jinja2",
     "watchfiles",
@@ -287,7 +283,7 @@ verda = [
     "dstack[server]",
 ]
 kubernetes = [
-    "kubernetes",
+    "kubernetes>=37.0.0",
     "dstack[server]",
 ]
 lambda = [

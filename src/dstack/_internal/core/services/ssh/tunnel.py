@@ -429,7 +429,7 @@ class SSHTunnel:
                 proc.kill()
             else:
                 # The launcher may have exited while a ProxyCommand child remains alive.
-                os.killpg(proc.pid, signal.SIGKILL)  # pyright: ignore[reportAttributeAccessIssue]
+                os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         await proc.wait()
@@ -455,7 +455,7 @@ class SSHTunnel:
         command = [
             self.ssh_exec_path,
             "-i",
-            identity_path,
+            str(identity_path),
             "-W",
             "%h:%p",
             "-o",

@@ -5,7 +5,7 @@ import { capitalize } from 'libs';
 import { formatResources } from 'libs/resources';
 
 import { finishedRunStatuses } from '../pages/Runs/constants';
-import { getJobProbesStatuses } from '../pages/Runs/Details/Jobs/List/helpers';
+import { getJobImagePullProgress, getJobProbesStatuses } from '../pages/Runs/Details/Jobs/List/helpers';
 
 import { IModelExtended } from '../pages/Models/List/types';
 
@@ -78,7 +78,11 @@ export const getRunStatus = (run: IRun) => {
 };
 
 export const getRunStatusMessage = (run: IRun): string => {
-    if (finishedRunStatuses.includes(run.status) && run.latest_job_submission?.status_message) {
+    if (
+        finishedRunStatuses.includes(run.status) &&
+        !run.termination_reason_message &&
+        run.latest_job_submission?.status_message
+    ) {
         return capitalize(run.latest_job_submission.status_message);
     } else {
         return capitalize(run.status_message || run.status);
@@ -98,6 +102,32 @@ export const getRunProbeStatuses = (run: IRun): StatusIndicatorProps.Type[] => {
     }
 
     return getJobProbesStatuses(run.jobs[0]);
+};
+
+export const getRunImagePullProgress = (run: IRun): IImagePullProgress | null => {
+    if (run.jobs?.length !== 1) {
+        return null;
+    }
+
+    return getJobImagePullProgress(run.jobs[0]);
+};
+
+export const formatImagePullProgressParts = (progress: IImagePullProgress) => {
+    const isGb = progress.total_bytes >= 2 ** 30;
+    const format = (bytes: number) => (isGb ? (bytes / 2 ** 30).toFixed(2) : (bytes / 2 ** 20).toFixed(0));
+    const totalSign = progress.is_total_bytes_final ? '' : '≥';
+
+    return {
+        extracted: format(progress.extracted_bytes),
+        downloaded: format(progress.downloaded_bytes),
+        total: `${totalSign}${format(progress.total_bytes)}`,
+        unit: isGb ? 'GB' : 'MB',
+    };
+};
+
+export const formatImagePullProgress = (progress: IImagePullProgress): string => {
+    const { extracted, downloaded, total, unit } = formatImagePullProgressParts(progress);
+    return `${extracted}/${downloaded}/${total}${unit}`;
 };
 
 export const getRunPriority = (run: IRun): number | null => {

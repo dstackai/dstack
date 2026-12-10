@@ -1,6 +1,6 @@
 from typing import Dict, List, Optional
 
-from dstack._internal.core.errors import ServerClientError
+from dstack._internal.core.errors import JobConfigurationError
 from dstack._internal.core.models.configurations import (
     NodeGroup,
     PortMapping,
@@ -33,7 +33,7 @@ class DevEnvironmentJobConfigurator(JobConfigurator):
         else:
             ide = get_ide(run_spec.configuration.ide)
             if ide is None:
-                raise ServerClientError(f"Unsupported IDE: {run_spec.configuration.ide}")
+                raise JobConfigurationError(f"Unsupported IDE: {run_spec.configuration.ide}")
             self.ide = ide
         super().__init__(run_spec=run_spec, secrets=secrets, replica_group_name=replica_group_name)
 

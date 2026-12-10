@@ -2,7 +2,7 @@ import contextlib
 import shutil
 import uuid
 from pathlib import Path
-from typing import AsyncIterator, Optional
+from typing import AsyncGenerator, Optional
 
 import aiorwlock
 
@@ -141,7 +141,7 @@ class GatewayConnection:
             return self.stats.get((project_name, run_name))
 
     @contextlib.asynccontextmanager
-    async def client(self) -> AsyncIterator[GatewayClient]:
+    async def client(self) -> AsyncGenerator[GatewayClient, None]:
         async with self._lock.reader_lock:
             if self._closed:
                 raise GatewayError(f"Connection to gateway {self.ip_address} is closed")

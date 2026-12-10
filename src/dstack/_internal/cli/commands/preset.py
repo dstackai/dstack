@@ -17,7 +17,7 @@ from dstack._internal.cli.models.presets import (
     PresetSessionEntry,
     UnverifiedPreset,
 )
-from dstack._internal.cli.services.completion import ProjectNameCompleter
+from dstack._internal.cli.services.completion import ProjectNameCompleter, set_completer
 from dstack._internal.cli.services.configurators import APPLY_STDIN_NAME
 from dstack._internal.cli.services.configurators.preset import (
     PresetConfigurator,
@@ -71,12 +71,15 @@ class PresetCommand(BaseCommand):
     DESCRIPTION = "Manage model serving presets"
 
     def _register(self) -> None:
-        self._parser.add_argument(
-            "--project",
-            help="The name of the project. Defaults to [code]$DSTACK_PROJECT[/]",
-            metavar="NAME",
-            default=os.getenv("DSTACK_PROJECT"),
-        ).completer = ProjectNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            self._parser.add_argument(
+                "--project",
+                help="The name of the project. Defaults to [code]$DSTACK_PROJECT[/]",
+                metavar="NAME",
+                default=os.getenv("DSTACK_PROJECT"),
+            ),
+            ProjectNameCompleter(),
+        )
         _add_list_args(self._parser)
         self._parser.set_defaults(subfunc=self._list)
         preset_subparsers = self._parser.add_subparsers(dest="action")
@@ -482,14 +485,17 @@ def _get_unfinished_preset(ref: str) -> Optional[UnverifiedPreset]:
 
 
 def _add_configuration_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "-f",
-        "--file",
-        required=True,
-        metavar="FILE",
-        dest="configuration_file",
-        help="The preset configuration file",
-    ).completer = FilesCompleter(allowednames=["*.yml", "*.yaml"])  # type: ignore[attr-defined]
+    set_completer(
+        parser.add_argument(
+            "-f",
+            "--file",
+            required=True,
+            metavar="FILE",
+            dest="configuration_file",
+            help="The preset configuration file",
+        ),
+        FilesCompleter(allowednames=["*.yml", "*.yaml"]),
+    )
     parser.add_argument(
         "-n",
         "--name",

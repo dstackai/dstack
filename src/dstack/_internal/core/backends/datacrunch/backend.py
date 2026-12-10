@@ -13,6 +13,3 @@ class DataCrunchBackend(VerdaBackend):
     def __init__(self, config: VerdaConfig):
         self.config = config
         self._compute = DataCrunchCompute(self.config, self.TYPE)
-
-    def compute(self) -> DataCrunchCompute:
-        return self._compute

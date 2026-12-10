@@ -860,24 +860,17 @@ def _print_dev_environment_connection_info(run: Run) -> None:
 
 
 def print_finished_message(run: Run):
-    status_message = (
-        run._run.latest_job_submission.status_message
-        if run._run.latest_job_submission
-        else run._run.status_message
-    )
-    error = (
-        run._run.latest_job_submission.error if run._run.latest_job_submission else run._run.error
-    )
-    termination_reason = (
-        run._run.latest_job_submission.termination_reason
-        if run._run.latest_job_submission
-        else None
-    )
-    termination_reason_message = (
-        run._run.latest_job_submission.termination_reason_message
-        if run._run.latest_job_submission
-        else None
-    )
+    job_submission = run._run.latest_job_submission
+    if job_submission is None or run._run.termination_reason_message is not None:
+        status_message = run._run.status_message
+        error = run._run.error
+        termination_reason = None
+        termination_reason_message = run._run.termination_reason_message
+    else:
+        status_message = job_submission.status_message
+        error = job_submission.error
+        termination_reason = job_submission.termination_reason
+        termination_reason_message = job_submission.termination_reason_message
     if run.status == RunStatus.DONE:
         console.print(f"[code]{status_message.capitalize()}[/code]")
         return

@@ -7,5 +7,5 @@ export type FormCodeEditorProps<T extends FieldValues> = Omit<
     CodeEditorProps,
     'value' | 'name' | 'i18nStrings' | 'ace' | 'onPreferencesChange' | 'preferences'
 > &
-    Omit<FormFieldProps, 'errorText'> &
+    Omit<FormFieldProps, 'errorText' | 'i18nStrings'> &
     Pick<ControllerProps<T>, 'control' | 'name' | 'rules'>;

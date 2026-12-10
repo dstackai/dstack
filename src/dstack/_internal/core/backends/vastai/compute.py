@@ -1,15 +1,18 @@
 import time
-from typing import List, Optional, assert_never
+from datetime import datetime, timezone
+from typing import Any, List, Optional, assert_never
 
 import gpuhunt
-from gpuhunt.providers.vastai import VastAIProvider
+from gpuhunt.providers.vastai import FilterValue, Operators, VastAIProvider
 
 from dstack._internal.core.backends.base.authorized_keys import build_authorized_keys
 from dstack._internal.core.backends.base.backend import Compute
 from dstack._internal.core.backends.base.compute import (
     ComputeWithFilteredOffersCached,
+    ComputeWithResourceListingSupport,
     generate_unique_instance_name_for_job,
     get_docker_commands,
+    parse_provider_ref_from_name,
 )
 from dstack._internal.core.backends.base.offers import get_catalog_offers
 from dstack._internal.core.backends.base.profile_options import get_backend_profile_options
@@ -29,6 +32,11 @@ from dstack._internal.core.backends.vastai.profile_options import (
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
 from dstack._internal.core.errors import ComputeError, NoCapacityError, ProvisioningError
 from dstack._internal.core.models.backends.base import BackendType
+from dstack._internal.core.models.backends.orphans import (
+    ListedResourceGroup,
+    OwnerType,
+    ResourceListing,
+)
 from dstack._internal.core.models.common import CoreModel, validate_extra_ignore
 from dstack._internal.core.models.instances import (
     InstanceAvailability,
@@ -49,6 +57,7 @@ MAX_INSTANCE_NAME_LEN = 60
 
 class VastAICompute(
     ComputeWithFilteredOffersCached,
+    ComputeWithResourceListingSupport,
     Compute,
 ):
     def __init__(self, config: VastAIConfig):
@@ -60,7 +69,7 @@ class VastAICompute(
         self.api_client.close()
 
     def _make_catalog(self, options: VastAIProfileOptions) -> gpuhunt.Catalog:
-        filters = {
+        filters: dict[str, dict[Operators, FilterValue]] = {
             "direct_port_count": {"gte": 1},
             "reliability2": {
                 "gte": options.min_reliability
@@ -132,8 +141,9 @@ class VastAICompute(
         requirements: Requirements,
         extra_authorized_keys: list[str],
     ) -> JobProvisioningData:
+        # Vast.ai instances have no tags, so `provider_ref` is encoded in the instance label
         instance_name = generate_unique_instance_name_for_job(
-            run, job, project_name, max_length=MAX_INSTANCE_NAME_LEN
+            run, job, project_name, max_length=MAX_INSTANCE_NAME_LEN, with_provider_ref=True
         )
         commands = get_docker_commands(
             build_authorized_keys(project_ssh_public_key, extra_authorized_keys)
@@ -187,6 +197,39 @@ class VastAICompute(
     ):
         self.api_client.destroy_instance(instance_id)
 
+    def list_resource_groups(self) -> ResourceListing:
+        resource_groups = []
+        for instance in self.api_client.list_instances():
+            label = instance.get("label")
+            if not label:
+                continue
+            provider_ref = parse_provider_ref_from_name(label)
+            if provider_ref is None:
+                continue
+            resource_groups.append(
+                ListedResourceGroup(
+                    backend=BackendType.VASTAI,
+                    owner_type=OwnerType.INSTANCE,
+                    provider_ref=provider_ref,
+                    primary_id=str(instance["id"]),
+                    region=None,
+                    created_at=_parse_instance_start_date(instance),
+                    description=f"instance {instance['id']}",
+                    backend_data=None,
+                )
+            )
+        return ResourceListing(resource_groups=resource_groups)
+
+    def delete_resource_group(self, group: ListedResourceGroup) -> None:
+        if group.primary_id is None:
+            return
+        try:
+            self.api_client.destroy_instance(group.primary_id)
+        except VastAIRateLimitError as e:
+            raise ComputeError(
+                f"Vast.ai rate limit reached while destroying instance {group.primary_id}"
+            ) from e
+
     def update_provisioning_data(
         self,
         provisioning_data: JobProvisioningData,
@@ -227,6 +270,13 @@ class VastAICompute(
 
 class VastAIOfferBackendData(CoreModel):
     min_bid: float | None = None
+
+
+def _parse_instance_start_date(instance: dict[str, Any]) -> Optional[datetime]:
+    start_date = instance.get("start_date")
+    if not isinstance(start_date, (int, float)):
+        return None
+    return datetime.fromtimestamp(start_date, tz=timezone.utc)
 
 
 def _terminate_instance_with_rate_limit_retry(

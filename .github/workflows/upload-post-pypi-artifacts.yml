@@ -20,7 +20,7 @@ jobs:
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
     steps:
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: 3.11
           # settings to prevent warnings when running uv without a repo checkout
@@ -29,7 +29,7 @@ jobs:
       - name: Install AWS
         run: uv tool install awscli
       - name: Download JSON schemas
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: json-schemas
           path: json-schemas

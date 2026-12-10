@@ -1,7 +1,7 @@
 import argparse
 
 from dstack._internal.cli.commands import APIBaseCommand
-from dstack._internal.cli.services.completion import SecretNameCompleter
+from dstack._internal.cli.services.completion import SecretNameCompleter, set_completer
 from dstack._internal.cli.utils.common import (
     confirm_ask,
     console,
@@ -26,10 +26,13 @@ class SecretCommand(APIBaseCommand):
         get_parser = subparsers.add_parser(
             "get", help="Get secret value", formatter_class=self._parser.formatter_class
         )
-        get_parser.add_argument(
-            "name",
-            help="The name of the secret",
-        ).completer = SecretNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            get_parser.add_argument(
+                "name",
+                help="The name of the secret",
+            ),
+            SecretNameCompleter(),
+        )
         get_parser.set_defaults(subfunc=self._get)
 
         set_parser = subparsers.add_parser(
@@ -50,10 +53,13 @@ class SecretCommand(APIBaseCommand):
             help="Delete secrets",
             formatter_class=self._parser.formatter_class,
         )
-        delete_parser.add_argument(
-            "name",
-            help="The name of the secret",
-        ).completer = SecretNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            delete_parser.add_argument(
+                "name",
+                help="The name of the secret",
+            ),
+            SecretNameCompleter(),
+        )
         delete_parser.add_argument(
             "-y", "--yes", help="Don't ask for confirmation", action="store_true"
         )

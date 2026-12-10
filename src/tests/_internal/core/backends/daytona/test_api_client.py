@@ -222,7 +222,7 @@ class TestDaytonaAPIClient:
 
         assert client.get_session(TOOLBOX_URL, "runner") is None
 
-    def test_ssh_access_preserves_explicit_long_lifetime(self, http_mock):
+    def test_ssh_access_passes_explicit_lifetime(self, http_mock):
         access = {
             "token": "ssh-access-token",
             "sshCommand": "ssh -p 2222 ssh-access-token@ssh.app.daytona.io",
@@ -231,8 +231,8 @@ class TestDaytonaAPIClient:
         http_mock.post(f"{API_URL}/sandbox/sandbox-id/ssh-access", json=access)
 
         result = DaytonaAPIClient("test-api-key").create_ssh_access(
-            "sandbox-id", expires_in_minutes=365 * 24 * 60
+            "sandbox-id", expires_in_minutes=24 * 60
         )
 
         assert result == access
-        assert http_mock.last_request.qs == {"expiresInMinutes": ["525600"]}
+        assert http_mock.last_request.qs == {"expiresInMinutes": ["1440"]}

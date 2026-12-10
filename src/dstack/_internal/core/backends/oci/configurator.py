@@ -70,13 +70,15 @@ class OCIConfigurator(
         except any_oci_exception as e:
             raise_invalid_credentials_error(fields=[["creds"]], details=e)
 
-        if config.regions is None:
-            config.regions = _filter_supported_regions(subscribed_regions.names)
+        regions = config.regions
+        if regions is None:
+            regions = _filter_supported_regions(subscribed_regions.names)
+            config.regions = regions
         else:
-            _raise_if_regions_unavailable(config.regions, subscribed_regions.names)
+            _raise_if_regions_unavailable(regions, subscribed_regions.names)
 
         compartment_id, subnet_ids_per_region = _create_resources(
-            project_name, config, subscribed_regions.home_region_name
+            project_name, config, regions, subscribed_regions.home_region_name
         )
         config.compartment_id = compartment_id
         stored_config = validate_extra_ignore(
@@ -144,7 +146,7 @@ def _raise_if_regions_unavailable(
 
 
 def _create_resources(
-    project_name: str, config: OCIBackendConfigWithCreds, home_region: str
+    project_name: str, config: OCIBackendConfigWithCreds, regions: List[str], home_region: str
 ) -> Tuple[str, Dict[str, str]]:
     compartment_id = config.compartment_id
     if not compartment_id:
@@ -155,7 +157,7 @@ def _create_resources(
             home_region_client.identity_client,
         ).id
 
-    region_clients = make_region_clients_map(config.regions, config.creds)
+    region_clients = make_region_clients_map(regions, config.creds)
     resources.wait_until_compartment_active(compartment_id, region_clients)
     subnets_per_region = resources.set_up_network_resources(
         compartment_id, project_name, region_clients

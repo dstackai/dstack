@@ -28,7 +28,7 @@ declare type TBackendValueField<TSelectedType = string, TValuesType = { value: s
     values: TValuesType;
 } | null;
 
-declare type TBackendValuesResponse = IAwsBackendValues & IAzureBackendValues & IGCPBackendValues & ILambdaBackendValues;
+declare type TBackendValuesResponse = IAwsBackendValues | IAzureBackendValues | IGCPBackendValues | ILambdaBackendValues;
 
 declare interface IBackendLocal {
     type: 'local';

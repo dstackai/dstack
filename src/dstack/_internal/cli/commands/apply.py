@@ -4,6 +4,7 @@ import shlex
 from argcomplete import FilesCompleter  # type: ignore[attr-defined]
 
 from dstack._internal.cli.commands import APIBaseCommand
+from dstack._internal.cli.services.completion import set_completer
 from dstack._internal.cli.services.configurators import (
     APPLY_STDIN_NAME,
     get_apply_configurator_class,
@@ -34,17 +35,20 @@ class ApplyCommand(APIBaseCommand):
             dest="help",
             metavar="TYPE",
         )
-        self._parser.add_argument(
-            "-f",
-            "--file",
-            metavar="FILE",
-            help=(
-                "The path to the configuration file."
-                " Specify [code]-[/] to read configuration from stdin."
-                " Defaults to [code]$PWD/.dstack.yml[/]"
+        set_completer(
+            self._parser.add_argument(
+                "-f",
+                "--file",
+                metavar="FILE",
+                help=(
+                    "The path to the configuration file."
+                    " Specify [code]-[/] to read configuration from stdin."
+                    " Defaults to [code]$PWD/.dstack.yml[/]"
+                ),
+                dest="configuration_file",
             ),
-            dest="configuration_file",
-        ).completer = FilesCompleter(allowednames=["*.yml", "*.yaml"])  # type: ignore[attr-defined]
+            FilesCompleter(allowednames=["*.yml", "*.yaml"]),
+        )
         self._parser.add_argument(
             "-y",
             "--yes",

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from functools import wraps
-from typing import AsyncIterator, List, Literal, Optional, Tuple, TypeVar, Union
+from typing import AsyncGenerator, List, Literal, Optional, Tuple, TypeVar, Union
 
 from sqlalchemy import and_, exists, false, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1267,7 +1267,7 @@ _SSH_KEY_UPDATE_WAIT_SECONDS = 30
 @asynccontextmanager
 async def _lock_ssh_key_update_instances(
     session: AsyncSession, fleet_model: FleetModel, ssh_config: Optional[SSHParams]
-) -> AsyncIterator[list[tuple[InstanceModel, str]]]:
+) -> AsyncGenerator[list[tuple[InstanceModel, str]], None]:
     """Let instance processing finish before atomically updating SSH keys.
 
     `_update_fleet` already holds the fleet row lock. If keys change, reserve the

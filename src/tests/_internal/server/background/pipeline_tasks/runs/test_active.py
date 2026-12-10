@@ -2,14 +2,16 @@ import json
 import uuid
 from datetime import timedelta
 from typing import Optional
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import gpuhunt
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from dstack._internal.core.errors import JobConfigurationError, TransientJobConfigurationError
 from dstack._internal.core.models.configurations import (
+    ReplicaGroup,
     ScalingSpec,
     ServiceConfiguration,
     TaskConfiguration,
@@ -34,6 +36,7 @@ from dstack._internal.core.models.runs import (
 from dstack._internal.server.background.pipeline_tasks.runs import RunWorker
 from dstack._internal.server.models import (
     JobModel,
+    RunModel,
     ServiceRegistrationModel,
     ServiceReplicaRegistrationModel,
 )
@@ -51,11 +54,17 @@ from dstack._internal.server.testing.common import (
     create_user,
     get_job_provisioning_data,
     get_run_spec,
+    list_events,
 )
 from dstack._internal.utils.common import get_current_datetime
 from tests._internal.server.background.pipeline_tasks.runs.helpers import (
     lock_run,
     run_to_pipeline_item,
+)
+
+_IMAGE_CONFIG_FETCH = (
+    "dstack._internal.server.services.jobs.configurators.base"
+    "._get_image_config_and_cpu_architectures"
 )
 
 
@@ -559,6 +568,77 @@ class TestRunActiveWorker:
         assert retried_job.status == JobStatus.SUBMITTED
         assert len(jobs) == 3
 
+    @pytest.mark.parametrize(
+        "error",
+        [
+            JobConfigurationError("Error pulling configuration for image 'ubuntu': 403 Forbidden"),
+            TransientJobConfigurationError("503 Service Unavailable"),
+        ],
+        ids=["permanent", "transient"],
+    )
+    async def test_skips_replica_retry_when_jobs_cannot_be_built(
+        self, test_db, session: AsyncSession, worker: RunWorker, error: JobConfigurationError
+    ) -> None:
+        run = await self._create_service_with_replica_to_retry(session)
+
+        with patch(_IMAGE_CONFIG_FETCH, side_effect=error):
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.RUNNING
+        assert run.termination_reason is None
+        assert run.termination_reason_message is None
+        assert run.job_submission_failures == 1
+        assert run.lock_token is None
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 2
+
+    async def _create_service_with_replica_to_retry(self, session: AsyncSession) -> RunModel:
+        """A running service with one healthy replica and one failed replica to retry."""
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            profile=Profile(
+                name="default",
+                retry=ProfileRetry(duration=Duration(3600), on_events=[RetryEvent.ERROR]),
+            ),
+            configuration=ServiceConfiguration(
+                port=8080,
+                image="ubuntu",
+                commands=["echo Hi!"],
+                replicas=Range[int](min=2, max=2),
+            ),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=run_spec,
+            status=RunStatus.RUNNING,
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.CONTAINER_EXITED_WITH_ERROR,
+            replica_num=0,
+            job_provisioning_data=get_job_provisioning_data(),
+            last_processed_at=get_current_datetime(),
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            replica_num=1,
+            job_provisioning_data=get_job_provisioning_data(),
+        )
+        lock_run(run)
+        await session.commit()
+        return run
+
     async def test_replica_retry_deletes_superseded_no_capacity_submissions(
         self, test_db, session: AsyncSession, worker: RunWorker
     ) -> None:
@@ -1032,6 +1112,118 @@ class TestRunActiveWorker:
         assert jobs[1].status == JobStatus.SUBMITTED
         assert jobs[1].replica_num == 1
 
+    @pytest.mark.parametrize(
+        "error",
+        [JobConfigurationError("403 Forbidden"), TransientJobConfigurationError("503")],
+        ids=["permanent", "transient"],
+    )
+    async def test_service_scale_up_skipped_when_jobs_cannot_be_built(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: RunWorker,
+        error: JobConfigurationError,
+    ) -> None:
+        run = await self._create_service_to_scale_up(session, replica_groups=2)
+
+        with patch(_IMAGE_CONFIG_FETCH, side_effect=error) as fetch_mock:
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.RUNNING
+        assert run.termination_reason is None
+        assert run.lock_token is None
+        # The first failure skips building jobs for the other group
+        fetch_mock.assert_called_once()
+        assert run.job_submission_failures == 1
+        assert run.job_submission_failed_at is not None
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 1
+        events = await list_events(session)
+        assert [e.message for e in events] == [
+            f"Failed to create job submissions, will retry in 1m: {error.msg}"
+        ]
+
+    async def test_service_scale_up_waits_for_retry_delay_after_failure(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        run = await self._create_service_to_scale_up(session)
+        run.job_submission_failures = 2
+        run.job_submission_failed_at = get_current_datetime() - timedelta(minutes=1)
+        await session.commit()
+
+        fetch_mock = Mock()
+        with patch(_IMAGE_CONFIG_FETCH, fetch_mock):
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        fetch_mock.assert_not_called()
+        assert run.job_submission_failures == 2
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 1
+        assert await list_events(session) == []
+
+    async def test_service_scale_up_resets_failures_once_jobs_are_built(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        run = await self._create_service_to_scale_up(session)
+        run.job_submission_failures = 2
+        run.job_submission_failed_at = get_current_datetime() - timedelta(minutes=3)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.job_submission_failures == 0
+        assert run.job_submission_failed_at is None
+        jobs = (await session.execute(select(JobModel).where(JobModel.run_id == run.id))).all()
+        assert len(jobs) == 2
+
+    async def _create_service_to_scale_up(
+        self, session: AsyncSession, replica_groups: int = 1
+    ) -> RunModel:
+        """A running service with one replica that needs one more replica in each group."""
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        if replica_groups == 1:
+            configuration = ServiceConfiguration(
+                port=8080,
+                image="ubuntu",
+                commands=["echo Hi!"],
+                replicas=Range[int](min=2, max=2),
+            )
+        else:
+            configuration = ServiceConfiguration(
+                port=8080,
+                image="ubuntu",
+                groups=[
+                    ReplicaGroup(
+                        name=f"group{i}",
+                        replicas=Range[int](min=1, max=1),
+                        commands=["echo Hi!"],
+                    )
+                    for i in range(replica_groups + 1)
+                ],
+            )
+        run_spec = get_run_spec(repo_id=repo.name, configuration=configuration)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=run_spec,
+            status=RunStatus.RUNNING,
+        )
+        job = await create_job(session=session, run=run, status=JobStatus.RUNNING, replica_num=0)
+        if replica_groups > 1:
+            job_spec = get_job_spec(job)
+            job_spec.replica_group = "group0"
+            job.job_spec_data = job_spec.model_dump_json()
+        lock_run(run)
+        await session.commit()
+        return run
+
     async def test_service_scale_down(
         self, test_db, session: AsyncSession, worker: RunWorker
     ) -> None:
@@ -1418,6 +1610,56 @@ class TestRunActiveWorker:
         assert jobs[0].id == job.id
         assert jobs[0].status == JobStatus.RUNNING
         assert jobs[0].deployment_num == 1
+
+    async def test_service_keeps_out_of_date_replica_when_jobs_cannot_be_built(
+        self, test_db, session: AsyncSession, worker: RunWorker, image_config_mock
+    ) -> None:
+        """
+        An out-of-date replica not receiving traffic is not replaced when it cannot be checked
+        for in-place update, since the replacement cannot be built either.
+        """
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            run_name="service-run",
+            configuration=ServiceConfiguration(
+                port=8080,
+                image="debian",
+                commands=["echo Hi!"],
+            ),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_name="service-run",
+            run_spec=run_spec,
+            status=RunStatus.PROVISIONING,
+            deployment_num=1,
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.PROVISIONING,
+            deployment_num=0,
+        )
+        run_id, job_id = run.id, job.id
+        lock_run(run)
+        await session.commit()
+
+        with patch(_IMAGE_CONFIG_FETCH, side_effect=TransientJobConfigurationError("503")):
+            await worker.process(run_to_pipeline_item(run))
+
+        session.expire_all()
+        res = await session.execute(select(JobModel).where(JobModel.run_id == run_id))
+        jobs = list(res.scalars().all())
+        assert len(jobs) == 1
+        assert jobs[0].id == job_id
+        assert jobs[0].status == JobStatus.PROVISIONING
+        assert jobs[0].deployment_num == 0
 
     async def test_service_rolling_deployment_scale_up(
         self, test_db, session: AsyncSession, worker: RunWorker

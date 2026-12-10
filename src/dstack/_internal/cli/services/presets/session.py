@@ -468,9 +468,9 @@ def _try_lock_fd(fd: int) -> bool:
 
         try:
             # A 1-byte range lock at offset 0 (allowed past EOF on Windows).
-            msvcrt.locking(  # pyright: ignore[reportAttributeAccessIssue]
+            msvcrt.locking(
                 fd,
-                msvcrt.LK_NBLCK,  # pyright: ignore[reportAttributeAccessIssue]
+                msvcrt.LK_NBLCK,
                 1,
             )
             return True
