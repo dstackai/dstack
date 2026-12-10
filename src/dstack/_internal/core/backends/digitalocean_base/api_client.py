@@ -13,6 +13,10 @@ LIST_DROPLETS_PAGE_LIMIT = 200
 LIST_DROPLETS_MAX_PAGES = 50
 
 
+class MissingTagPermissionError(Exception):
+    """The API token lacks the `tag:create` scope needed to tag a droplet."""
+
+
 class DigitalOceanAPIClient:
     def __init__(self, api_key: str, api_url: str):
         self.api_key = api_key
@@ -78,6 +82,8 @@ class DigitalOceanAPIClient:
         response = self._make_request("POST", "/v2/droplets", json=droplet_config)
         if response.status_code == 422:
             raise NoCapacityError(response.json()["message"])
+        if response.status_code == 403 and "tag:create" in response.text:
+            raise MissingTagPermissionError(response.text)
         response.raise_for_status()
         return response.json()["droplet"]
 

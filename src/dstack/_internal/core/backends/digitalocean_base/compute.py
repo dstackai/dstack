@@ -16,7 +16,10 @@ from dstack._internal.core.backends.base.compute import (
     is_valid_provider_ref,
 )
 from dstack._internal.core.backends.base.offers import get_catalog_offers
-from dstack._internal.core.backends.digitalocean_base.api_client import DigitalOceanAPIClient
+from dstack._internal.core.backends.digitalocean_base.api_client import (
+    DigitalOceanAPIClient,
+    MissingTagPermissionError,
+)
 from dstack._internal.core.backends.digitalocean_base.models import BaseDigitalOceanConfig
 from dstack._internal.core.errors import BackendError
 from dstack._internal.core.models.backends.base import BackendType
@@ -139,7 +142,20 @@ class BaseDigitalOceanCompute(
             **({"project_id": project_id} if project_id is not None else {}),
         }
 
-        droplet = self.api_client.create_droplet(droplet_config)
+        try:
+            droplet = self.api_client.create_droplet(droplet_config)
+        except MissingTagPermissionError:
+            if not tags:
+                raise
+            # Tokens created before orphan cleanup may lack the `tag` scope.
+            logger.warning(
+                "The %s API token lacks the tag:create scope, so droplet %s is created untagged"
+                " and is not covered by orphan cleanup. Add the tag create and read scopes"
+                " to the token to enable it.",
+                self.BACKEND_TYPE.value,
+                instance_name,
+            )
+            droplet = self.api_client.create_droplet({**droplet_config, "tags": []})
 
         return JobProvisioningData(
             backend=instance_offer.backend,

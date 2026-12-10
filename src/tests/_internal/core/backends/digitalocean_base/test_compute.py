@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import gpuhunt
 import pytest
 
+from dstack._internal.core.backends.digitalocean_base.api_client import MissingTagPermissionError
 from dstack._internal.core.backends.digitalocean_base.compute import BaseDigitalOceanCompute
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
@@ -104,6 +105,25 @@ class TestCreateInstance:
 
         droplet_config = compute.api_client.create_droplet.call_args.args[0]
         assert droplet_config["tags"] == []
+
+    def test_creates_untagged_droplet_without_tag_permission(self, compute, caplog):
+        compute.api_client.create_droplet.side_effect = [MissingTagPermissionError(""), {"id": 42}]
+
+        provisioning_data = _create_instance(compute, "abcdef123456")
+
+        first, second = [c.args[0] for c in compute.api_client.create_droplet.call_args_list]
+        assert first["tags"] == [TAG]
+        assert second["tags"] == []
+        assert provisioning_data.instance_id == "42"
+        assert "not covered by orphan cleanup" in caplog.text
+
+    def test_reraises_missing_tag_permission_for_untagged_droplet(self, compute):
+        compute.api_client.create_droplet.side_effect = MissingTagPermissionError("")
+
+        with pytest.raises(MissingTagPermissionError):
+            _create_instance(compute, None)
+
+        assert compute.api_client.create_droplet.call_count == 1
 
 
 def _droplet(droplet_id: int, tags: list[str]) -> dict:

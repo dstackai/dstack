@@ -6,6 +6,7 @@ import pytest
 from dstack._internal.core.backends.digitalocean_base.api_client import (
     LIST_DROPLETS_MAX_PAGES,
     DigitalOceanAPIClient,
+    MissingTagPermissionError,
 )
 from dstack._internal.core.errors import ComputeError
 from tests.http_mock import HTTPMock
@@ -82,3 +83,31 @@ class TestDigitalOceanAPIClientListDroplets:
             _client().list_droplets()
 
         assert len(http_mock.request_history) == LIST_DROPLETS_MAX_PAGES
+
+
+class TestDigitalOceanAPIClientCreateDroplet:
+    def test_raises_missing_tag_permission(self, http_mock: HTTPMock):
+        http_mock.post(
+            DROPLETS_URL,
+            status_code=403,
+            json={
+                "id": "Forbidden",
+                "message": "You are missing the required permission tag:create.",
+            },
+        )
+
+        with pytest.raises(MissingTagPermissionError):
+            _client().create_droplet({"tags": ["dstack_provider_ref:abcdef123456"]})
+
+    def test_raises_other_forbidden_as_http_error(self, http_mock: HTTPMock):
+        http_mock.post(
+            DROPLETS_URL,
+            status_code=403,
+            json={
+                "id": "Forbidden",
+                "message": "You are missing the required permission droplet:create.",
+            },
+        )
+
+        with pytest.raises(httpx2.HTTPStatusError):
+            _client().create_droplet({"tags": []})
