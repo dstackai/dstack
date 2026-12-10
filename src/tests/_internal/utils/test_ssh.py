@@ -1,3 +1,4 @@
+import stat
 import subprocess
 import unittest
 from pathlib import Path
@@ -89,6 +90,20 @@ class TestTemporaryHomeSSHConfig:
         include_ssh_config(dstack_config, user_config)
 
         assert user_config.read_text() == f"Include {dstack_config}\n"
+
+
+class TestIncludeSSHConfig:
+    def test_creates_missing_ssh_dir_with_0700_mode(self, tmp_path: Path):
+        dstack_config = tmp_path / ".dstack" / "ssh" / "config"
+        ssh_dir = tmp_path / ".ssh"
+        user_config = ssh_dir / "config"
+
+        include_ssh_config(dstack_config, user_config)
+
+        expected = f"Include {normalize_path(dstack_config, collapse_user=True)}\n"
+        assert user_config.read_text() == expected
+        if not IS_WINDOWS:
+            assert stat.S_IMODE(ssh_dir.stat().st_mode) == 0o700
 
 
 class TestCheckRequiredSSHVersion(unittest.TestCase):
