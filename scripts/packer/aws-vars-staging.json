@@ -1,0 +1,4 @@
+{
+   "ami_regions": "eu-west-1,ap-south-2,ap-southeast-3",
+   "ami_groups": "all"
+}
