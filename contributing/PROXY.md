@@ -78,6 +78,8 @@ The gateway opens SSH connections when each replica is registered.
 
 When a replica is unregistered, the gateway first reloads Nginx so that new requests stop going to the replica, and only then closes its SSH connection. The connection is closed in the background so that requests already sent through it can finish: after a short grace period for Nginx workers that have not picked up the reload yet, once nothing is connected to the replica's socket (as listed in `/proc/net/unix`), or after 5 minutes at most. The `dstack` server stops the replica only after all running gateway replicas have unregistered it, or after a minute at most. It does not wait for the drain, so requests that outlive the replica are still cut.
 
+When a gateway replica itself is scaled in, the server deregisters it from its load balancer and asks the gateway app to drain all service tunnels before terminating the instance. The drain waits for up to 5 minutes; older gateway apps without the drain endpoint use the same bounded wait.
+
 ### Communication with the `dstack` server
 
 The in-server proxy is part of the `dstack` server, so no network communication takes place between them.

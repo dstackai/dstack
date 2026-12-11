@@ -25,6 +25,14 @@ from dstack._internal.proxy.lib.services.service_connection import ServiceConnec
 router = APIRouter()
 
 
+@router.post("/drain")
+async def drain_connections(
+    service_conn_pool: Annotated[ServiceConnectionPool, Depends(get_service_connection_pool)],
+) -> OkResponse:
+    await registry_services.drain_connections(service_conn_pool)
+    return OkResponse()
+
+
 @router.post("/{project_name}/services/register")
 async def register_service(
     project_name: str,

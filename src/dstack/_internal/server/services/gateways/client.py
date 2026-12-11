@@ -26,6 +26,10 @@ from dstack._internal.proxy.gateway.schemas.registry import (
 from dstack._internal.proxy.gateway.schemas.services import ServiceListItem, ServiceListResponse
 from dstack._internal.proxy.gateway.schemas.state import StateSummaryResponse
 from dstack._internal.proxy.gateway.schemas.stats import ServiceStats
+from dstack._internal.proxy.lib.services.service_connection import (
+    REPLICA_DRAIN_GRACE_PERIOD,
+    REPLICA_DRAIN_TIMEOUT,
+)
 from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
 
 
@@ -185,6 +189,18 @@ class GatewayClient:
             raise gateway_error(resp.json())
         resp.raise_for_status()
         self.is_server_ready = True
+
+    async def drain_connections(self) -> bool:
+        """Wait for gateway service tunnels to drain; return False for older gateways."""
+        resp = await self._client.post(
+            self._url("/api/registry/drain"),
+            timeout=REPLICA_DRAIN_TIMEOUT + REPLICA_DRAIN_GRACE_PERIOD + 30,
+        )
+        if resp.status_code == 404:
+            return False
+        resp.raise_for_status()
+        self.is_server_ready = True
+        return True
 
     async def set_service_id(self, project: str, run_name: str, run_id: uuid.UUID) -> None:
         resp = await self._client.post(
