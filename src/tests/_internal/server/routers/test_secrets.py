@@ -18,6 +18,7 @@ from dstack._internal.server.testing.common import (
     get_auth_headers,
     list_events,
 )
+from dstack._internal.utils.interpolator import VariablesInterpolator
 
 
 class TestListSecrets:
@@ -268,6 +269,26 @@ class TestCreateOrUpdateSecret:
         assert events[0].message == "Secret created"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite"], indirect=True)
+    @pytest.mark.parametrize("name", ["_token", "HF_TOKEN_2", "a" * 200])
+    async def test_accepts_referenceable_names(
+        self, test_db, session: AsyncSession, client: AsyncClient, name: str
+    ):
+        user = await create_user(session=session, global_role=GlobalRole.USER)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+        )
+        response = await client.post(
+            f"/api/project/{project.name}/secrets/create_or_update",
+            headers=get_auth_headers(user.token),
+            json={"name": name, "value": "123456"},
+        )
+        assert response.status_code == 200
+        interpolator = VariablesInterpolator({"secrets": {name: "123456"}})
+        assert interpolator.interpolate(f"${{{{ secrets.{name} }}}}") == "123456"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_updates_secret(self, test_db, session: AsyncSession, client: AsyncClient):
         user = await create_user(session=session, global_role=GlobalRole.USER)
@@ -328,6 +349,9 @@ class TestCreateOrUpdateSecret:
             ("too_long_secret_value", "a" * 5001),
             ("", "empty_name"),
             ("@7&.", "wierd_name_chars"),
+            ("hf-token", "dash_in_name"),
+            ("1token", "leading_digit"),
+            ("a" * 201, "too_long_name"),
         ],
     )
     async def test_rejects_bad_names_values(

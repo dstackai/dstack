@@ -26,6 +26,8 @@ OK
 
 </div>
 
+Secret names can contain only letters, digits, and underscores, and can't start with a digit.
+
 The same command can be used to update an existing secret:
 
 <div class="termy">

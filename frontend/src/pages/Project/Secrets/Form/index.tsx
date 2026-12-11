@@ -35,7 +35,7 @@ export const SecretForm: React.FC<IFormProps> = ({ initialValues, onSubmit: onSu
                         required: t('validation.required'),
 
                         pattern: {
-                            value: /^[A-Za-z0-9-_]{1,200}$/,
+                            value: /^[A-Za-z_][A-Za-z0-9_]{0,199}$/,
                             message: t('projects.edit.secrets.validation.secret_name_format'),
                         },
                     }}
