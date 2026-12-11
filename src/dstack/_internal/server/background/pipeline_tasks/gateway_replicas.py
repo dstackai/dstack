@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Awaitable, Callable, Optional, Sequence
 
+import httpx2
 from httpx2 import HTTPStatusError
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +33,10 @@ from dstack._internal.proxy.gateway.schemas.registry import (
 )
 from dstack._internal.proxy.gateway.schemas.services import ServiceListItem
 from dstack._internal.proxy.gateway.schemas.state import StateSummaryResponse
+from dstack._internal.proxy.lib.services.service_connection import (
+    REPLICA_DRAIN_GRACE_PERIOD,
+    REPLICA_DRAIN_TIMEOUT,
+)
 from dstack._internal.server import settings
 from dstack._internal.server.background.pipeline_tasks.base import (
     Fetcher,
@@ -1849,6 +1854,8 @@ async def _process_terminating_item(item: GatewayReplicaPipelineItem):
             GatewayReplicaModel.configuration,
             GatewayReplicaModel.backend_data,
             GatewayReplicaModel.ssh_public_key,
+            GatewayReplicaModel.ssh_private_key,
+            GatewayReplicaModel.scale_in,
         ],
         gateway_fields=_GATEWAY_FIELDS_MIN
         + [
@@ -1900,6 +1907,16 @@ async def _process_terminating_item(item: GatewayReplicaPipelineItem):
                 compute, gateway_model, replica_model
             )
 
+        if replica_model.scale_in:
+            try:
+                await _drain_gateway_replica(replica_model)
+            except (GatewayError, HTTPStatusError, httpx2.RequestError) as e:
+                logger.warning(
+                    "%s: failed to drain gateway connections: %s", fmt(replica_model), e
+                )
+                await _commit_update(item, replica_model, update_map={})
+                return
+
         logger.debug("%s: terminating gateway replica", fmt(replica_model))
         try:
             await run_async(
@@ -1917,6 +1934,23 @@ async def _process_terminating_item(item: GatewayReplicaPipelineItem):
         await gateway_connections_pool.remove(replica_model.ip_address)
 
     await _commit_update(item, replica_model, mark_terminated_update_map)
+
+
+async def _drain_gateway_replica(replica_model: GatewayReplicaModel) -> None:
+    connection, error = await _connect_to_gateway_replica(replica_model)
+    if connection is None:
+        raise GatewayError(error or "Failed to connect to gateway replica")
+
+    async with connection.client() as client:
+        drain_supported = await client.drain_connections()
+    if not drain_supported:
+        drain_timeout = REPLICA_DRAIN_TIMEOUT + REPLICA_DRAIN_GRACE_PERIOD
+        logger.warning(
+            "%s: gateway does not support connection draining; waiting %ss",
+            fmt(replica_model),
+            drain_timeout,
+        )
+        await asyncio.sleep(drain_timeout)
 
 
 async def _deregister_gateway_replica_from_load_balancer(

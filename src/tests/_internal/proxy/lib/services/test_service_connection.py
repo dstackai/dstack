@@ -409,6 +409,29 @@ class TestServiceConnectionPool:
         count.assert_awaited_with(connection.app_socket_path)
         assert count.await_count == 2
 
+    async def test_drain_waits_for_all_connections_to_be_idle(
+        self, project, service, pool, tunnel_factory, monitor_clock, monkeypatch
+    ):
+        tunnel = tunnel_factory.return_value
+        count = AsyncMock(side_effect=[1, 0])
+        monkeypatch.setattr(service_connection, "_count_socket_connections", count)
+        replica = service.replicas[0]
+        connection = await pool.get_or_add(project, service, replica)
+
+        draining = asyncio.create_task(pool.drain())
+        await _yield_to_event_loop()
+
+        assert await pool.get(replica.id) is None
+        assert not draining.done()
+        assert await monitor_clock.tick() == service_connection.REPLICA_DRAIN_GRACE_PERIOD
+        tunnel.aclose.assert_not_awaited()
+        assert await monitor_clock.tick() == service_connection.REPLICA_DRAIN_POLL_INTERVAL
+        await asyncio.wait_for(draining, timeout=1)
+
+        count.assert_awaited_with(connection.app_socket_path)
+        assert count.await_count == 2
+        tunnel.aclose.assert_awaited_once()
+
     @pytest.mark.parametrize("connections", [1, None], ids=["in-use", "unknown"])
     async def test_drained_removal_closes_connection_after_timeout(
         self, project, service, pool, tunnel_factory, monitor_clock, monkeypatch, connections

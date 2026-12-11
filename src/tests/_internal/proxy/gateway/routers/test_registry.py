@@ -726,6 +726,42 @@ class TestUnregisterService:
 
 
 @pytest.mark.asyncio
+class TestDrain:
+    async def test_drain_waits_for_in_flight_requests(
+        self, tmp_path: Path, system_mocks: Mocks
+    ) -> None:
+        drained = hold_drains(system_mocks)
+        client = make_client(tmp_path)
+        response = await client.post(
+            "/api/registry/test-proj/services/register",
+            json=register_service_payload(run_name="test-run", domain="test-run.gtw.test"),
+        )
+        assert response.status_code == 200
+        response = await client.post(
+            "/api/registry/test-proj/services/test-run/replicas/register",
+            json=register_replica_payload(job_id="replica"),
+        )
+        assert response.status_code == 200
+
+        draining = asyncio.create_task(client.post("/api/registry/drain"))
+
+        async def wait_for_drain() -> None:
+            while system_mocks.wait_until_idle.await_count == 0:
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(wait_for_drain(), timeout=5)
+        assert not draining.done()
+        system_mocks.close_conn.assert_not_awaited()
+
+        drained.set()
+        response = await asyncio.wait_for(draining, timeout=5)
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+        system_mocks.close_conn.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 class TestUnregisterReplica:
     async def test_unregister(self, tmp_path: Path, system_mocks: Mocks) -> None:
         drained = hold_drains(system_mocks)

@@ -137,6 +137,11 @@ async def unregister_service(
     logger.info("Service %s is unregistered now", service.fmt())
 
 
+async def drain_connections(service_conn_pool: ServiceConnectionPool) -> None:
+    async with lock:
+        await service_conn_pool.drain()
+
+
 async def set_service_id(
     project_name: str,
     run_name: str,
