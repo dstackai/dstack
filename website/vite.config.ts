@@ -7,8 +7,8 @@ import react from '@vitejs/plugin-react';
 //
 // `assetsDir` is namespaced to `website-assets/` (not Vite's default `assets/`) so the
 // build can be overlaid onto the MkDocs `site/` output without colliding with MkDocs's
-// own `/assets/...` tree. Public files live under `public/static/` for the same reason —
-// the HTML entries provide the landing and product routes on static hosting.
+// own `/assets/...` tree. Public files live under `public/static/` for the same reason; the one
+// exception is `public/products/`, which keeps the removed product pages' URLs as redirects home.
 export default defineConfig({
   base: process.env.BASE_PATH || '/',
   plugins: [react()],
@@ -18,8 +18,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         home: fileURLToPath(new URL('./index.html', import.meta.url)),
-        sky: fileURLToPath(new URL('./products/sky/index.html', import.meta.url)),
-        factory: fileURLToPath(new URL('./products/factory/index.html', import.meta.url)),
       },
     },
   },

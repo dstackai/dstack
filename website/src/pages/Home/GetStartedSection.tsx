@@ -3,24 +3,23 @@ import CodeView from '@cloudscape-design/code-view/code-view';
 import shHighlight from '@cloudscape-design/code-view/highlight/sh';
 import Button from '@cloudscape-design/components/button';
 import { mainButtonStyle } from '../../cloudscape-theme';
-import { BoxGlyph, CloudGlyph, LayersGlyph } from '../../components/Capabilities';
+import { CloudGlyph, GithubGlyph, LayersGlyph } from '../../components/Capabilities';
 import { ContentTabs } from '../../components/ContentTabs';
 import { ViewDocsButton } from '../../components/ViewDocsButton';
 import { highlightTerms } from '../../components/highlightTerms';
 import { installMethods, maxInstallLines, padYamlToLines } from '../../data/snippets';
 import { DOCS_URL, docsUrl } from '../../routes';
-import { FactoryGetStartedTabs } from '../Factory/FactoryGetStartedTabs';
-import { MarketplaceTabs } from '../Sky/MarketplaceTabs';
+import { FactoryGetStartedBox } from './FactoryGetStartedBox';
+import { SkyGetStartedBox } from './SkyGetStartedBox';
 
-// Product menus in SiteNavigation.tsx and mkdocs/overrides/header-2.html use a shorter
-// dstack description.
+// The docs' product menu (`extra.products` in mkdocs.yml) uses a shorter dstack description.
 const products = [
   {
     id: 'dstack',
     name: 'dstack',
     description: 'A unified orchestration interface across GPU clouds, Kubernetes, VMs, and bare-metal clusters.',
     group: 'Self-hosted',
-    icon: <BoxGlyph />,
+    icon: <GithubGlyph />,
   },
   {
     id: 'factory',
@@ -87,8 +86,8 @@ export function GetStartedSection() {
               }))}
             />
           )}
-          {product === 'factory' && <FactoryGetStartedTabs footer={footer} />}
-          {product === 'sky' && <MarketplaceTabs marketplaceOnly footer={footer} />}
+          {product === 'factory' && <FactoryGetStartedBox footer={footer} />}
+          {product === 'sky' && <SkyGetStartedBox footer={footer} />}
         </div>
       </div>
     </section>

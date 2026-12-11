@@ -1,0 +1,29 @@
+# dstack Sky docs: a project of the main build, served at /docs/sky/. See contributing/DOCS.md.
+INHERIT: ../../mkdocs.yml
+
+site_url: https://dstack.ai/docs/sky/
+edit_uri: edit/master/mkdocs/sky/docs/
+docs_dir: docs
+# Where `mkdocs serve` keeps this build: outside mkdocs/, which the main build watches.
+site_dir: ../../.cache/docs/sky
+exclude_docs: ""
+strict: true
+
+hooks: []
+
+theme:
+  custom_dir: ../overrides
+  logo: /assets/images/dstack-logo-notext.svg
+  favicon: /assets/images/dstack-fav-32.ico
+
+plugins:
+  - search
+
+nav:
+  - Home: /
+  - Docs:
+      - Getting started:
+          - Overview: index.md
+  - Benchmarks: /blog/benchmarks/
+  - Case studies: /blog/case-studies/
+  - Blog: /blog/

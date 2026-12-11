@@ -180,6 +180,43 @@ A blog post with `unlisted: true` in its frontmatter is built and reachable by i
 `on_page_context` drops it from the blog index and category pages. It still appears in search
 and `sitemap.xml`.
 
+### Product docs
+
+The open-source docs are part of the main build (`mkdocs.yml`). The docs of the other products
+are separate builds, each with its own search:
+
+| Product | Config | Sources | URL |
+|---------|--------|---------|-----|
+| dstack | `mkdocs.yml` | `mkdocs/docs/` | `/docs/` |
+| dstack Factory | `mkdocs/factory/mkdocs.yml` | `mkdocs/factory/docs/` | `/docs/factory/` |
+| dstack Sky | `mkdocs/sky/mkdocs.yml` | `mkdocs/sky/docs/` | `/docs/sky/` |
+
+Material's built-in `projects` plugin builds them as part of the main build, so `mkdocs build`
+and `mkdocs serve` cover all products. A product's URL is the path of its `site_url`.
+
+A product config inherits `mkdocs.yml` and sets its own `site_url`, `docs_dir`, `plugins`, and
+`nav`. The main build skips the product folders via `exclude_docs`. The product builds own
+`/docs/factory/` and `/docs/sky/`, so the open-source docs must not add a top-level `factory`
+or `sky` page.
+
+Product builds have no assets of their own. Stylesheets, scripts, fonts, and images come from
+the main build, so `mkdocs.yml` and the templates reference them by site-absolute paths
+(`/assets/...`).
+
+The plugin turns off MkDocs's own cleaning of `site/`. `build_site.sh` removes `site/` before
+building; do the same before a plain `mkdocs build`.
+
+The Factory and Sky docs are placeholders for now. `robots: noindex` in their frontmatter
+keeps them out of search engines.
+
+#### Docs switcher
+
+The header switcher lists the docs sets from `extra.products` in `mkdocs.yml`. The current one
+is the product whose `path` is the longest prefix of the page's path on the site. Its template
+is `mkdocs/overrides/header-2.html` and the product icons are in
+`mkdocs/overrides/.icons/products/`. To list a product, add an entry with its `path`, e.g.
+`docs/factory/`.
+
 ### File structure
 
 ```
@@ -195,6 +232,8 @@ mkdocs/                         # docs_dir for the mkdocs site
 │   └── examples/               # Example pages (inline source code)
 │       └── training/
 │           └── trl.md          # Page content with frontmatter
+├── factory/                    # dstack Factory docs: own mkdocs.yml and docs/
+├── sky/                        # dstack Sky docs: own mkdocs.yml and docs/
 ├── blog/                       # Blog posts
 ├── overrides/                  # Theme customization
 ├── layouts/                    # Social card layouts

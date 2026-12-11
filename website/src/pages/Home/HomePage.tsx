@@ -2,11 +2,8 @@ import Button from '@cloudscape-design/components/button';
 import { useLayoutContext } from '../../App';
 import { heroButtonStyle } from '../../cloudscape-theme';
 import { HeroSquircle } from '../../components/HeroSquircle';
-import { ViewDocsButton } from '../../components/ViewDocsButton';
 import { highlightTerms } from '../../components/highlightTerms';
-import { DOCS_URL } from '../../routes';
 import { ExploreSection } from './ExploreSection';
-import { FaqSection } from './FaqSection';
 import { GetStartedSection } from './GetStartedSection';
 import { TrustedBySection } from './TrustedBySection';
 
@@ -21,16 +18,12 @@ export function HomePage() {
           </div>
         </div>
         <div className="site-frame home-hero__content">
-          <h2>
-            The orchestration stack
-            <br />
-            for heterogeneous AI compute
-          </h2>
+          <h2>The open AI factory stack</h2>
           <p>
             {highlightTerms(
               'dstack is an open-source orchestration layer for AI workloads on heterogeneous accelerators. ' +
-              'It standardizes how you manage compute and run training and inference on GPU clouds, ' +
-              'Kubernetes, VMs, or bare-metal clusters.',
+              'It standardizes how data-center operators and cloud tenants manage compute, run training, and deploy ' +
+              'serverless inference on GPU clouds, Kubernetes, VMs or bare-metal clusters.',
             )}
           </p>
           <div className="home-hero__actions cta-pair">
@@ -46,7 +39,16 @@ export function HomePage() {
             >
               Get started
             </Button>
-            <ViewDocsButton href={DOCS_URL} style={heroButtonStyle} fullWidth />
+            <Button
+              fullWidth
+              href="https://calendly.com/dstackai/discovery-call"
+              target="_blank"
+              iconName="external"
+              iconAlign="right"
+              style={heroButtonStyle}
+            >
+              Book a demo
+            </Button>
           </div>
         </div>
       </section>
@@ -55,7 +57,8 @@ export function HomePage() {
         <div className="docs-body docs-body--no-rail">
           <article className="docs-article">
             <ExploreSection />
-            <FaqSection />
+            {/* TODO: The FAQ is hidden until it's reworked for the AI factory stack. To show it again, import
+                FaqSection from './FaqSection' and render <FaqSection imageFirst /> here. */}
             <TrustedBySection />
             <GetStartedSection />
           </article>

@@ -5,12 +5,15 @@ export function AlternatingDocBlock({
   visual,
   title,
   children,
+  paragraphs,
   action,
   imageFirst = false,
 }: {
   visual: ReactNode;
-  title: string;
-  children: ReactNode;
+  title: ReactNode;
+  children?: ReactNode;
+  // In place of children: text split into short paragraphs.
+  paragraphs?: ReactNode[];
   action?: ReactNode;
   imageFirst?: boolean;
 }) {
@@ -19,7 +22,9 @@ export function AlternatingDocBlock({
       <div className="doc-visual">{visual}</div>
       <div>
         <h2>{title}</h2>
-        <p>{highlightTerms(children)}</p>
+        {(paragraphs ?? [children]).map((paragraph, index) => (
+          <p key={index}>{highlightTerms(paragraph)}</p>
+        ))}
         {action && <div className="doc-action">{action}</div>}
       </div>
     </div>

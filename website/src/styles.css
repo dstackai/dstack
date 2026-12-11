@@ -301,55 +301,6 @@ p {
   color: var(--cs-text);
 }
 
-/* The Products secondary button anchors the click-to-open popup. */
-.site-products-dropdown {
-  --products-arrow-gap: 10px;
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-/* The text-to-caret gap and trailing button padding use the same value. */
-.site-products-dropdown__label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--products-arrow-gap);
-  vertical-align: top;
-}
-/* Dropdown caret on the Products trigger — rotates 180° while the menu is open. */
-.site-products-dropdown__caret {
-  display: block;
-  width: 12px;
-  height: 12px;
-  opacity: 1; /* full text colour — the caret reads as black like the menu label */
-  transition: transform 0.15s ease;
-}
-.site-products-dropdown[data-open='true'] .site-products-dropdown__caret {
-  transform: rotate(180deg);
-}
-
-/* The Products popup frames the shared grouped rail with one outer border. */
-.site-products-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 1000;
-  width: 360px;
-  /* A floating popup can't show a see-through hole between the groups (arbitrary page content
-     sits behind it) — back the rail with the unselected-row color so the gap reads as ground. */
-  background: var(--cs-panel);
-  border: 1px solid var(--cs-border);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.site-products-menu .gs-rail {
-  border-radius: 7px;
-}
-/* And no hole at all in the popup: the groups sit flush, like one continuous menu. */
-.site-products-menu .gs-opt + .gs-rail__group {
-  margin-top: 0;
-}
-
 .home-hero {
   position: relative;
   overflow: visible;
@@ -441,23 +392,6 @@ p {
 .home-main {
   position: relative;
   z-index: 1;
-}
-
-.home-main--sky::before {
-  position: absolute;
-  top: calc(-1 * var(--nav-height));
-  left: 0;
-  right: 0;
-  height: 36rem;
-  z-index: -1;
-  content: '';
-  pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    rgba(65, 157, 255, 0.5) 0%,
-    rgba(176, 65, 255, 0.06) 35%,
-    rgba(176, 65, 255, 0) 100%
-  );
 }
 
 .home-stack {
@@ -618,8 +552,11 @@ p {
 .doc-alternating p {
   font-size: 17px;
 }
+.doc-alternating p + p {
+  margin-top: 12px;
+}
 
-/* "Vendor-agnostic, open-source" architecture diagram (components/ArchitectureDiagram.tsx),
+/* "AI factory" architecture diagram (components/ArchitectureDiagram.tsx),
    rebuilt from a static SVG into HTML/CSS and sized 1:1 with it. Every dimension is in cqw
    (% of the diagram's own width, resolved against the .arch-diagram-wrap container) so the
    whole thing scales proportionally like the original SVG. Source design width is 901.8
@@ -632,61 +569,65 @@ p {
 .arch-diagram {
   display: flex;
   flex-direction: column;
-  gap: 2.66cqw; /* 24u between the diagram blocks */
   width: 100%;
+  overflow: hidden;
   color: var(--cs-text);
   --arch-border-width: max(1px, 0.22cqw); /* placeholder badge stroke */
-  --arch-gradient: var(--cs-text);
   --arch-label-padding: 2cqw;
+  --arch-rule: color-mix(in srgb, var(--cs-text) 22%, transparent); /* cells and panels */
+  --arch-rule-strong: color-mix(in srgb, var(--cs-text) 55%, transparent); /* the five dstack values */
+  /* The outer "AI factory" frame: a solid bar on top and at the bottom, cells on a panel between. */
+  border: 1px solid var(--cs-text);
+  border-radius: 18px;
+  background: var(--cs-panel);
 }
 
-.arch-stack {
+/* Top bar: the frame's name, its text aligned with the cell labels below. */
+.arch-diagram__title {
+  padding: 1.7cqw calc(2cqw + var(--arch-label-padding));
+  background: var(--cs-text);
+  color: var(--cs-bg);
+  font-size: 2.55cqw;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.arch-body {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  border: 0.5px dotted currentColor;
-  border-radius: 12px;
-  background: var(--cs-panel);
+  gap: 1.55cqw;
+  padding: 2cqw;
 }
 
 .arch-row {
   display: grid;
-  gap: 1.72cqw; /* 15.5u */
-}
-
-/* Framework/model inputs use equal-width blocks. */
-.arch-row--inputs {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.26cqw;
 }
 
 /* Give cloud examples the remaining space after the compact compute labels. */
 .arch-row--compute {
   grid-template-columns: minmax(0, 1fr) repeat(4, max-content);
-  gap: 1.26cqw;
-  padding: 3.2cqw var(--arch-label-padding) 3.48cqw;
 }
 
 .arch-row--compute .arch-cell {
   justify-content: center;
   gap: 0.55cqw;
-  min-height: calc(8cqw - 6px);
+  min-height: 7cqw;
   padding-inline: 1.5cqw;
-  border: 1px solid currentColor;
-  border-radius: 9px;
-  background: var(--cs-bg);
 }
 
 .arch-row--compute .arch-cell--cloud {
   justify-content: space-between;
   gap: 1.55cqw;
+  padding-inline: var(--arch-label-padding);
 }
 
 .arch-cell--cloud .arch-logos {
   flex-shrink: 0;
 }
 
-/* Pin both input labels left and their logo groups right. */
-.arch-row--inputs .arch-cell {
+/* "Any model, served as tokens": label pinned left, model logos right. */
+.arch-cell--tokens {
   justify-content: space-between;
 }
 
@@ -695,24 +636,11 @@ p {
   display: flex;
   align-items: center;
   gap: 1.55cqw;
-  min-height: 9.83cqw; /* 88.7u */
+  min-height: 7.5cqw;
   padding: 0 var(--arch-label-padding);
-  border: 1px solid currentColor;
-  border-radius: 12px;
-}
-
-.arch-cell--center {
-  justify-content: center;
-}
-
-/* Centered labels (e.g. "On-prem clusters") may wrap rather than overflow the narrow column. */
-.arch-cell--center .arch-cell__label {
-  white-space: normal;
-  text-align: center;
-}
-
-.arch-cell--full {
-  min-height: 9.83cqw;
+  border: 1px solid var(--arch-rule);
+  border-radius: 10px;
+  background: var(--cs-bg);
 }
 
 .arch-cell--platform {
@@ -727,15 +655,6 @@ p {
   white-space: normal;
 }
 
-/* "Any accelerator": label pinned left, logos centered across the full row. */
-.arch-cell--hw {
-  justify-content: center;
-}
-.arch-cell--hw > .arch-cell__label {
-  position: absolute;
-  left: var(--arch-label-padding);
-}
-
 .arch-cell__label {
   font-size: 2.55cqw;
   font-weight: 500;
@@ -743,34 +662,29 @@ p {
   white-space: nowrap;
 }
 
-/* Orchestration and infrastructure share an outer border and aligned label padding. */
+/* The orchestration layer: a panel like the cells, holding its five values. */
 .arch-orchestration {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 3cqw;
-  padding: 3.2cqw var(--arch-label-padding) 3.48cqw;
-  border-radius: 0 0 12px 12px;
-  background: var(--arch-gradient);
-  color: var(--cs-bg);
+  gap: 2cqw;
+  padding: 2.3cqw var(--arch-label-padding) 2.5cqw;
+  border: 1px solid var(--arch-rule);
+  border-radius: 10px;
+  background: var(--cs-bg);
 }
 
-/* Same size/weight as the cell labels (e.g. "Any framework"). */
+/* Same size/weight as the cell labels. */
 .arch-orchestration__title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2cqw;
-  width: 100%; /* stretch full width so the title pins left and the Docker marker pins right */
   font-size: 2.55cqw;
   font-weight: 500;
+  line-height: 1.2;
 }
 
-/* Five top-level orchestration primitives. */
+/* Five values of the orchestration layer; each column fits its label, the rest is shared. */
 .arch-orchestration__cells {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 1.26cqw; /* 11.4u */
+  grid-template-columns: repeat(5, auto);
+  gap: 1.26cqw;
   width: 100%;
 }
 
@@ -781,12 +695,36 @@ p {
   justify-content: center;
   min-height: 6cqw;
   padding: 0 0.8cqw;
-  border-radius: 12px;
+  border: 1px solid var(--arch-rule-strong);
+  border-radius: 9px;
+  background: var(--cs-bg);
   text-align: center;
   font-size: 2.25cqw;
   font-weight: 500;
   line-height: 1.2;
-  border: 1px dotted currentColor;
+}
+
+/* Bottom bar: "Any silicon" with the vendors named under it, logos right. */
+.arch-silicon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2cqw;
+  padding: 2cqw calc(2cqw + var(--arch-label-padding)) 2.2cqw;
+  background: var(--cs-text);
+  color: var(--cs-bg);
+}
+
+.arch-silicon__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5cqw;
+}
+
+.arch-silicon__note {
+  font-size: 1.85cqw;
+  line-height: 1.2;
+  opacity: 0.7;
 }
 
 .arch-diagram .arch-link {
@@ -826,15 +764,11 @@ p {
 .arch-logo--crusoe { height: 4.8cqw; aspect-ratio: 1; }
 .arch-logo--runpod { height: calc(5.04cqw - 1.5px); aspect-ratio: 120 / 130; }
 .arch-logo--aws { height: calc(4.05cqw - 1.5px); aspect-ratio: 304 / 182; }
-.arch-logo--pytorch { height: 4.9cqw; aspect-ratio: 90.3 / 109.1; }
-.arch-logo--vllm { height: 4.8cqw; aspect-ratio: 1; }
-.arch-logo--sglang { height: 4.8cqw; aspect-ratio: 596 / 683; }
-.arch-logo--smg { height: 3.75cqw; aspect-ratio: 28 / 29; }
 .arch-logo--nvidia { height: 4cqw; aspect-ratio: 271.7 / 179.7; }
 .arch-logo--amd { height: 4.8cqw; margin-left: 2px; aspect-ratio: 1600 / 1408; }
 .arch-logo--tenstorrent { height: 4.8cqw; aspect-ratio: 170 / 169; }
 .arch-logo--tpu { height: calc(4.2cqw - 1px); aspect-ratio: 256 / 206; } /* shares the GCP mark, sized down a touch */
-/* "Any model" marks (top row) — square icons; plus the Docker marker on the orchestration band. */
+/* "Any model" marks (top row) — square icons. */
 /* Heights tuned per-logo for similar optical weight, compensating for differing padding and
    visual density inside each source viewBox. */
 .arch-logo--glm { height: 3.8cqw; aspect-ratio: 19 / 16; }
@@ -848,7 +782,6 @@ p {
   transform: translateY(1px);
 }
 .arch-logo--kimi { height: 5.2cqw; aspect-ratio: 1; transform: translateY(-1px); }
-.arch-logo--docker { height: 2.8cqw; aspect-ratio: 122.88 / 88.17; }
 
 /* Placeholder badge (fallback if a logo ever lacks a source). Overrides the mask fill. */
 .arch-logo--placeholder {
@@ -867,30 +800,852 @@ p {
   color: var(--cs-muted);
 }
 
+/* Capacity management diagram (components/CapacityDiagram.tsx): the architecture diagram's frame,
+   top bar and body around data-center cells, each with a stack of rack-scale domains of 18
+   four-GPU nodes, and a bottom bar of three parts. Sizes in cqw of .cap-diagram-wrap. */
+.cap-diagram-wrap {
+  container-type: inline-size;
+  width: 100%;
+}
+
+.cap-muted {
+  color: var(--cs-muted);
+  font-weight: 400;
+}
+
+.cap-dcs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 0.55fr);
+  gap: 1.26cqw;
+}
+
+.cap-dc {
+  display: flex;
+  flex-direction: column;
+  gap: 1.6cqw;
+  padding: 1.8cqw 1.6cqw 1.6cqw;
+  border: 1px solid var(--arch-rule);
+  border-radius: 10px;
+  background: var(--cs-bg);
+}
+
+.cap-dc__head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4cqw;
+}
+
+.cap-note {
+  font-size: 1.85cqw;
+  line-height: 1.2;
+  color: var(--cs-muted);
+}
+
+/* A domain with two more of its size peeking out behind it, up and to the right. */
+.cap-deck {
+  position: relative;
+  margin: 1.1cqw 1.1cqw 0 0;
+}
+.cap-deck__card,
+.cap-domain {
+  border: 1px solid var(--arch-rule);
+  border-radius: 6px;
+  background: var(--cs-bg);
+}
+.cap-deck__card {
+  position: absolute;
+  inset: 0;
+  transform: translate(1.1cqw, -1.1cqw);
+}
+.cap-deck__card + .cap-deck__card {
+  transform: translate(0.55cqw, -0.55cqw);
+}
+.cap-domain {
+  position: relative;
+  padding: 1cqw;
+}
+
+.cap-domain__label {
+  display: flex;
+  align-items: center;
+  gap: 0.6cqw;
+  font-size: 1.7cqw;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* Vendor marks: masks in the text colour, as .arch-logo. */
+.cap-logo {
+  display: inline-block;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+.cap-logo--nvidia { height: 1.7cqw; aspect-ratio: 271.7 / 179.7; }
+.cap-logo--amd { height: 1.5cqw; aspect-ratio: 33.72 / 33.32; }
+.cap-logo--tenstorrent { height: 1.6cqw; aspect-ratio: 170 / 169; }
+.cap-logo--glm { height: 1.3cqw; aspect-ratio: 19 / 16; }
+.cap-logo--deepseek { height: 1.9cqw; aspect-ratio: 1; }
+
+.cap-domain__body {
+  position: relative;
+  margin-top: 1cqw;
+}
+.cap-nodes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.45cqw;
+}
+.cap-nodes--sizer {
+  visibility: hidden;
+}
+
+/* A Tenstorrent Galaxy: 32 chips, 4 by 8, linked in an Ethernet mesh (the lines run on to the next
+   Galaxy). Chips sit on an opaque ground so the lines pass behind them. */
+.cap-mesh {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  place-items: center;
+  --mesh-line: color-mix(in srgb, var(--cs-text) 22%, transparent);
+  background:
+    linear-gradient(to bottom, transparent calc(50% - 0.5px), var(--mesh-line) 0 calc(50% + 0.5px), transparent 0)
+      0 0 / 100% 25%,
+    linear-gradient(to right, transparent calc(50% - 0.5px), var(--mesh-line) 0 calc(50% + 0.5px), transparent 0)
+      0 0 / 12.5% 100%;
+}
+.cap-chip {
+  position: relative;
+  width: 58%;
+  aspect-ratio: 1;
+  border-radius: 1px;
+  background: var(--cs-bg);
+}
+.cap-chip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: color-mix(in srgb, var(--cs-text) 32%, transparent);
+  transition: background-color 0.25s ease calc(var(--i, 0) * 10ms);
+}
+.cap-chip--failed::after {
+  background:
+    linear-gradient(45deg, transparent 40%, var(--cs-text) 40% 60%, transparent 60%),
+    linear-gradient(-45deg, transparent 40%, var(--cs-text) 40% 60%, transparent 60%);
+  box-shadow: inset 0 0 0 1px var(--cs-text);
+}
+.cap-node {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4cqw;
+  padding: 0.4cqw;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--cs-text) 7%, transparent);
+}
+.cap-gpu {
+  display: block;
+  aspect-ratio: 1;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--cs-text) 32%, transparent);
+}
+/* A GPU that failed its health check: crossed out. */
+.cap-gpu--failed {
+  background:
+    linear-gradient(45deg, transparent 40%, var(--cs-text) 40% 60%, transparent 60%),
+    linear-gradient(-45deg, transparent 40%, var(--cs-text) 40% 60%, transparent 60%);
+  box-shadow: inset 0 0 0 1px var(--cs-text);
+}
+
+.cap-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6cqw;
+  padding: 1cqw;
+  border: 1px dashed color-mix(in srgb, var(--cs-text) 45%, transparent);
+  border-radius: 10px;
+  text-align: center;
+}
+.cap-more .arch-cell__label {
+  white-space: normal;
+}
+
+/* Bottom bar: the three things one control plane gives, as the architecture diagram's bar. */
+.cap-base {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--cs-text);
+  color: var(--cs-bg);
+}
+.cap-base > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5cqw;
+  padding: 2cqw 1.8cqw 2.2cqw;
+}
+.cap-base > div:first-child {
+  padding-left: calc(2cqw + var(--arch-label-padding));
+}
+.cap-base > div + div {
+  border-left: 1px solid color-mix(in srgb, var(--cs-bg) 18%, transparent);
+}
+.cap-base__title {
+  display: flex;
+  align-items: center;
+  gap: 1cqw;
+  font-size: 2.25cqw;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.cap-base__note {
+  font-size: 1.7cqw;
+  line-height: 1.25;
+  opacity: 0.7;
+}
+.cap-replicas {
+  display: inline-flex;
+  gap: 0.4cqw;
+}
+.cap-replicas i {
+  width: 1.4cqw;
+  aspect-ratio: 1;
+  border: 1px solid color-mix(in srgb, var(--cs-bg) 60%, transparent);
+  border-radius: 2px;
+}
+
+/* Domains switch between NVIDIA and AMD every few seconds (useVendorSwap): each switch fades in. */
+.cap-domain,
+.tf-swap {
+  animation: cap-swap 0.6s ease;
+}
+@keyframes cap-swap {
+  from { opacity: 0.25; }
+  to { opacity: 1; }
+}
+
+/* Hover a cell (.cap-brand): its border and marks take their brand colours, and its GPUs light up
+   node by node (--i is the node's index), all but the node with the failed GPU, which gets no work. */
+.cap-brand--nvidia { --cap-brand: #76b900; }
+.cap-brand--amd { --cap-brand: var(--cs-text); } /* AMD's marks are black */
+.cap-brand--deepseek { --cap-brand: #536dfe; }
+.cap-brand--tenstorrent { --cap-brand: #3eb7de; }
+.cap-brand--ink { --cap-brand: var(--cs-text); } /* no brand: the text colour */
+.cap-dc,
+.cap-logo {
+  transition: border-color 0.25s ease, background-color 0.25s ease;
+}
+.cap-node .cap-gpu {
+  transition: background-color 0.25s ease calc(var(--i) * 18ms);
+}
+.cap-brand:hover {
+  border-color: color-mix(in srgb, var(--cap-brand) 60%, transparent);
+}
+.cap-brand:hover .cap-logo {
+  background-color: var(--logo-brand);
+}
+.cap-brand:hover .cap-node:not(.cap-node--failed) .cap-gpu,
+.cap-brand:hover .cap-chip:not(.cap-chip--failed)::after {
+  background-color: color-mix(in srgb, var(--cap-brand) 80%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cap-dc,
+  .cap-logo,
+  .cap-node .cap-gpu,
+  .cap-chip::after,
+  .tf-tok {
+    transition: none;
+  }
+  .cap-domain,
+  .tf-swap {
+    animation: none;
+  }
+}
+
+/* Token factory diagram (components/TokenFactoryDiagram.tsx): capacity, the stack's layers and billable
+   tokens in three cells, on the capacity diagram's parts. */
+.tf-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 0.95fr);
+  grid-template-areas: 'capacity layers billed';
+  gap: 1.26cqw;
+}
+.tf-capacity { grid-area: capacity; }
+.cap-dc.tf-capacity { gap: 1.3cqw; }
+.tf-capacity .cap-deck { width: 86%; }
+.tf-layers { grid-area: layers; }
+.tf-billed { grid-area: billed; }
+
+.tf-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6cqw 0.9cqw;
+  font-size: 1.5cqw;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.tf-marks .cap-logo--nvidia { height: 1.35cqw; }
+.tf-marks > span,
+.tf-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5cqw;
+}
+
+/* The stack's layers, ruled, spread over the cell's height. */
+.cap-dc.tf-layers {
+  gap: 0;
+  padding-block: 0.6cqw;
+}
+.tf-layers > div {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.35cqw;
+  border-top: 1px solid var(--arch-rule);
+}
+.tf-layers > div:first-child {
+  border-top: 0;
+}
+.tf-layers b {
+  font-size: 2cqw;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.tf-layers span {
+  font-size: 1.7cqw;
+  line-height: 1.25;
+  color: var(--cs-muted);
+}
+
+.tf-who {
+  display: block;
+  margin-bottom: 0.6cqw;
+  font-size: 1.7cqw;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.tf-tokens {
+  display: grid;
+  grid-template-columns: repeat(17, minmax(0, 1fr));
+  gap: 0.3cqw;
+}
+.tf-tok {
+  display: block;
+  aspect-ratio: 1;
+  border-radius: 1px;
+  background: var(--cs-text);
+}
+.tf-tok--alt {
+  background: color-mix(in srgb, var(--cs-text) 32%, transparent);
+  transition: background-color 0.25s ease calc(var(--i, 0) * 10ms);
+}
+.cap-brand:hover .tf-tok--alt {
+  background-color: var(--cap-brand);
+}
+.tf-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6cqw;
+  margin-top: auto;
+  font-size: 1.7cqw;
+  line-height: 1.2;
+  color: var(--cs-muted);
+}
+.tf-legend .tf-tok {
+  flex: none;
+  width: 1.2cqw;
+}
+
+/* One cell: its title and note on one line. */
+.cap-base.cap-base--one {
+  grid-template-columns: 1fr;
+}
+.cap-base--one > div {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 1.6cqw;
+}
+
+/* Narrow containers (phones): two data centers per row, the bottom bar stacked, fixed type.
+   The frame, top bar and body follow the architecture diagram's rules below. */
+/* Metering, quotas and billing (components/MeteringDiagram.tsx): Tokens and Compute as the two cells,
+   each holding the tenants that use it. Hovering a tenant fades the others. Sizes in cqw. */
+.mtr-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.26cqw;
+}
+.mtr-tenant {
+  display: flex;
+  flex-direction: column;
+  transition: opacity 0.25s ease;
+}
+.mtr-diagram:has(.mtr-tenant:hover) .mtr-tenant:not(:hover) {
+  opacity: 0.35;
+}
+.mtr-diagram .tf-tokens {
+  grid-template-columns: repeat(31, minmax(0, 1fr));
+}
+.mtr-runs {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: center;
+  gap: 1.6cqw;
+}
+.mtr-frame {
+  padding: 0.6cqw;
+  border: 1px dashed var(--cs-text);
+  border-radius: 8px;
+}
+.mtr-frame .cap-domain__label {
+  font-size: 1.5cqw;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mtr-tenant { transition: none; }
+}
+@container (max-width: 480px) {
+  .mtr-cols { grid-template-columns: 1fr; gap: 8px; }
+  .mtr-runs { gap: 10px; }
+  .mtr-frame { padding: 4px; }
+  .mtr-frame .cap-domain__label { font-size: 11px; }
+}
+
+/* Multi-node training (components/TrainingDiagram.tsx): running runs on three domains and the job queue
+   beside them, the run frames dashed. Hovering a run lights its GPUs up and marks its row in the queue.
+   Sizes in cqw of .cap-diagram-wrap. */
+.trn-diagram {
+  --trn-gap: 1.6cqw; /* between domains */
+  --trn-p: 0.7cqw; /* a run frame's distance from its domains */
+  --trn-label: 2.4cqw; /* room for the run names above the frames */
+}
+.trn-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 3.1fr) minmax(0, 1fr);
+  gap: 1.26cqw;
+}
+.trn-area {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: var(--trn-gap);
+  margin-top: var(--trn-label);
+  padding: var(--trn-p);
+}
+.trn-slot {
+  display: flex;
+}
+.trn-slot > .trn-domain {
+  flex: 1;
+}
+.trn-frame {
+  position: absolute;
+  border: 1px dashed var(--cs-text);
+  border-radius: 8px;
+  pointer-events: none;
+}
+/* Around the first two domains: two columns, their gap and the frame's own distance on each side. */
+.trn-frame--moe {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc((100% - 2 * var(--trn-p) - 2 * var(--trn-gap)) * 2 / 3 + var(--trn-gap) + 2 * var(--trn-p));
+}
+/* Over the AMD domain's first four columns: its padding, four columns and three and a half gaps. */
+.trn-frame--part {
+  top: calc(-1 * var(--trn-p) - 1px);
+  bottom: calc(-1 * var(--trn-p) - 1px);
+  left: calc(-1 * var(--trn-p) - 1px);
+  width: calc(var(--trn-p) + 1px + 1cqw + 0.8 * (100% - 2cqw) + 0.135cqw);
+}
+.trn-frame.is-active,
+.trn-slot.is-active .trn-frame--part {
+  border-style: solid;
+}
+.trn-run-label {
+  position: absolute;
+  bottom: calc(100% + 0.5cqw);
+  font-size: 1.6cqw;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.trn-run-label--moe {
+  left: 0;
+}
+.trn-run-label--rl {
+  left: calc(2 * ((100% - 2 * var(--trn-p) - 2 * var(--trn-gap)) / 3 + var(--trn-gap)));
+}
+.trn-run--train-moe.is-active .cap-node .cap-gpu {
+  background-color: color-mix(in srgb, #76b900 80%, transparent);
+}
+.trn-run--rl-agents.is-active .cap-node:not(.cap-node--failed):not(.trn-node--idle) .cap-gpu {
+  background-color: color-mix(in srgb, var(--cs-text) 80%, transparent);
+}
+/* The queue's list runs from the top of the run frames to their bottom. */
+.trn-runs {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.3cqw;
+  margin-top: var(--trn-label);
+}
+.trn-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.8cqw;
+  padding: 0.2cqw 0.8cqw;
+  border: 1px solid var(--arch-rule);
+  border-radius: 5px;
+  font-size: 1.35cqw;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: background-color 0.2s ease;
+}
+.trn-row b {
+  font-weight: 600;
+}
+.trn-row span {
+  color: var(--cs-muted);
+}
+.trn-row--running {
+  border: 1px dashed var(--cs-text);
+}
+.trn-row--running span {
+  color: var(--cs-text);
+}
+.trn-row.is-active {
+  border-style: solid;
+  background-color: color-mix(in srgb, var(--cs-text) 6%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .trn-row { transition: none; }
+}
+/* "Topology-aware scheduling" needs the wider first cell to stay on one line. */
+.trn-diagram .cap-base {
+  grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 1fr));
+}
+
+/* Phones: the queue goes under the running runs; type and spacing in px. */
+@container (max-width: 480px) {
+  .trn-diagram { --trn-gap: 8px; --trn-p: 4px; --trn-label: 16px; }
+  .trn-cols { grid-template-columns: 1fr; gap: 8px; }
+  .trn-diagram .cap-base { grid-template-columns: 1fr; }
+  .trn-frame--part { width: calc(var(--trn-p) + 1px + 6px + 0.8 * (100% - 12px) + 0.6px); }
+  .trn-run-label { bottom: calc(100% + 3px); font-size: 11px; }
+  .trn-runs { gap: 4px; margin-top: 4px; }
+  .trn-row { gap: 6px; padding: 4px 8px; font-size: 11px; }
+}
+
+/* Production-grade inference (components/InferenceDiagram.tsx): the gateway bar, one service with its
+   router, prefill and decode replica groups, and a bottom bar of four. The request and KV cache paths
+   are an SVG over it, drawn from measured positions. Sizes in cqw of .cap-diagram-wrap. */
+.inf-diagram {
+  position: relative;
+}
+.inf-gw {
+  display: flex;
+  align-items: baseline;
+  gap: 1.4cqw;
+}
+.inf-gw__note {
+  font-size: 1.7cqw;
+  font-weight: 400;
+  opacity: 0.7;
+}
+.inf-service {
+  display: flex;
+  flex-direction: column;
+  padding: 1.8cqw 1.6cqw 3.6cqw;
+  border: 1px solid var(--arch-rule);
+  border-radius: 10px;
+  background: var(--cs-bg);
+}
+/* A gap wide enough for the request line to pass between the name and the note. */
+.inf-service__head {
+  display: flex;
+  align-items: baseline;
+  gap: 4cqw;
+}
+.inf-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 0.6fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.26cqw;
+  margin-top: 3.4cqw;
+}
+.inf-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1cqw;
+  padding: 1.2cqw;
+  border: 1px dashed color-mix(in srgb, var(--cs-text) 45%, transparent);
+  border-radius: 8px;
+}
+.inf-group__head {
+  font-size: 1.6cqw;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.inf-note {
+  font-size: 1.45cqw;
+  line-height: 1.25;
+  color: var(--cs-muted);
+}
+.inf-group__foot {
+  margin-top: auto;
+}
+.inf-engines {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9cqw;
+}
+.inf-card {
+  display: flex;
+  align-items: center;
+  gap: 0.6cqw;
+  padding: 0.7cqw;
+  border: 1px solid var(--arch-rule-strong);
+  border-radius: 5px;
+  background: var(--cs-bg);
+}
+.inf-chip {
+  flex: none;
+  padding: 0.35cqw 0.6cqw;
+  border-radius: 3px;
+  background: var(--cs-text);
+  color: var(--cs-bg);
+  font-size: 1.35cqw;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.inf-trays {
+  display: flex;
+  flex: none;
+  gap: 0.4cqw;
+  margin-left: auto;
+}
+.inf-tray {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.25cqw;
+  width: 2.7cqw;
+  padding: 0.3cqw;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--cs-text) 7%, transparent);
+}
+.inf-tray i {
+  aspect-ratio: 1;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--cs-text) 32%, transparent);
+}
+.inf-card.inf-router {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.inf-cpu {
+  align-self: stretch;
+  padding: 0.6cqw;
+  border: 1px solid var(--arch-rule);
+  border-radius: 3px;
+  font-size: 1.35cqw;
+  line-height: 1.2;
+}
+.inf-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.inf-overlay path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--cs-text) 45%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 3 2.5;
+}
+.inf-overlay path.inf-head {
+  fill: color-mix(in srgb, var(--cs-text) 45%, transparent);
+  stroke: none;
+}
+.inf-label {
+  position: absolute;
+  margin-left: 0.7cqw;
+  transform: translateY(-50%);
+  font-size: 1.35cqw;
+  line-height: 1.2;
+  color: var(--cs-muted);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.inf-label--kv {
+  margin-left: 0;
+  padding: 0 0.6cqw;
+  transform: translate(-50%, -50%);
+  background: var(--cs-bg);
+}
+/* Four parts in two rows: four in one row wrap every title. */
+/* Hover: the paths flow the way requests and the KV cache go; a group's GPUs light up, engine by engine
+   (GLM-5.3 runs on NVIDIA GB200 here). */
+@keyframes inf-flow {
+  to { stroke-dashoffset: -11; }
+}
+.inf-diagram:hover .inf-overlay path:not(.inf-head) {
+  animation: inf-flow 0.7s linear infinite;
+}
+.inf-tray i {
+  transition: background-color 0.25s ease calc(var(--i, 0) * 60ms);
+}
+.inf-group:hover .inf-tray i {
+  background-color: color-mix(in srgb, #76b900 80%, transparent);
+}
+/* Every second diagram on the home page (token factory, inference, metering) shows its brand colours
+   without a hover, so the page alternates between ink-only and coloured diagrams. Hovering the diagram
+   turns it monochrome but for the part under the cursor (the .cap-brand:hover and .inf-group:hover
+   rules above), and keeps its other effects: the flowing request paths, the faded tenants. */
+.cap-diagram-wrap--color:not(:hover) .cap-brand .cap-logo {
+  background-color: var(--logo-brand);
+}
+.cap-diagram-wrap--color:not(:hover) .cap-brand .cap-node:not(.cap-node--failed) .cap-gpu,
+.cap-diagram-wrap--color:not(:hover) .cap-brand .cap-chip:not(.cap-chip--failed)::after {
+  background-color: color-mix(in srgb, var(--cap-brand) 80%, transparent);
+}
+.cap-diagram-wrap--color:not(:hover) .cap-brand .tf-tok--alt {
+  background-color: var(--cap-brand);
+}
+.cap-diagram-wrap--color:not(:hover) .inf-tray i {
+  background-color: color-mix(in srgb, #76b900 80%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .inf-diagram:hover .inf-overlay path:not(.inf-head) { animation: none; }
+  .inf-tray i { transition: none; }
+}
+.cap-base.cap-base--four {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cap-base--four > div {
+  padding-block: 1.35cqw 1.5cqw;
+}
+.cap-base--four > div:nth-child(3) {
+  padding-left: calc(2cqw + var(--arch-label-padding));
+  border-left: 0;
+}
+.cap-base--four > div:nth-child(n + 3) {
+  border-top: 1px solid color-mix(in srgb, var(--cs-bg) 18%, transparent);
+}
+
+/* Phones: the groups stack and the dashed paths go. */
+@container (max-width: 480px) {
+  .inf-gw { flex-direction: column; gap: 2px; }
+  .inf-gw__note { font-size: 12px; }
+  .inf-service { padding: 12px; }
+  .inf-service__head { gap: 8px; }
+  .inf-groups { grid-template-columns: 1fr; gap: 8px; margin-top: 10px; }
+  .inf-group { gap: 6px; padding: 8px; }
+  .inf-group__head { font-size: 13px; }
+  .inf-note { font-size: 11px; }
+  .inf-engines { gap: 6px; }
+  .inf-card { gap: 4px; padding: 4px; }
+  .inf-chip { padding: 2px 4px; font-size: 11px; }
+  .inf-trays { gap: 3px; }
+  .inf-tray { width: 18px; padding: 2px; gap: 2px; }
+  .inf-card.inf-router { flex-direction: row; align-items: center; }
+  .inf-cpu { align-self: auto; padding: 3px 6px; font-size: 11px; }
+  .inf-overlay,
+  .inf-label { display: none; }
+  .cap-base.cap-base--four { grid-template-columns: 1fr; }
+  .cap-base--four > div,
+  .cap-base--four > div:nth-child(3) { padding: 12px 26px; }
+}
+
+@container (max-width: 480px) {
+  .cap-dcs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .cap-dc { gap: 12px; padding: 12px; border-radius: 8px; }
+  .cap-note { font-size: 12px; }
+  .cap-deck { margin: 6px 6px 0 0; }
+  .cap-deck__card { transform: translate(6px, -6px); }
+  .cap-deck__card + .cap-deck__card { transform: translate(3px, -3px); }
+  .cap-domain { padding: 6px; border-radius: 5px; }
+  .cap-domain__label { gap: 4px; font-size: 11px; }
+  /* "Tenstorrent Galaxy" doesn't fit a phone-width domain: phones show the vendor only. */
+  .cap-domain__label .cap-muted { display: none; }
+  .cap-logo--nvidia { height: 11px; }
+  .cap-logo--amd { height: 10px; }
+  .cap-domain__body { margin-top: 6px; }
+  .cap-nodes { gap: 2px; }
+  .cap-node { gap: 2px; padding: 2px; }
+  .cap-more { gap: 4px; padding: 12px; border-radius: 8px; }
+  .cap-base { grid-template-columns: 1fr; }
+  .cap-base > div,
+  .cap-base > div:first-child { gap: 3px; padding: 12px 26px; }
+  .cap-base > div + div { border-left: 0; border-top: 1px solid color-mix(in srgb, var(--cs-bg) 18%, transparent); }
+  .cap-base__title { gap: 8px; font-size: 15px; }
+  .cap-base__note { font-size: 12px; }
+  .cap-replicas { gap: 3px; }
+  .cap-replicas i { width: 9px; }
+  .cap-logo--tenstorrent { height: 10px; }
+  .cap-logo--glm { height: 8px; }
+  .cap-logo--deepseek { height: 12px; }
+  .tf-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: 'capacity billed' 'layers layers';
+    gap: 8px;
+  }
+  /* One mark per line: two vendor names don't fit side by side here, and the row must not jump as they rotate. */
+  .tf-marks { flex-direction: column; align-items: flex-start; gap: 3px; font-size: 11px; }
+  .tf-marks > span,
+  .tf-legend > span { gap: 3px; }
+  .cap-dc.tf-layers { padding-block: 4px; }
+  .tf-layers > div { gap: 2px; padding-block: 8px; }
+  .tf-layers b { font-size: 13px; }
+  .tf-layers span { font-size: 12px; }
+  .tf-who { margin-bottom: 4px; font-size: 11px; }
+  .tf-tokens { gap: 1.5px; }
+  .tf-legend { gap: 4px; font-size: 11px; }
+  .tf-legend .tf-tok { width: 7px; }
+  .cap-dc.tf-capacity { gap: 12px; }
+  .tf-capacity .cap-deck { width: auto; }
+  .cap-base--one > div { flex-direction: column; align-items: flex-start; }
+}
+
 /* Safety net for narrow containers (phones): stop shrinking, stack the rows, drop the
    primitives to two columns, and switch to fixed legible type. */
 @container (max-width: 480px) {
-  .arch-diagram { gap: 12px; --arch-label-padding: 14px; }
-  .arch-stack { border-radius: 8px; }
-  /* Stack the inputs and cloud examples, then pair the other compute sources. */
+  .arch-diagram { border-radius: 12px; --arch-label-padding: 14px; }
+  .arch-diagram__title { padding: 12px 26px; font-size: 16px; }
+  .arch-body { gap: 10px; padding: 12px; }
+  /* Stack the cloud examples, then pair the other compute sources. */
   .arch-row { grid-template-columns: 1fr 1fr; gap: 8px; }
   .arch-row > :first-child { grid-column: 1 / -1; }
-  .arch-row--inputs > .arch-cell { grid-column: 1 / -1; }
-  .arch-row--compute { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 16px var(--arch-label-padding); }
+  .arch-row--compute { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .arch-row--compute > :first-child { grid-column: 1 / -1; }
   .arch-row--compute .arch-cell { min-height: 54px; padding: 11px 8px; }
-  .arch-cell { min-height: 52px; padding: 10px var(--arch-label-padding); gap: 12px; border-width: 1px; border-radius: 8px; }
+  .arch-row--compute .arch-cell--cloud { padding-inline: var(--arch-label-padding); }
+  .arch-cell { min-height: 52px; padding: 10px var(--arch-label-padding); gap: 12px; border-radius: 8px; }
   .arch-cell__label { font-size: 16px; white-space: normal; }
   .arch-cell--platform { min-height: 52px; gap: 6px; padding: 8px 4px; }
   .arch-cell--platform .arch-cell__label { font-size: 16px; }
-  /* "Any accelerator": label left, logos pushed to the right (the desktop layout centers them). */
-  .arch-cell--hw { justify-content: space-between; }
-  .arch-cell--hw > .arch-cell__label { position: static; }
-  .arch-orchestration { gap: 12px; padding: 16px var(--arch-label-padding); border-radius: 0 0 8px 8px; }
+  .arch-orchestration { gap: 12px; padding: 16px var(--arch-label-padding); border-radius: 8px; }
   .arch-orchestration__title { font-size: 15px; }
   .arch-orchestration__cells { grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .arch-orchestration__cells > :last-child { grid-column: 1 / -1; }
-  .arch-subcell { min-height: 44px; font-size: 13px; border-width: 1px; border-radius: 7px; }
+  .arch-subcell { min-height: 44px; font-size: 13px; border-radius: 7px; }
+  .arch-silicon { flex-wrap: wrap; gap: 12px; padding: 14px 26px; }
+  .arch-silicon__note { font-size: 12px; }
   .arch-logos { gap: 12px; }
   /* !important to beat the per-logo cqw heights. */
   .arch-logo { height: 22px !important; }
@@ -1075,11 +1830,6 @@ p {
   background: var(--cs-bg);
   box-shadow: inset 0 0 0 1px var(--cs-text);
 }
-.site-products-menu .gs-rail:not(:has(a.gs-opt:hover, a.gs-opt:focus-visible)) .gs-opt.gs-opt--on,
-.site-products-menu .gs-rail a.gs-opt:hover,
-.site-products-menu .gs-rail a.gs-opt:focus-visible {
-  box-shadow: none;
-}
 .gs-rail button.gs-opt:focus-visible {
   outline: 2px solid var(--cs-text);
   outline-offset: -3px;
@@ -1179,6 +1929,274 @@ p {
   width: 20px;
   height: 20px;
 }
+.gs-opt__ic svg[fill="currentColor"] {
+  width: 18px;
+  height: 18px;
+}
+/* Get started, dstack Factory and dstack Sky (FactoryGetStartedBox.tsx, SkyGetStartedBox.tsx): two
+   columns in the landing diagrams' language. The box keeps the shared height on desktop and grows on
+   phones instead of scrolling. Nodes are the diagrams' own (.cap-node), sized in px here; rows and
+   cards are .cap-brand cells, so hover colours them as in the diagrams. */
+.gs-box.gs-box--split {
+  height: auto;
+  min-height: 360px;
+}
+.gs-box--split .gs-skybody {
+  padding: 20px 24px 18px;
+}
+.fgs {
+  --fgs-rule: color-mix(in srgb, var(--cs-text) 20%, transparent);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  flex: 1;
+}
+.fgs__side {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.fgs__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  background: var(--cs-text);
+  color: var(--cs-bg);
+}
+.fgs__head b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.fgs__head span {
+  font-size: 12px;
+  opacity: 0.72;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fgs__row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.fgs__row > span {
+  color: var(--cs-muted);
+}
+.fgs__inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-weight: 600;
+}
+.fgs__inline > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fgs .cap-logo--nvidia { height: 13px; aspect-ratio: 271.7 / 179.7; }
+.fgs .cap-logo--amd { height: 12px; aspect-ratio: 33.72 / 33.32; }
+.fgs .cap-logo--tenstorrent { height: 13px; aspect-ratio: 170 / 169; }
+.fgs .cap-logo--glm { height: 11px; aspect-ratio: 19 / 16; }
+.fgs .cap-logo--deepseek { height: 15px; aspect-ratio: 1; }
+.fgs .cap-logo--qwen { height: 14px; aspect-ratio: 1; }
+.fgs .cap-logo--kimi { height: 13px; aspect-ratio: 1; }
+.fgs .cap-logo--aws { height: 13px; aspect-ratio: 304 / 182; }
+.fgs .cap-logo--gcp { height: 15px; aspect-ratio: 256 / 206; }
+.fgs .cap-logo--nebius { height: 16px; aspect-ratio: 1; }
+.fgs .cap-logo--lambda { height: 15px; aspect-ratio: 1; }
+.fgs .cap-logo--runpod { height: 16px; aspect-ratio: 120 / 130; }
+.fgs .cap-logo--verda { height: 13px; aspect-ratio: 18.8 / 15.8; }
+.fgs .cap-logo--ssh { height: 13px; aspect-ratio: 896 / 1024; }
+.fgs .cap-logo--kubernetes { height: 13px; aspect-ratio: 1; }
+/* dstack Sky: the marketplace a little wider than the user's own clouds and clusters. */
+.sgs {
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+}
+.sgs__prices {
+  display: flex;
+  flex-direction: column;
+}
+.sgs__price {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(0, 0.95fr);
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  white-space: nowrap;
+  border-top: 1px solid var(--fgs-rule);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.sgs__price > span:not(:first-child) {
+  text-align: right;
+}
+.sgs__price--head {
+  border-top: 0;
+  padding-top: 0;
+  font-size: 12px;
+  color: var(--cs-muted);
+}
+.sgs__mem {
+  font-weight: 400;
+}
+.sgs__clouds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-weight: 600;
+}
+.sgs__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sgs__sub {
+  font-size: 12.5px;
+  color: var(--cs-muted);
+}
+.sgs__own {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 12px 6px;
+  justify-items: center;
+}
+.sgs__own .cap-logo {
+  width: 100%;
+  max-width: 22px;
+  height: 17px;
+  aspect-ratio: auto;
+}
+.sgs__dcs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.sgs__dc {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px 10px;
+  border: 1px solid var(--fgs-rule);
+  border-radius: 8px;
+  min-width: 0;
+}
+.sgs__dc-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sgs__nodes {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 3px;
+}
+/* The other marks fade while one is hovered; its name shows in the tooltip. */
+.sgs__clouds .cap-logo,
+.sgs__own .cap-logo {
+  transition: opacity 0.2s ease;
+}
+.sgs__clouds:hover .cap-logo:not(:hover),
+.sgs__own:hover .cap-logo:not(:hover) {
+  opacity: 0.3;
+}
+.fgs__code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.fgs__nodes {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: 6px;
+}
+.fgs .cap-node {
+  gap: 2px;
+  padding: 2px;
+}
+.fgs__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.fgs__pill {
+  padding: 1px 9px;
+  border: 1px solid var(--fgs-rule);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cs-text) 5%, transparent);
+  font-size: 12px;
+}
+.fgs__sq {
+  display: grid;
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+  gap: 2px;
+}
+.fgs__sq i,
+.fgs__legend i {
+  aspect-ratio: 1;
+  border-radius: 1px;
+  background: var(--cs-text);
+}
+.fgs__sq i.fgs__sq--gpu,
+.fgs__legend i.fgs__sq--gpu {
+  background: color-mix(in srgb, var(--cs-text) 30%, transparent);
+}
+.fgs__legend {
+  display: flex;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--cs-muted);
+}
+.fgs__legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.fgs__legend i {
+  width: 8px;
+}
+@media (max-width: 720px) {
+  .fgs {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .fgs__head span {
+    white-space: normal;
+    text-align: right;
+  }
+  .sgs__mem {
+    display: none;
+  }
+  .sgs__dcs {
+    grid-template-columns: 1fr;
+  }
+  .sgs__dc {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+  .sgs__dc-kind {
+    flex: 0 0 104px;
+  }
+  .sgs__nodes {
+    flex: 0 0 132px;
+    margin-left: auto;
+  }
+}
 
 .gs-opt__body {
   flex: 1 1 auto;
@@ -1207,73 +2225,6 @@ p {
   border: 1px solid var(--cs-border); /* matches the landing's cards (.media-card / .figma-card) */
   border-radius: 12px;
   overflow: hidden;
-}
-.gs-box.gs-box--compute,
-.gs-box.gs-box--compute-sources {
-  height: 360px;
-}
-.gs-box--compute .gs-skybody,
-.gs-box--compute-sources .gs-skybody {
-  overflow-y: auto;
-}
-.gs-box--offers .gs-skybody {
-  padding-top: 0;
-}
-.sky-gpu-prices {
-  flex: 0 0 auto;
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 13px;
-}
-.sky-gpu-prices th,
-.sky-gpu-prices td {
-  padding: 6px 0 6px 14px;
-  text-align: right;
-  vertical-align: top;
-}
-.sky-gpu-prices tr > :first-child {
-  padding-left: 0;
-  text-align: left;
-}
-.sky-gpu-prices thead th {
-  padding-block: 14px;
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--cs-bg);
-  color: var(--cs-muted);
-  font-weight: 600;
-}
-.sky-gpu-prices td {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  white-space: nowrap;
-}
-.sky-gpu-prices tbody th,
-.sky-gpu-prices tbody td {
-  transition: background-color 0.15s ease;
-}
-.sky-gpu-prices tbody tr:hover > * {
-  background: var(--cs-panel);
-}
-.sky-gpu-prices tbody tr > :first-child {
-  border-radius: 8px 0 0 8px;
-}
-.sky-gpu-prices tbody tr > :last-child {
-  border-radius: 0 8px 8px 0;
-}
-@media (max-width: 480px) {
-  .gs-box--offers .gs-skybody {
-    padding-inline: 16px;
-  }
-  .sky-gpu-prices,
-  .sky-gpu-prices .gs-mkt__g {
-    font-size: 12px;
-  }
-  .sky-gpu-prices th,
-  .sky-gpu-prices td {
-    padding-left: 8px;
-  }
 }
 .gs-boxfoot {
   display: flex;
@@ -1312,17 +2263,6 @@ p {
 /* The footer CTA(s) keep their width (never shrink/wrap mid-word); the note takes the rest. */
 .gs-boxfoot > [class*='awsui_button'] {
   flex: 0 0 auto;
-}
-
-@media (max-width: 480px) {
-  .gs-box--compute .gs-boxfoot,
-  .gs-box--compute-sources .gs-boxfoot {
-    flex-wrap: wrap;
-  }
-  .gs-box--compute .gs-foot__note,
-  .gs-box--compute-sources .gs-foot__note {
-    flex-basis: 100%;
-  }
 }
 
 /* Shared tabs for installation methods and Sky compute options. */
@@ -1399,32 +2339,6 @@ p {
   border-left: 1px solid color-mix(in srgb, var(--cs-border) 14%, transparent);
 }
 
-/* The explore block's categorized clouds grid: one column per group (hyperscalers, top GPU
-   neoclouds, smaller GPU clouds), each column an ordered list. Rows match .gs-cloud styling. */
-.gs-cloudcols {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  column-gap: 28px;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.gs-cloudcols ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  align-content: start;
-}
-@media (max-width: 640px) {
-  /* Too narrow for three columns; the group lists stack as blocks instead. */
-  .gs-cloudcols {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    row-gap: 9px;
-  }
-}
-
 /* Sky compute tab content. */
 .gs-skybody {
   flex: 1 1 auto;
@@ -1433,29 +2347,6 @@ p {
   flex-direction: column;
   padding: 36px 28px 18px;
 }
-.gs-skybody .gs-caps {
-  flex: 1 1 auto;
-  align-content: start;
-}
-
-.gs-mkt__g {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
-  font-weight: 400; /* only the GPU name is emphasized (below); VRAM stays regular */
-}
-.gs-mkt__name {
-  font-weight: 600; /* emphasize the GPU name by weight, not size */
-}
-
-.gs-cloud {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--font-small);
-  font-weight: 600; /* match the emphasized GPU names in the marketplace tab */
-  line-height: 1.3;
-}
-
 /* Factory: the "Extra" capabilities — a 2×2 grid of capability rows (icon + title + one-line
    detail), centered in the body. No card borders. */
 .gs-entbody {
@@ -1466,106 +2357,6 @@ p {
   justify-content: center;
   padding: 20px 24px;
 }
-.gs-caps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px 26px;
-}
-
-.gs-cap {
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-}
-.gs-cap,
-.gs-cloud {
-  position: relative;
-  isolation: isolate;
-  border-radius: 8px;
-}
-.docs-article a.gs-cap,
-.docs-article a.gs-cloud {
-  color: var(--cs-text);
-  text-decoration: none !important;
-}
-/* Extend the hover fill without changing list spacing or text alignment. */
-.gs-cap::before,
-.gs-cloud::before {
-  content: '';
-  position: absolute;
-  inset: -8px -12px;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--cs-panel);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s ease;
-}
-.gs-cap:hover::before,
-.gs-cloud:hover::before,
-.gs-cap:focus-visible::before,
-.gs-cloud:focus-visible::before {
-  opacity: 1;
-}
-.docs-article a.gs-cap:focus-visible,
-.docs-article a.gs-cloud:focus-visible {
-  outline: 2px solid var(--cs-text);
-  outline-offset: 4px;
-}
-.gs-cap__ic {
-  flex: 0 0 auto;
-  margin-top: 1px;
-  color: #8b2fd0;
-}
-:root[data-theme='dark'] .gs-cap__ic {
-  color: #c08bff;
-}
-.gs-cap__ic svg {
-  width: 20px;
-  height: 20px;
-}
-.gs-cap__b {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.gs-cap__t {
-  font-size: var(--font-small); /* same size as the Sky cloud rows */
-  font-weight: 600;
-  line-height: 1.3;
-}
-.gs-cap__s {
-  font-size: 12.5px;
-  color: var(--cs-muted);
-  margin-top: 2px;
-  line-height: 1.4;
-}
-
-/* Brand-purple list glyphs (Sky clouds + marketplace GPU chips), matching the capability icons. */
-.gs-li__ic {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: #8b2fd0;
-}
-:root[data-theme='dark'] .gs-li__ic {
-  color: #c08bff;
-}
-.gs-li__ic svg {
-  width: 15px;
-  height: 15px;
-}
-/* Marketplace row: chip + name group on the left, price on the right. */
-.gs-mkt__left {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-
-
 @media (max-width: 860px) {
   .gs-deploy { grid-template-columns: 1fr; gap: 24px; }
   /* Stacked: the box flows naturally to fit its content (no fixed-height scroll). */
@@ -1575,7 +2366,6 @@ p {
   .gs-sky .gs-col ~ .gs-col { border-left: 0; }
   /* Separate the second pane (its header follows the first list). */
   .gs-sky .gs-col + .gs-skyhalf { margin-top: 12px; }
-  .gs-caps { grid-template-columns: 1fr; }
   /* Keep footer notes and buttons on one row. */
   .gs-boxfoot { align-items: center; gap: 10px; }
   .gs-boxfoot [class*='awsui_button'] { padding-inline: 14px var(--cta-padding-end, 14px) !important; }
@@ -1993,9 +2783,6 @@ p {
     width: 100%;
   }
 
-  .home-hero__actions--single {
-    grid-template-columns: max-content;
-  }
   /* Each button fills its half-column; center the label and trim the desktop side
      padding so both fit. !important: Cloudscape sets text-align:start via a boosted rule. */
   .cta-pair > a {
