@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Callable, Optional
@@ -42,9 +43,11 @@ from dstack._internal.core.models.backends.orphans import ListedResourceGroup, O
 from dstack._internal.core.models.instances import (
     Gpu,
     InstanceAvailability,
+    InstanceConfiguration,
     InstanceOffer,
     InstanceType,
     Resources,
+    SSHKey,
 )
 from dstack._internal.core.models.placement import (
     PlacementGroup,
@@ -752,6 +755,250 @@ def make_provisioning_data() -> JobProvisioningData:
         ssh_port=22,
         dockerized=True,
     )
+
+
+class TestCreateInstance:
+    @pytest.fixture(autouse=True)
+    def _mock_compute_deps(self, mocker):
+        mocker.patch.object(NebiusCompute, "_sdk", Mock())
+        mocker.patch.object(NebiusCompute, "_region_to_project_id", {"eu-north1": "project-id"})
+        mocker.patch.object(NebiusCompute, "_get_subnet_id", return_value="subnet-1")
+
+    @pytest.fixture
+    def clock(self, mocker):
+        now = 0.0
+
+        def monotonic() -> float:
+            return now
+
+        def sleep(seconds: float) -> None:
+            nonlocal now
+            now += seconds
+
+        mocker.patch.object(time, "monotonic", side_effect=monotonic)
+        mocker.patch.object(time, "sleep", side_effect=sleep)
+        return lambda: now
+
+    @staticmethod
+    def _make_op(
+        resource_id: str,
+        *,
+        clock: Callable[[], float],
+        ready_at: float = 0.0,
+        succeeds: bool = True,
+    ) -> Mock:
+        op = Mock()
+        op.id = f"op-{resource_id}"
+        op.resource_id = resource_id
+        op.done.side_effect = lambda: clock() >= ready_at
+        op.successful.side_effect = lambda: clock() >= ready_at and succeeds
+        op.status.side_effect = lambda: "done" if clock() >= ready_at else "running"
+        return op
+
+    @staticmethod
+    def _make_spot_offer():
+        return make_offer(
+            price=1.5, spot=True, is_preemptible_flat_rate=False, gpu_count=1
+        ).with_availability(availability=InstanceAvailability.AVAILABLE)
+
+    @staticmethod
+    def _make_instance_config() -> InstanceConfiguration:
+        return InstanceConfiguration(
+            project_name="main",
+            instance_name="fleet-0",
+            user="admin",
+            ssh_keys=[SSHKey(public="ssh-rsa AAAA")],
+            provider_ref=PROVIDER_REF,
+        )
+
+    def test_waits_for_slow_spot_pricing_policy_and_creates_instance(self, mocker, clock):
+        disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
+        policy_ready_at = 64.5
+        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=policy_ready_at)
+        instance_op = self._make_op("instance-1", clock=clock, ready_at=0.0)
+
+        mocker.patch.object(compute_module.resources, "create_disk", return_value=disk_op)
+        mocker.patch.object(
+            compute_module.resources, "create_pricing_policy", return_value=policy_op
+        )
+        create_instance = mocker.patch.object(
+            compute_module.resources, "create_instance", return_value=instance_op
+        )
+        mocker.patch.object(
+            compute_module.resources,
+            "get_instance",
+            return_value=make_instance(state=InstanceStatus.InstanceState.STARTING),
+        )
+        delete_pricing_policy = mocker.patch.object(
+            compute_module.resources,
+            "delete_pricing_policy",
+            side_effect=lambda sdk, policy_id: (
+                (_ for _ in ()).throw(make_request_error(StatusCode.FAILED_PRECONDITION))
+                if clock() < policy_ready_at
+                else None
+            ),
+        )
+        delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
+
+        provisioning_data = make_compute().create_instance(
+            self._make_spot_offer(), self._make_instance_config(), placement_group=None
+        )
+
+        assert provisioning_data.instance_id == "instance-1"
+        assert json.loads(provisioning_data.backend_data or "") == {
+            "boot_disk_id": "disk-1",
+            "pricing_policy_id": "pricingpolicy-1",
+        }
+        create_instance.assert_called_once()
+        assert create_instance.call_args.kwargs["pricing_policy_id"] == "pricingpolicy-1"
+        delete_pricing_policy.assert_not_called()
+        delete_disk.assert_not_called()
+
+    def test_rollback_waits_for_creating_pricing_policy_and_deletes_it(self, mocker, clock):
+        disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
+        policy_ready_at = compute_module.WAIT_FOR_PRICING_POLICY_TIMEOUT + 15.0
+        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=policy_ready_at)
+
+        mocker.patch.object(compute_module.resources, "create_disk", return_value=disk_op)
+        mocker.patch.object(
+            compute_module.resources, "create_pricing_policy", return_value=policy_op
+        )
+        create_instance = mocker.patch.object(compute_module.resources, "create_instance")
+        deleted_policies: list[str] = []
+
+        def delete_pricing_policy(sdk, policy_id: str) -> None:
+            if clock() < policy_ready_at:
+                raise make_request_error(StatusCode.FAILED_PRECONDITION)
+            deleted_policies.append(policy_id)
+
+        delete_policy_mock = mocker.patch.object(
+            compute_module.resources,
+            "delete_pricing_policy",
+            side_effect=delete_pricing_policy,
+        )
+        delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
+
+        with pytest.raises(TimeoutError):
+            make_compute().create_instance(
+                self._make_spot_offer(), self._make_instance_config(), placement_group=None
+            )
+
+        create_instance.assert_not_called()
+        delete_disk.assert_called_once_with(NebiusCompute._sdk, "disk-1")
+        delete_policy_mock.assert_called_once_with(NebiusCompute._sdk, "pricingpolicy-1")
+        assert deleted_policies == ["pricingpolicy-1"]
+
+    def test_rollback_retries_pricing_policy_deletion_on_failed_precondition(self, mocker, clock):
+        disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
+        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=0.0)
+
+        mocker.patch.object(compute_module.resources, "create_disk", return_value=disk_op)
+        mocker.patch.object(
+            compute_module.resources, "create_pricing_policy", return_value=policy_op
+        )
+        mocker.patch.object(
+            compute_module.resources, "create_instance", side_effect=NoCapacityError("no capacity")
+        )
+        delete_policy = mocker.patch.object(
+            compute_module.resources,
+            "delete_pricing_policy",
+            side_effect=[
+                make_request_error(StatusCode.FAILED_PRECONDITION),
+                make_request_error(StatusCode.FAILED_PRECONDITION),
+                None,
+            ],
+        )
+        delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
+
+        with pytest.raises(NoCapacityError):
+            make_compute().create_instance(
+                self._make_spot_offer(), self._make_instance_config(), placement_group=None
+            )
+
+        delete_disk.assert_called_once_with(NebiusCompute._sdk, "disk-1")
+        assert delete_policy.call_count == 3
+
+    def test_rollback_leaves_still_creating_pricing_policy_for_orphan_cleanup(self, mocker, clock):
+        disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
+        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=300.0)
+
+        mocker.patch.object(compute_module.resources, "create_disk", return_value=disk_op)
+        mocker.patch.object(
+            compute_module.resources, "create_pricing_policy", return_value=policy_op
+        )
+        delete_policy = mocker.patch.object(compute_module.resources, "delete_pricing_policy")
+        delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
+
+        with pytest.raises(TimeoutError):
+            make_compute().create_instance(
+                self._make_spot_offer(), self._make_instance_config(), placement_group=None
+            )
+
+        delete_disk.assert_called_once_with(NebiusCompute._sdk, "disk-1")
+        delete_policy.assert_not_called()
+
+    def test_rollback_does_not_retry_non_precondition_error_on_pricing_policy_delete(
+        self, mocker, clock
+    ):
+        disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
+        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=0.0)
+
+        mocker.patch.object(compute_module.resources, "create_disk", return_value=disk_op)
+        mocker.patch.object(
+            compute_module.resources, "create_pricing_policy", return_value=policy_op
+        )
+        mocker.patch.object(
+            compute_module.resources, "create_instance", side_effect=NoCapacityError("no capacity")
+        )
+        delete_policy = mocker.patch.object(
+            compute_module.resources,
+            "delete_pricing_policy",
+            side_effect=make_request_error(StatusCode.PERMISSION_DENIED),
+        )
+        delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
+
+        with pytest.raises(NoCapacityError):
+            make_compute().create_instance(
+                self._make_spot_offer(), self._make_instance_config(), placement_group=None
+            )
+
+        delete_disk.assert_called_once_with(NebiusCompute._sdk, "disk-1")
+        delete_policy.assert_called_once_with(NebiusCompute._sdk, "pricingpolicy-1")
+        assert clock() == 0.0
+
+    def test_rollback_skips_policy_retries_when_instance_deletion_times_out(self, mocker, clock):
+        disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
+        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=0.0)
+        instance_op = self._make_op("instance-1", clock=clock, ready_at=0.0)
+        delete_instance_op = self._make_op("instance-1", clock=clock, ready_at=300.0)
+
+        mocker.patch.object(compute_module.resources, "create_disk", return_value=disk_op)
+        mocker.patch.object(
+            compute_module.resources, "create_pricing_policy", return_value=policy_op
+        )
+        mocker.patch.object(compute_module.resources, "create_instance", return_value=instance_op)
+        mocker.patch.object(
+            compute_module.resources,
+            "get_instance",
+            return_value=make_instance(state=InstanceStatus.InstanceState.CREATING),
+        )
+        mocker.patch.object(
+            compute_module.resources, "delete_instance", return_value=delete_instance_op
+        )
+        delete_policy = mocker.patch.object(
+            compute_module.resources,
+            "delete_pricing_policy",
+            side_effect=make_request_error(StatusCode.FAILED_PRECONDITION),
+        )
+        delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
+
+        with pytest.raises(compute_module.BackendError):
+            make_compute().create_instance(
+                self._make_spot_offer(), self._make_instance_config(), placement_group=None
+            )
+
+        delete_disk.assert_called_once_with(NebiusCompute._sdk, "disk-1")
+        delete_policy.assert_called_once_with(NebiusCompute._sdk, "pricingpolicy-1")
 
 
 class TestUpdateProvisioningData:
