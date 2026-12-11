@@ -1,99 +1,111 @@
-import { ReactNode } from 'react';
 import { AlternatingDocBlock } from '../../components/AlternatingDocBlock';
 import { ArchitectureDiagram } from '../../components/ArchitectureDiagram';
-import { CapList } from '../../components/Capabilities';
-import { ComputeSourcesTabs } from '../../components/ComputeSourcesTabs';
-import { FleetGlyph, GatewayGlyph, PresetGlyph, ProjectGlyph, ServiceGlyph, TaskGlyph } from '../../components/ConceptIcons';
-import { ContentTabs } from '../../components/ContentTabs';
-import { ViewDocsButton } from '../../components/ViewDocsButton';
-import { highlightTerms } from '../../components/highlightTerms';
-import { DOCS_URL, docsUrl } from '../../routes';
-
-// Core orchestration primitives shown in the "AI-native orchestration" block.
-const keyConcepts = [
-  { icon: <FleetGlyph />, title: 'Fleets', href: docsUrl('concepts/fleets'), sub: 'Cluster provisioning and monitoring' },
-  { icon: <TaskGlyph />, title: 'Tasks', href: docsUrl('concepts/tasks'), sub: 'Training and other kind of jobs scheduling' },
-  { icon: <ServiceGlyph />, title: 'Services', href: docsUrl('concepts/services'), sub: 'Cache-aware and PD-disaggregated inference' },
-  { icon: <GatewayGlyph />, title: 'Gateways', href: docsUrl('concepts/gateways'), sub: 'HTTPS, auto-scaling, domains, and rate limits' },
-  { icon: <PresetGlyph />, title: 'Presets', href: docsUrl('concepts/presets'), sub: 'Agent-based optimization toolkit' },
-  { icon: <ProjectGlyph />, title: 'Projects', href: docsUrl('concepts/projects'), sub: 'Tenant isolation and usage metering' },
-];
+import { CapacityDiagram } from '../../components/CapacityDiagram';
+import { TokenFactoryDiagram } from '../../components/TokenFactoryDiagram';
+import { InferenceDiagram } from '../../components/InferenceDiagram';
+import { TrainingDiagram } from '../../components/TrainingDiagram';
+import { MeteringDiagram } from '../../components/MeteringDiagram';
 
 // The main marketing content: a sequence of alternating documentation blocks.
 export function ExploreSection() {
   return (
     <section className="docs-section explore-section" id="explore">
-      <AlternatingDocBlock visual={<ArchitectureDiagram />} title="Vendor-agnostic, open-source" imageFirst>
-        dstack gives cloud tenants and data-center operators a unified control plane for managing compute and orchestrating AI workloads.
-        <br />
-        <br />
-        It improves operational efficiency and removes vendor lock-in. Use your existing infrastructure without building and maintaining your own AI compute stack.
-      </AlternatingDocBlock>
+      <AlternatingDocBlock
+        visual={<ArchitectureDiagram />}
+        title={
+          <>
+            The orchestration stack
+            <br />
+            for heterogeneous AI compute
+          </>
+        }
+        imageFirst
+        paragraphs={[
+          'dstack supports any silicon, including NVIDIA, AMD, Tenstorrent and Google TPU, behind the same interface.',
+          'It manages capacity on owned and rented GPUs alike, whether over Kubernetes, on bare-metal servers or on VMs.',
+        ]}
+      />
 
-      <KeyConceptsBlock />
+      <TokenFactoryBlock />
 
-      <BringComputeBlock />
+      <ControlPlaneBlock />
 
+      <InferenceBlock />
+
+      <TrainingBlock />
+
+      <MeteringBlock />
     </section>
   );
 }
 
-// Tabbed on-prem capabilities and GPU clouds for bring-your-own compute.
-function BringComputeBlock() {
+// Frontier models from day 0: presets, and production-grade inference on the operator's own GPUs.
+function InferenceBlock() {
   return (
     <AlternatingDocBlock
-      visual={<ComputeSourcesTabs />}
-      title="Bring your own compute"
-      imageFirst
-    >
-      Have bare-metal servers or VMs with SSH access? Point dstack to those hosts and provide SSH
-      credentials to create an SSH fleet. Have an existing Kubernetes or Slurm cluster? Connect it
-      through the Kubernetes backend or the experimental Slurm backend.
-      dstack provides a unified workload interface while Kubernetes or Slurm handles scheduling
-      within the cluster.
-      <br />
-      <br />
-      dstack natively integrates with the major GPU clouds and automates provisioning of clusters.
-      Authorize dstack by configuring backends with your credentials, and dstack will provision fleets
-      and schedule workloads in your own cloud account.
-    </AlternatingDocBlock>
+      visual={<InferenceDiagram />}
+      title="Frontier models, day 0"
+      paragraphs={[
+        "dstack provides a registry of presets for frontier open models, and an agent-based toolkit that optimizes any model for the operator's hardware and workload.",
+        'Services add cache-aware routing, prefill-decode disaggregation and multi-node inference, with autoscaling, rolling updates and fault recovery, on any open-source engine and router.',
+      ]}
+    />
   );
 }
 
-export function KeyConceptsBlock({ children, imageFirst = false }: {
-  children?: ReactNode;
-  imageFirst?: boolean;
-}) {
+// Multi-node training and fine-tuning, with any training stack on any silicon.
+function TrainingBlock() {
   return (
     <AlternatingDocBlock
-      visual={
-        <ContentTabs
-          ariaLabel="AI-native orchestration"
-          className="gs-box--compute-sources"
-          tabs={[{
-            id: 'concepts',
-            label: 'Concepts',
-            content: <CapList items={keyConcepts} />,
-            footer: (
-              <>
-                <span className="gs-foot__note">
-                  A unified interface for managing compute, training, and inference
-                </span>
-                <ViewDocsButton href={DOCS_URL} />
-              </>
-            ),
-          }]}
-        />
-      }
-      title="AI-native orchestration"
-      imageFirst={imageFirst}
-    >
-      {children ?? <>
-        Managing AI infrastructure requires first-class primitives for compute management, training, inference, and observability that support heterogeneous AI compute.
-        <br />
-        <br />
-        {highlightTerms('dstack provides a streamlined interface to efficiently utilize cloud compute, run data-center operations, or run your own AI token factory at planet scale.')}
-      </>}
-    </AlternatingDocBlock>
+      visual={<TrainingDiagram />}
+      title="Training and fine-tuning"
+      imageFirst
+      paragraphs={[
+        'dstack streamlines multi-node training and fine-tuning, handling fault recovery, proactive GPU health monitoring, efficient GPU utilization and queueing, with any training stack on any silicon.',
+        "Every node gets its rank and its peers' addresses, so PyTorch, Ray, Megatron-LM and Primus start with their own launchers. TRL and Axolotl fine-tune the same way, and Miles runs RL with rollouts and sandboxes in one run.",
+      ]}
+    />
+  );
+}
+
+// dstack Factory: tokens and GPU-hours metered per tenant, quotas and billing.
+function MeteringBlock() {
+  return (
+    <AlternatingDocBlock
+      visual={<MeteringDiagram />}
+      title="Metering, quotas, and billing"
+      paragraphs={[
+        "dstack Factory serves the operator's models and fleets to many tenants, meters each tenant's tokens and GPU-hours, enforces its quotas and automates billing.",
+        'Each tenant gets its own project, members, endpoint and keys. Models are serverless for tenants, and the operator deploys each model once for all of them.',
+      ]}
+    />
+  );
+}
+
+function ControlPlaneBlock() {
+  return (
+    <AlternatingDocBlock
+      visual={<CapacityDiagram />}
+      title="One control plane across data centers and GPU clouds"
+      imageFirst
+      paragraphs={[
+        'dstack supports any type of cluster, bare metal, VMs or Kubernetes, owned or rented, with one control plane and observability across any number of data centers.',
+        'It scales out to hundreds of thousands of GPUs and also provisions cloud GPUs.',
+      ]}
+    />
+  );
+}
+
+// From raw capacity to billable tokens: the token factory diagram.
+function TokenFactoryBlock() {
+  return (
+    <AlternatingDocBlock
+      visual={<TokenFactoryDiagram />}
+      title="From raw GPU capacity to billable tokens"
+      paragraphs={[
+        'dstack offers the open inference stack for operators of GPU data centers and inference providers to go from raw capacity to billable tokens, maximizing tokens per megawatt.',
+        'Serve tokens internally, metered per team, or sell them as serverless endpoints, billed per customer.',
+      ]}
+    />
   );
 }

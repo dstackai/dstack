@@ -15,6 +15,10 @@ copyright: © 2026, dstack Inc. All rights reserved.
 
 # Source directory for site content
 docs_dir: mkdocs
+# Product docs are separate builds (see the projects plugin below).
+exclude_docs: |
+  /factory/
+  /sky/
 
 hooks:
   - scripts/docs/hooks.py
@@ -68,6 +72,9 @@ theme:
 
 # Plugins
 plugins:
+  # Builds each mkdocs/<product>/mkdocs.yml into the site, at the path of its site_url.
+  - projects:
+      projects_dir: mkdocs
   - blog:
       blog_dir: blog
       post_url_format: "{slug}"
@@ -256,21 +263,30 @@ markdown_extensions:
   - tables
 
 # Customization
+# Site-absolute paths, so the product docs builds load the same files.
 extra_css:
   - https://unpkg.com/swagger-ui-dist@5.32.0/swagger-ui.css
-  - assets/stylesheets/extra.css
-  - assets/stylesheets/swagger.css
-  - assets/stylesheets/termynal.css
-  - assets/stylesheets/landing.css
-  - assets/stylesheets/pricing.css
-  - assets/stylesheets/cloudscape-docs.css
+  - /assets/stylesheets/extra.css
+  - /assets/stylesheets/swagger.css
+  - /assets/stylesheets/termynal.css
+  - /assets/stylesheets/landing.css
+  - /assets/stylesheets/pricing.css
+  - /assets/stylesheets/cloudscape-docs.css
 extra_javascript:
   - https://unpkg.com/swagger-ui-dist@5.32.0/swagger-ui-bundle.js
-  - assets/javascripts/swagger.js
-  - assets/javascripts/extra.js
-  - assets/javascripts/pricing.js
+  - /assets/javascripts/swagger.js
+  - /assets/javascripts/extra.js
+  - /assets/javascripts/pricing.js
 extra:
   homepage: /
+  # Docs sets in the header switcher. `path` is the docs root on the site; `icon` is under overrides/.icons.
+  # Keep descriptions in sync with website/src/pages/Home/GetStartedSection.tsx.
+  products:
+    - name: dstack
+      description: A unified orchestration interface across GPU clouds, Kubernetes, VMs, and bare-metal.
+      group: Self-hosted
+      icon: products/dstack
+      path: docs/
   generator: false
   analytics:
     provider: google

@@ -277,6 +277,7 @@ def on_post_build(config):
     with open(config_yml_path, "w") as f:
         f.write('include: [".well-known"]\n')
 
+    exclude_docs = config["exclude_docs"]
     for root, _, files in os.walk(docs_dir):
         for file in files:
             if not file.endswith(".md"):
@@ -284,6 +285,8 @@ def on_post_build(config):
 
             src_path = os.path.join(root, file)
             rel_path = os.path.relpath(src_path, docs_dir).replace(os.sep, "/")
+            if exclude_docs and exclude_docs.match_file(rel_path):
+                continue
             content = _get_schema_expanded_content(rel_path, config, src_path=src_path)
             dest_path = os.path.join(site_dir, rel_path)
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)

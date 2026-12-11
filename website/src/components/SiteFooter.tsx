@@ -2,7 +2,7 @@ import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { ThemeToggle } from './ThemeToggle';
 import { asset } from '../asset';
-import { BLOG_URL, docsUrl, PRIVACY_URL, TERMS_URL } from '../routes';
+import { BLOG_URL, DOCS_URL, docsUrl, PRIVACY_URL, TERMS_URL } from '../routes';
 import { ThemeMode } from '../theme';
 
 type FooterLinkItem = { label: string; href: string; external?: boolean };
@@ -38,12 +38,8 @@ const socialLinks: { label: string; href: string; path: string }[] = [
 const footerColumns: FooterColumn[] = [
   {
     heading: 'Documentation',
-    links: [
-      { label: 'Getting started', href: docsUrl('installation') },
-      { label: 'Concepts', href: docsUrl('concepts/backends/') },
-      { label: 'Guides', href: docsUrl('guides/protips/') },
-      { label: 'Reference', href: docsUrl('reference/dstack.yml/dev-environment/') },
-    ],
+    // TODO: Add the dstack Factory and dstack Sky docs once they're published.
+    links: [{ label: 'dstack', href: DOCS_URL }],
   },
   {
     heading: 'Examples',
