@@ -63,6 +63,17 @@ The `dstack` server can run on your laptop or any environment with access to the
         
     </div>
 
+    ??? info "Run as a non-root user"
+        The image runs as `root` by default. It also has a non-root `dstack` user with UID `1000`.
+        To run the server as `dstack` user, pass `--user 1000:1000` and mount the volume at `/home/dstack/.dstack/server`
+        instead of `/root/.dstack/server`.
+
+        On Kubernetes, set `runAsUser: 1000` and `runAsGroup: 1000` in the pod's `securityContext`.
+
+        If you switch an existing deployment to the `dstack` user, make the existing volume files owned by UID `1000` first.
+
+        Running the server as any other UID is not supported.
+
 ??? info "AWS CloudFormation"
     If you'd like to deploy the server to a private AWS VPC, you can use 
     our CloudFormation [template](https://console.aws.amazon.com/cloudformation/home#/stacks/quickcreate?templateURL=https://get-dstack.s3.eu-west-1.amazonaws.com/cloudformation/template.yaml).
