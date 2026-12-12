@@ -45,6 +45,7 @@ from nebius.api.nebius.compute.v1 import (
     DiskSpec,
     ExistingDisk,
     FollowsSpotPriceSpec,
+    GetDiskRequest,
     GetInstanceRequest,
     GpuClusterServiceClient,
     GpuClusterSpec,
@@ -363,6 +364,18 @@ def create_disk(
         return client.create(
             request, per_retry_timeout=REQUEST_TIMEOUT, auth_options=REQUEST_AUTH_OPTIONS
         ).wait()
+
+
+def get_disk(sdk: SDK, disk_id: str) -> Disk:
+    return (
+        DiskServiceClient(sdk)
+        .get(
+            GetDiskRequest(id=disk_id),
+            per_retry_timeout=REQUEST_TIMEOUT,
+            auth_options=REQUEST_AUTH_OPTIONS,
+        )
+        .wait()
+    )
 
 
 def delete_disk(sdk: SDK, disk_id: str) -> None:

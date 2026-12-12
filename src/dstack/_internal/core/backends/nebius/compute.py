@@ -749,8 +749,8 @@ def _delete_resources(
 ) -> None:
     """
     Deletes the instance, then its boot disk and pricing policy.
-    Raises `NotYetTerminated` while the instance exists, since an attached disk can't be deleted,
-    and while a pricing policy is being created, since Nebius rejects its deletion.
+    Raises `NotYetTerminated` until all resources are confirmed absent. Accepted deletion
+    requests may still be running or fail later, so subsequent calls check the resources again.
     """
     if instance_id is not None:
         try:
@@ -771,35 +771,51 @@ def _delete_resources(
                 "Waiting for instance deletion before deleting the boot disk."
                 f" Instance state: {instance.status.state.name}"
             )
-    if disk_id is not None:
-        with resources.ignore_errors([StatusCode.NOT_FOUND]):
-            resources.delete_disk(sdk, disk_id)
-    if pricing_policy_id is not None:
-        _delete_pricing_policy(sdk, pricing_policy_id)
+    disk_deleted = disk_id is None or _delete_disk(sdk, disk_id)
+    pricing_policy_deleted = pricing_policy_id is None or _delete_pricing_policy(
+        sdk, pricing_policy_id
+    )
+    if not disk_deleted or not pricing_policy_deleted:
+        raise NotYetTerminated("Waiting for boot disk and pricing policy deletion")
 
 
-def _delete_pricing_policy(sdk: SDK, pricing_policy_id: str) -> None:
+def _delete_disk(sdk: SDK, disk_id: str) -> bool:
+    """Requests deletion if needed. Returns True only when the disk is absent."""
     try:
-        pricing_policy = resources.get_pricing_policy(sdk, pricing_policy_id)
+        disk = resources.get_disk(sdk, disk_id)
+        if disk.status.state == DiskStatus.State.DELETING:
+            return False
+        resources.delete_disk(sdk, disk_id)
     except RequestError as e:
         if e.status.code == StatusCode.NOT_FOUND:
-            return
+            return True
         raise
-    if pricing_policy.status.state == PricingPolicyStatus.State.STATE_DELETING:
-        return
-    if pricing_policy.status.state == PricingPolicyStatus.State.STATE_CREATING:
-        raise NotYetTerminated(
-            f"Waiting for pricing policy {pricing_policy_id} to be created before deleting it"
-        )
-    with resources.ignore_errors([StatusCode.NOT_FOUND]):
+    return False
+
+
+def _delete_pricing_policy(sdk: SDK, pricing_policy_id: str) -> bool:
+    """Requests deletion when allowed. Returns True only when the policy is absent."""
+    try:
+        pricing_policy = resources.get_pricing_policy(sdk, pricing_policy_id)
+        if pricing_policy.status.state in (
+            PricingPolicyStatus.State.STATE_CREATING,
+            PricingPolicyStatus.State.STATE_DELETING,
+        ):
+            return False
         resources.delete_pricing_policy(sdk, pricing_policy_id)
+    except RequestError as e:
+        if e.status.code == StatusCode.NOT_FOUND:
+            return True
+        raise
+    return False
 
 
 def _list_resource_groups(sdk: SDK, region: str, project_id: str) -> list[ListedResourceGroup]:
     """
     Lists the resources of `create_instance()` calls, grouped by the name they share.
-    Instances being deleted are not listed, but their ids are kept in the groups
-    of their disks and pricing policies, so that these are deleted after the instances.
+    Resources being deleted remain in their groups until absent, so cleanup keeps checking
+    them. A deleting instance is not a primary resource, but its id is kept to ensure that
+    its disk and pricing policy are deleted only after it is gone.
     """
     # Disks and pricing policies are created before their instance and deleted after it,
     # so listing them first ensures the instance of a listed disk or pricing policy
@@ -811,11 +827,9 @@ def _list_resource_groups(sdk: SDK, region: str, project_id: str) -> list[Listed
 
     collector = _ProvisioningAttemptCollector()
     for disk in disks:
-        if disk.status.state != DiskStatus.State.DELETING:
-            collector.add_disk(disk)
+        collector.add_disk(disk)
     for pricing_policy in pricing_policies:
-        if pricing_policy.status.state != PricingPolicyStatus.State.STATE_DELETING:
-            collector.add_pricing_policy(pricing_policy)
+        collector.add_pricing_policy(pricing_policy)
     for instance in instances:
         collector.add_instance(instance)
 
@@ -956,20 +970,20 @@ def _get_resource_group(
     if instance is not None and instance.status.state != InstanceStatus.InstanceState.DELETING:
         owner = instance
     internal_resources = [r for r in (attempt.disk, attempt.pricing_policy) if r is not None]
-    if owner is None and not internal_resources:
+    if instance is None and not internal_resources:
         return None
     descriptions = []
-    if owner is not None:
+    if instance is not None:
         descriptions.append(
-            f"instance {owner.metadata.id} ({owner.spec.resources.platform}"
-            f" {owner.spec.resources.preset}, {owner.status.state.name})"
+            f"instance {instance.metadata.id} ({instance.spec.resources.platform}"
+            f" {instance.spec.resources.preset}, {instance.status.state.name})"
         )
     if attempt.disk is not None:
         descriptions.append(f"boot disk {attempt.disk.metadata.id}")
     if attempt.pricing_policy is not None:
         descriptions.append(f"pricing policy {attempt.pricing_policy.metadata.id}")
-    if owner is not None:
-        created_at = owner.metadata.created_at
+    if instance is not None:
+        created_at = instance.metadata.created_at
     else:
         created_at = min(
             (r.metadata.created_at for r in internal_resources if r.metadata.created_at),
