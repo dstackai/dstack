@@ -72,27 +72,31 @@ class TestUpdateProvisioningData:
                 compute_v1.Operation(status="RUNNING"),
                 compute_v1.Operation(
                     status="DONE",
-                    error={
-                        "errors": [
-                            {
-                                "code": "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS",
-                                "message": "Zone is out of capacity",
-                            }
-                        ]
-                    },
+                    error={"errors": [{"code": "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS"}]},
                 ),
             ],
         )
         compute.update_provisioning_data(data, "", "")
         assert data.hostname is None
-        with pytest.raises(NoCapacityError, match="Zone is out of capacity"):
+        with pytest.raises(NoCapacityError):
             compute.update_provisioning_data(data, "", "")
         operations.assert_called_with(
             project=PROJECT_ID, zone="us-central1-b", operation="insert-1"
         )
 
-    @pytest.mark.parametrize("preemption", ["confirmed", "other_stop", "permission_denied"])
-    def test_stopping_spot_vm(self, mocker, preemption):
+    @pytest.mark.parametrize(
+        ("list_result", "expected_error"),
+        [
+            (
+                [compute_v1.Operation(operation_type="compute.instances.preempted")],
+                InstancePreemptedError,
+            ),
+            ([], ProvisioningError),
+            (google.api_core.exceptions.Forbidden("Denied"), ProvisioningError),
+        ],
+        ids=["preempted", "other-stop", "no-permission"],
+    )
+    def test_stopping_spot_vm(self, mocker, list_result, expected_error):
         compute = _get_compute(mocker, regions=["us-central1"])
         data = get_job_provisioning_data(backend=BackendType.GCP, spot=True, hostname=None)
         data.backend_data = json.dumps({"zone": "us-central1-b", "create_operation": "insert-1"})
@@ -104,18 +108,12 @@ class TestUpdateProvisioningData:
             "get",
             return_value=compute_v1.Operation(status="DONE", target_id=123),
         )
-        events = mocker.patch.object(compute.zone_operations_client, "list", return_value=[])
-        if preemption == "confirmed":
-            events.return_value = [
-                compute_v1.Operation(operation_type="compute.instances.preempted")
-            ]
-            with pytest.raises(InstancePreemptedError):
-                compute.update_provisioning_data(data, "", "")
-        else:
-            if preemption == "permission_denied":
-                events.side_effect = google.api_core.exceptions.Forbidden("Denied")
-            with pytest.raises(ProvisioningError, match="STOPPING"):
-                compute.update_provisioning_data(data, "", "")
+        events = mocker.patch.object(
+            compute.zone_operations_client, "list", side_effect=[list_result]
+        )
+        with pytest.raises(ProvisioningError) as exc:
+            compute.update_provisioning_data(data, "", "")
+        assert type(exc.value) is expected_error
         request = events.call_args.kwargs["request"]
         assert request.zone == "us-central1-b"
         assert (

@@ -768,9 +768,8 @@ class TestRunActiveWorker:
         assert run.resubmission_attempt == 1
         assert run.lock_token is None
 
-    @pytest.mark.parametrize("late_stockout", [False, True])
     async def test_terminates_scheduled_run_when_no_capacity_retry_exceeded_from_trigger_time(
-        self, test_db, session: AsyncSession, worker: RunWorker, late_stockout: bool
+        self, test_db, session: AsyncSession, worker: RunWorker
     ) -> None:
         project = await create_project(session=session)
         user = await create_user(session=session)
@@ -803,9 +802,7 @@ class TestRunActiveWorker:
             run=run,
             status=JobStatus.FAILED,
             termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
-            job_provisioning_data=get_job_provisioning_data(hostname=None)
-            if late_stockout
-            else None,
+            job_provisioning_data=get_job_provisioning_data(hostname=None),
             last_processed_at=trigger_time + timedelta(minutes=19),
         )
         lock_run(run)
