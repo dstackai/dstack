@@ -556,23 +556,16 @@ async def _handle_orphaned_resource_group(
     orphan_cleanup_model: OrphanCleanupModel,
     resource_group: ListedResourceGroup,
 ) -> _ResourceGroupDecision:
+    orphan = _format_orphan(orphan_cleanup_model, resource_group)
+    orphan_with_description = (
+        f"{orphan}: {resource_group.description}" if resource_group.description else orphan
+    )
     if settings.ORPHAN_CLEANUP_MODE == OrphanCleanupMode.REPORT:
         # Expected and accepted: reports are not deduplicated, so an orphan that stays
         # is reported (logged, sent to Sentry, emitted as an event) on every cleanup
         # of the backend, i.e. at most once per cleanup interval while the backend is eligible.
-        logger.info(
-            "Found orphaned %s %s in %s",
-            resource_group.owner_type.value,
-            resource_group.provider_ref,
-            _get_location(orphan_cleanup_model, resource_group),
-        )
-        sentry_sdk.capture_message(
-            "Detected orphaned {} {} in {}".format(
-                resource_group.owner_type.value,
-                resource_group.provider_ref,
-                _get_location(orphan_cleanup_model, resource_group),
-            )
-        )
+        logger.info("Found %s", orphan_with_description)
+        sentry_sdk.capture_message(f"Detected {orphan_with_description}")
         return _ResourceGroupDecision.ORPHAN
     try:
         await run_async(compute.delete_resource_group, resource_group)
@@ -580,44 +573,30 @@ async def _handle_orphaned_resource_group(
         # Backends do not list owner resources whose deletion is in progress,
         # so a listed owner resource has just been requested to be deleted.
         if resource_group.primary_id is not None:
-            logger.info(
-                "Started cleaning up orphaned %s %s in %s",
-                resource_group.owner_type.value,
-                resource_group.provider_ref,
-                _get_location(orphan_cleanup_model, resource_group),
-            )
+            logger.info("Started cleaning up %s", orphan_with_description)
             return _ResourceGroupDecision.DELETING
-        logger.info(
-            "Cleanup of orphaned %s %s in %s is skipped because the termination is in progress",
-            resource_group.owner_type.value,
-            resource_group.provider_ref,
-            _get_location(orphan_cleanup_model, resource_group),
-        )
+        logger.info("Cleanup of %s is skipped because the termination is in progress", orphan)
         return _ResourceGroupDecision.SKIP
     except Exception as e:
         if isinstance(e, BackendError):
-            logger.warning(
-                "Cleanup of orphaned %s %s in %s is skipped due to error: %s",
-                resource_group.owner_type.value,
-                resource_group.provider_ref,
-                _get_location(orphan_cleanup_model, resource_group),
-                repr(e),
-            )
+            logger.warning("Cleanup of %s is skipped due to error: %s", orphan, repr(e))
         else:
-            logger.exception(
-                "Cleanup of orphaned %s %s in %s is skipped because of unexpected exception",
-                resource_group.owner_type.value,
-                resource_group.provider_ref,
-                _get_location(orphan_cleanup_model, resource_group),
-            )
+            logger.exception("Cleanup of %s is skipped because of unexpected exception", orphan)
         return _ResourceGroupDecision.DELETE_FAILED
-    logger.info(
-        "Cleaned up orphaned %s %s in %s",
-        resource_group.owner_type.value,
-        resource_group.provider_ref,
-        _get_location(orphan_cleanup_model, resource_group),
-    )
+    logger.info("Cleaned up %s", orphan_with_description)
     return _ResourceGroupDecision.ORPHAN
+
+
+def _format_orphan(
+    orphan_cleanup_model: OrphanCleanupModel, resource_group: ListedResourceGroup
+) -> str:
+    kind = (
+        resource_group.owner_type.value if resource_group.primary_id is not None else "resources"
+    )
+    return (
+        f"orphaned {kind} {resource_group.provider_ref}"
+        f" in {_get_location(orphan_cleanup_model, resource_group)}"
+    )
 
 
 def _get_location(

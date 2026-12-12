@@ -449,6 +449,62 @@ class TestOrphanCleanupWorker:
         assert events[0].message.startswith("Orphaned resources found in aws/us-east-1")
 
     @pytest.mark.parametrize(
+        ("primary_id", "description", "expected_alert"),
+        [
+            (
+                None,
+                "pricing policy pricingpolicy-1",
+                f"Detected orphaned resources {PROVIDER_REF}"
+                " in test_project/nebius (nebius/us-central1): pricing policy pricingpolicy-1",
+            ),
+            (
+                "instance-1",
+                "instance instance-1 (gpu-h200-sxm 1gpu, RUNNING)",
+                f"Detected orphaned instance {PROVIDER_REF}"
+                " in test_project/nebius (nebius/us-central1):"
+                " instance instance-1 (gpu-h200-sxm 1gpu, RUNNING)",
+            ),
+        ],
+    )
+    async def test_report_mode_sentry_alert_identifies_leftover_resources(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker,
+        primary_id: Optional[str],
+        description: str,
+        expected_alert: str,
+    ):
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        orphan_cleanup = await _create_orphan_cleanup(
+            session,
+            project,
+            last_processed_at=get_current_datetime(),
+            backend_type=BackendType.NEBIUS,
+        )
+        await _create_instance_with_provider_ref(session, project, InstanceStatus.TERMINATED)
+        resource_group = ListedResourceGroup(
+            backend=BackendType.NEBIUS,
+            owner_type=OwnerType.INSTANCE,
+            provider_ref=PROVIDER_REF,
+            primary_id=primary_id,
+            region="us-central1",
+            created_at=LISTED_AT - timedelta(minutes=5),
+            description=description,
+            backend_data=None,
+        )
+        compute = _ListingCompute(ResourceListing(resource_groups=[resource_group]))
+        item = await _lock(session, orphan_cleanup)
+        with (
+            patch.object(settings, "ORPHAN_CLEANUP_MODE", OrphanCleanupMode.REPORT),
+            patch.object(orphan_cleanup_pipeline.sentry_sdk, "capture_message") as capture_message,
+            _patch_compute(compute),
+        ):
+            await worker.process(item)
+        capture_message.assert_called_once_with(expected_alert)
+
+    @pytest.mark.parametrize(
         "activity",
         [
             "provider_ref_issued",
