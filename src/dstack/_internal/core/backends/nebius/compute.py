@@ -370,6 +370,11 @@ class NebiusCompute(
                         resources.wait_for_operation(
                             delete_instance_op, timeout=DELETE_INSTANCE_TIMEOUT
                         )
+                        if not delete_instance_op.successful():
+                            raise ComputeError(
+                                "Delete instance operation failed."
+                                f" {resources.get_operation_error(delete_instance_op)}"
+                            )
                     instance_deleted = True
                 except Exception as e:
                     logger.exception(

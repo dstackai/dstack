@@ -966,11 +966,22 @@ class TestCreateInstance:
         delete_policy.assert_called_once_with(NebiusCompute._sdk, "pricingpolicy-1")
         assert clock() == 0.0
 
-    def test_rollback_skips_policy_retries_when_instance_deletion_times_out(self, mocker, clock):
+    @pytest.mark.parametrize(
+        ("delete_outcome", "expected_policy_delete_calls"),
+        [("timeout", 1), ("failed", 1), ("deleted", 2), ("not_found", 2)],
+    )
+    def test_rollback_retries_policy_only_after_instance_is_deleted(
+        self, mocker, clock, delete_outcome, expected_policy_delete_calls
+    ):
         disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
         policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=0.0)
         instance_op = self._make_op("instance-1", clock=clock, ready_at=0.0)
-        delete_instance_op = self._make_op("instance-1", clock=clock, ready_at=300.0)
+        delete_instance_op = self._make_op(
+            "instance-1",
+            clock=clock,
+            ready_at=300.0 if delete_outcome == "timeout" else 0.0,
+            succeeds=delete_outcome != "failed",
+        )
 
         mocker.patch.object(compute_module.resources, "create_disk", return_value=disk_op)
         mocker.patch.object(
@@ -983,12 +994,17 @@ class TestCreateInstance:
             return_value=make_instance(state=InstanceStatus.InstanceState.CREATING),
         )
         mocker.patch.object(
-            compute_module.resources, "delete_instance", return_value=delete_instance_op
+            compute_module.resources,
+            "delete_instance",
+            return_value=delete_instance_op,
+            side_effect=(
+                make_request_error(StatusCode.NOT_FOUND) if delete_outcome == "not_found" else None
+            ),
         )
         delete_policy = mocker.patch.object(
             compute_module.resources,
             "delete_pricing_policy",
-            side_effect=make_request_error(StatusCode.FAILED_PRECONDITION),
+            side_effect=[make_request_error(StatusCode.FAILED_PRECONDITION), None],
         )
         delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
 
@@ -998,7 +1014,11 @@ class TestCreateInstance:
             )
 
         delete_disk.assert_called_once_with(NebiusCompute._sdk, "disk-1")
-        delete_policy.assert_called_once_with(NebiusCompute._sdk, "pricingpolicy-1")
+        assert delete_policy.call_count == expected_policy_delete_calls
+        assert all(
+            call.args == (NebiusCompute._sdk, "pricingpolicy-1")
+            for call in delete_policy.call_args_list
+        )
 
 
 class TestUpdateProvisioningData:
