@@ -2169,6 +2169,118 @@ p {
 .fgs__legend i {
   width: 8px;
 }
+/* Get started, the whitepaper form (WhitepaperForm.tsx): the Factory box's shell and footer, the paper's
+   cover next to native fields with an underline. Phones show the fields only. */
+.wpf {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 24px;
+  padding: 20px 24px 18px;
+}
+.wpf__cover {
+  flex: 0 0 32%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.wpf__cover img {
+  display: block;
+  height: 236px;
+  aspect-ratio: 501 / 708;
+  border-radius: 3px;
+  box-shadow: 0 12px 28px -10px rgba(15, 20, 29, 0.5), 0 2px 6px rgba(15, 20, 29, 0.18);
+}
+/* The cover is dark itself: a hairline keeps its edge on the dark theme. */
+:root[data-theme='dark'] .wpf__cover img {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cs-text) 16%, transparent), 0 12px 28px -10px rgba(0, 0, 0, 0.6);
+}
+.wpf__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+}
+.wpf__title h3 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.wpf__title p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--cs-muted);
+}
+.wpf__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
+}
+.wpf__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.wpf__field--wide {
+  grid-column: 1 / -1;
+}
+.wpf__field > span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cs-muted);
+}
+.wpf__field input,
+.wpf__field select {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0;
+  font: 14px/20px var(--font-base);
+  color: var(--cs-text);
+  background-color: transparent;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--cs-text) 28%, transparent);
+  border-radius: 0;
+  outline: none;
+  transition: border-color 0.15s;
+}
+.wpf__field select {
+  appearance: none;
+  padding-right: 20px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--cs-muted) 50%),
+    linear-gradient(135deg, var(--cs-muted) 50%, transparent 50%);
+  background-position: calc(100% - 7px) 50%, calc(100% - 2px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+.wpf__field select:invalid {
+  color: var(--cs-muted);
+}
+.wpf__field option {
+  color: var(--cs-text);
+}
+.wpf__field input:hover,
+.wpf__field select:hover {
+  border-bottom-color: color-mix(in srgb, var(--cs-text) 55%, transparent);
+}
+.wpf__field input:focus,
+.wpf__field select:focus {
+  border-bottom-color: var(--cs-text);
+}
+@media (max-width: 720px) {
+  .wpf__cover {
+    display: none;
+  }
+  .wpf__grid {
+    grid-template-columns: 1fr;
+  }
+}
 @media (max-width: 720px) {
   .fgs {
     grid-template-columns: 1fr;
