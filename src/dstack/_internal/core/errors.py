@@ -110,6 +110,10 @@ class ProvisioningError(ComputeError):
     pass
 
 
+class InstancePreemptedError(ProvisioningError):
+    """The provider preempted the instance during provisioning."""
+
+
 class ComputeResourceNotFoundError(ComputeError):
     pass
 

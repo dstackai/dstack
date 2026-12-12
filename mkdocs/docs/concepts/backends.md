@@ -608,6 +608,9 @@ gcloud projects list --format="json(projectId)"
     compute.regionTargetHttpsProxies.use
     ```
 
+    Grant `compute.zoneOperations.list` to let `dstack` detect Spot preemptions during VM startup
+    and apply an `interruption` retry policy.
+
     If you plan to use TPUs, additional permissions are required:
 
     ```

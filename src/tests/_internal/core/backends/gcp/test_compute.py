@@ -11,12 +11,21 @@ from gpuhunt import AcceleratorVendor, CatalogItem
 
 from dstack._internal.core.backends.gcp.compute import GCPCompute
 from dstack._internal.core.backends.gcp.models import GCPConfig, GCPDefaultCreds
-from dstack._internal.core.errors import ComputeError
+from dstack._internal.core.errors import (
+    ComputeError,
+    InstancePreemptedError,
+    NoCapacityError,
+    ProvisioningError,
+)
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import Requirements
-from dstack._internal.server.testing.common import get_instance_offer_with_availability
+from dstack._internal.server.testing.common import (
+    get_instance_configuration,
+    get_instance_offer_with_availability,
+    get_job_provisioning_data,
+)
 
 PROJECT_ID = "test-project"
 PROVIDER_REF = "abc123def456"
@@ -31,6 +40,88 @@ def _get_compute(mocker, regions: list[str], tpu: bool = False) -> GCPCompute:
     return GCPCompute(
         GCPConfig(project_id=PROJECT_ID, regions=regions, creds=GCPDefaultCreds(), tpu=tpu)
     )
+
+
+class TestUpdateProvisioningData:
+    def test_late_stockout(self, mocker):
+        compute = _get_compute(mocker, regions=["us-central1"])
+        mocker.patch("dstack._internal.core.backends.gcp.resources.create_runner_firewall_rules")
+        mocker.patch.object(compute, "_get_vpc_subnet", return_value="test-subnet")
+        operation = Mock()
+        operation.name = "insert-1"
+        operation.result.side_effect = TimeoutError
+        mocker.patch.object(compute.instances_client, "insert", return_value=operation)
+        offer = get_instance_offer_with_availability(
+            backend=BackendType.GCP,
+            region="us-central1",
+            availability_zones=["us-central1-b"],
+            instance_type="e2-standard-2",
+            spot=True,
+        )
+        data = compute.create_instance(offer, get_instance_configuration(), None)
+
+        mocker.patch.object(
+            compute.instances_client,
+            "get",
+            side_effect=google.api_core.exceptions.NotFound("VM not found"),
+        )
+        operations = mocker.patch.object(
+            compute.zone_operations_client,
+            "get",
+            side_effect=[
+                compute_v1.Operation(status="RUNNING"),
+                compute_v1.Operation(
+                    status="DONE",
+                    error={
+                        "errors": [
+                            {
+                                "code": "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS",
+                                "message": "Zone is out of capacity",
+                            }
+                        ]
+                    },
+                ),
+            ],
+        )
+        compute.update_provisioning_data(data, "", "")
+        assert data.hostname is None
+        with pytest.raises(NoCapacityError, match="Zone is out of capacity"):
+            compute.update_provisioning_data(data, "", "")
+        operations.assert_called_with(
+            project=PROJECT_ID, zone="us-central1-b", operation="insert-1"
+        )
+
+    @pytest.mark.parametrize("preemption", ["confirmed", "other_stop", "permission_denied"])
+    def test_stopping_spot_vm(self, mocker, preemption):
+        compute = _get_compute(mocker, regions=["us-central1"])
+        data = get_job_provisioning_data(backend=BackendType.GCP, spot=True, hostname=None)
+        data.backend_data = json.dumps({"zone": "us-central1-b", "create_operation": "insert-1"})
+        mocker.patch.object(
+            compute.instances_client, "get", return_value=compute_v1.Instance(status="STOPPING")
+        )
+        mocker.patch.object(
+            compute.zone_operations_client,
+            "get",
+            return_value=compute_v1.Operation(status="DONE", target_id=123),
+        )
+        events = mocker.patch.object(compute.zone_operations_client, "list", return_value=[])
+        if preemption == "confirmed":
+            events.return_value = [
+                compute_v1.Operation(operation_type="compute.instances.preempted")
+            ]
+            with pytest.raises(InstancePreemptedError):
+                compute.update_provisioning_data(data, "", "")
+        else:
+            if preemption == "permission_denied":
+                events.side_effect = google.api_core.exceptions.Forbidden("Denied")
+            with pytest.raises(ProvisioningError, match="STOPPING"):
+                compute.update_provisioning_data(data, "", "")
+        request = events.call_args.kwargs["request"]
+        assert request.zone == "us-central1-b"
+        assert (
+            request.filter
+            == '(targetId = "123") AND (operationType = "compute.instances.preempted")'
+        )
 
 
 class TestGetAllOffersWithAvailability:
