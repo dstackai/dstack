@@ -71,6 +71,15 @@ except ImportError:
     pass
 
 try:
+    from dstack._internal.core.backends.everxcloud.configurator import (
+        EverXCloudConfigurator,
+    )
+
+    _CONFIGURATOR_CLASSES.append(EverXCloudConfigurator)
+except ImportError:
+    pass
+
+try:
     from dstack._internal.core.backends.gcp.configurator import GCPConfigurator
 
     _CONFIGURATOR_CLASSES.append(GCPConfigurator)

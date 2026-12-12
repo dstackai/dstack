@@ -20,6 +20,7 @@ declare type TBackendType =
     | 'tensordock'
     | 'vastai'
     | 'cloudrift'
+    | 'everxcloud'
     | 'hotaisle'
     | 'vultr';
 

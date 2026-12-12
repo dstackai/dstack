@@ -14,6 +14,7 @@ class BackendType(str, enum.Enum):
         DAYTONA (BackendType): Daytona
         DIGITALOCEAN (BackendType): DigitalOcean
         DSTACK (BackendType): dstack Sky
+        EVERXCLOUD (BackendType): EverXCloud
         GCP (BackendType): Google Cloud Platform
         HOTAISLE (BackendType): Hot Aisle
         JARVISLABS (BackendType): JarvisLabs
@@ -43,6 +44,7 @@ class BackendType(str, enum.Enum):
     DAYTONA = "daytona"
     DIGITALOCEAN = "digitalocean"
     DSTACK = "dstack"
+    EVERXCLOUD = "everxcloud"
     GCP = "gcp"
     HOTAISLE = "hotaisle"
     JARVISLABS = "jarvislabs"

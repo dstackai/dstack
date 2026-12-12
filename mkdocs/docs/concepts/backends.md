@@ -1742,3 +1742,47 @@ projects:
     ```
 
     </div>
+
+### EverXCloud
+
+Log into the [EverXCloud](https://app.everxcloud.ai/) portal and create an API key with the
+`instances:read`, `instances:write`, `ssh_keys:read`, and `ssh_keys:write` scopes.
+
+Then proceed to configuring the backend.
+
+<div editor-title="~/.dstack/server/config.yml">
+
+```yaml
+projects:
+  - name: main
+    backends:
+      - type: everxcloud
+        creds:
+          type: api_key
+          api_key: sk_live_YOUR_EVERXCLOUD_API_KEY
+```
+
+</div>
+
+??? info "Containers without root"
+    EverXCloud instances are Docker containers without root access, `sudo`, or Docker. `dstack` starts
+    `dstack-runner` as a regular user and reuses the SSH server of the instance, so the runner must be
+    a build that supports `--external-sshd`.
+
+    The default `dstack` image runs its setup commands with `sudo`, so on EverXCloud run tasks on the
+    instance's own Ubuntu + CUDA environment with `image: scratch`:
+
+    <div editor-title="task.dstack.yml">
+
+    ```yaml
+    type: task
+    image: scratch
+    commands:
+      - nvidia-smi
+    resources:
+      gpu: RTXPRO6000:24GB
+    ```
+
+    </div>
+
+    Any other `image` is started as a custom image if the host accepts it. Only one node per run is supported.

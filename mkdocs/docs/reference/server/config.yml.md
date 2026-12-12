@@ -494,6 +494,23 @@ to configure [backends](../../concepts/backends.md) and other [server-level sett
         type:
             required: true
 
+##### `projects[n].backends[type=everxcloud]` { #everxcloud data-toc-label="everxcloud" }
+
+#SCHEMA# dstack._internal.core.backends.everxcloud.models.EverXCloudBackendConfigWithCreds
+    overrides:
+        show_root_heading: false
+        type:
+            required: true
+        item_id_prefix: everxcloud-
+
+###### `projects[n].backends[type=everxcloud].creds` { #everxcloud-creds data-toc-label="creds" }
+
+#SCHEMA# dstack._internal.core.backends.everxcloud.models.EverXCloudAPIKeyCreds
+    overrides:
+        show_root_heading: false
+        type:
+            required: true
+
 ##### `projects[n].backends[type=cloudrift]` { #cloudrift data-toc-label="cloudrift" }
 
 #SCHEMA# dstack._internal.core.backends.cloudrift.models.CloudRiftBackendConfigWithCreds
