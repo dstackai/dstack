@@ -75,7 +75,7 @@ export function WhitepaperForm({ onClose }: { onClose: () => void }) {
         <div className="wpf__main">
           <div className="wpf__title">
             <h3>The dstack whitepaper</h3>
-            <p>Capacity, inference, training and billing. PDF, 14 pages.</p>
+            <p>Fill out the form to download the whitepaper.</p>
           </div>
           <div className="wpf__grid">
             {FIELDS.map(field => (
@@ -94,7 +94,7 @@ export function WhitepaperForm({ onClose }: { onClose: () => void }) {
             <label className="wpf__field wpf__field--wide">
               <span>Country</span>
               <select required autoComplete="country" value={country} onChange={event => setCountry(event.target.value)}>
-                <option value="" disabled>Choose</option>
+                <option value="" disabled />
                 {COUNTRIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
               </select>
             </label>
