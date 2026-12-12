@@ -92,6 +92,16 @@ class EverXCloudApiClient:
             body["mode"] = "interruptible"
         return self._get_data(self._request("POST", "/v1/instances", json=body))
 
+    def add_instance_ssh_key(self, instance_id: str, ssh_key_id: str) -> str:
+        """
+        Appends an account SSH key to a running instance. Returns `added`, or `pending` if the
+        platform applies it asynchronously (retrying is harmless).
+        """
+        resp = self._request(
+            "POST", f"/v1/instances/{instance_id}/ssh-keys", json={"ssh_key_id": ssh_key_id}
+        )
+        return resp["data"]["status"]
+
     def get_instance(self, instance_id: str) -> Optional[Dict[str, Any]]:
         try:
             return self._get(f"/v1/instances/{instance_id}")

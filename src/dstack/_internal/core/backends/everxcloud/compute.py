@@ -1,3 +1,4 @@
+import json
 import shlex
 from datetime import datetime
 from typing import List, Optional
@@ -21,7 +22,12 @@ from dstack._internal.core.backends.everxcloud.api_client import (
 )
 from dstack._internal.core.backends.everxcloud.models import EverXCloudConfig
 from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT
-from dstack._internal.core.errors import NoCapacityError, ProvisioningError
+from dstack._internal.core.errors import (
+    BackendError,
+    BackendInvalidCredentialsError,
+    NoCapacityError,
+    ProvisioningError,
+)
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import (
     ListedResourceGroup,
@@ -135,7 +141,11 @@ class EverXCloudCompute(
             # The runner runs directly in the instance container, there is no shim
             dockerized=False,
             ssh_proxy=None,
-            backend_data=None,
+            # Keys of the user, attached once the instance is running (see
+            # `update_provisioning_data`). The project key is registered at launch.
+            backend_data=json.dumps(
+                {"user_keys": [k for k in authorized_keys if k != project_ssh_public_key]}
+            ),
         )
 
     def update_provisioning_data(
@@ -155,9 +165,30 @@ class EverXCloudCompute(
         ssh = instance.get("ssh")
         if state != "running" or not ssh:
             return
+        self._attach_user_keys(provisioning_data)
         provisioning_data.hostname = ssh["host"]
         provisioning_data.ssh_port = ssh["port"]
         provisioning_data.username = ssh.get("user") or provisioning_data.username
+
+    def _attach_user_keys(self, provisioning_data: JobProvisioningData) -> None:
+        """
+        Lets the user connect to the instance (`dstack attach`, `dstack ssh`) with their own key.
+        Never fails the run: the platform may refuse, e.g., for custom images or API keys without
+        the `ssh_keys:write` scope.
+        """
+        try:
+            user_keys = json.loads(provisioning_data.backend_data or "{}").get("user_keys", [])
+            for user_key in user_keys:
+                self.api_client.add_instance_ssh_key(
+                    provisioning_data.instance_id, self.api_client.ensure_ssh_key(user_key)
+                )
+        except (BackendError, BackendInvalidCredentialsError, ValueError) as e:
+            logger.warning(
+                "Could not attach the user SSH key to EverXCloud instance %s,"
+                " `dstack attach` and `dstack ssh` may be unavailable: %s",
+                provisioning_data.instance_id,
+                e,
+            )
 
     def terminate_instance(
         self, instance_id: str, region: str, backend_data: Optional[str] = None

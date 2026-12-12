@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -10,7 +11,11 @@ from dstack._internal.core.backends.everxcloud.api_client import (
 )
 from dstack._internal.core.backends.everxcloud.compute import EverXCloudCompute
 from dstack._internal.core.backends.everxcloud.models import EverXCloudConfig, EverXCloudCreds
-from dstack._internal.core.errors import NoCapacityError, ProvisioningError
+from dstack._internal.core.errors import (
+    BackendInvalidCredentialsError,
+    NoCapacityError,
+    ProvisioningError,
+)
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
 from dstack._internal.core.models.instances import (
@@ -28,6 +33,10 @@ from dstack._internal.core.models.runs import JobProvisioningData, Requirements
 # build_authorized_keys() rejects the project key unless it actually parses
 PROJECT_SSH_PUBLIC_KEY = (
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINOmx0T+hBRaJ6jCi21ZYe2NW3EZS8e0Mdwl+yZJt+kD project"
+)
+
+USER_SSH_PUBLIC_KEY = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGvh32SOEmycpDxp9h4W/H9p4+BLlFN98GT8Jpwe0Yop user"
 )
 
 
@@ -220,6 +229,69 @@ class TestUpdateProvisioningData:
         assert jpd.hostname == "ssh-eu-central.everxcloud.ai"
         assert jpd.ssh_port == 21047
         assert jpd.username == "ubuntu"
+
+    def _running(self):
+        return {
+            "state": "running",
+            "ssh": {"host": "ssh-eu-central.everxcloud.ai", "port": 21047, "user": "ubuntu"},
+        }
+
+    def test_attaches_user_keys_once_running(self):
+        compute = _compute()
+        compute.api_client.get_instance.return_value = self._running()
+        compute.api_client.ensure_ssh_key.return_value = "user-key-id"
+        compute.api_client.create_instance.return_value = {"id": "inst-1"}
+        job = MagicMock()
+        job.job_spec.job_name = "test-job-0"
+        job.job_spec.image_name = "scratch"
+        job.job_submissions = []
+        jpd = compute.run_job(
+            run=MagicMock(),
+            job=job,
+            instance_offer=_offer(),
+            project_name="main",
+            project_ssh_public_key=PROJECT_SSH_PUBLIC_KEY,
+            project_ssh_private_key="private-key",
+            volumes=[],
+            placement_group=None,
+            requirements=Requirements(resources=ResourcesSpec()),
+            extra_authorized_keys=[USER_SSH_PUBLIC_KEY],
+        )
+        compute.api_client.ensure_ssh_key.reset_mock()
+
+        compute.update_provisioning_data(jpd, "pub", "priv")
+
+        compute.api_client.ensure_ssh_key.assert_called_once_with(USER_SSH_PUBLIC_KEY)
+        compute.api_client.add_instance_ssh_key.assert_called_once_with("inst-1", "user-key-id")
+        assert jpd.hostname == "ssh-eu-central.everxcloud.ai"
+
+    def test_does_not_attach_before_running(self):
+        compute = _compute()
+        compute.api_client.get_instance.return_value = {"state": "provisioning", "ssh": None}
+        jpd = self._jpd()
+        jpd.backend_data = json.dumps({"user_keys": [USER_SSH_PUBLIC_KEY]})
+
+        compute.update_provisioning_data(jpd, "pub", "priv")
+
+        compute.api_client.add_instance_ssh_key.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            EverXCloudApiError("ssh_key_unsupported", code="ssh_key_unsupported", status_code=409),
+            BackendInvalidCredentialsError("forbidden"),
+        ],
+    )
+    def test_attach_failure_is_not_fatal(self, error):
+        compute = _compute()
+        compute.api_client.get_instance.return_value = self._running()
+        compute.api_client.add_instance_ssh_key.side_effect = error
+        jpd = self._jpd()
+        jpd.backend_data = json.dumps({"user_keys": [USER_SSH_PUBLIC_KEY]})
+
+        compute.update_provisioning_data(jpd, "pub", "priv")
+
+        assert jpd.hostname == "ssh-eu-central.everxcloud.ai"
 
     def test_failed_instance_raises(self):
         compute = _compute()

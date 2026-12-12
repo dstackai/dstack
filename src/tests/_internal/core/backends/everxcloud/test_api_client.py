@@ -154,3 +154,28 @@ class TestInstances:
         assert [i["id"] for i in instances] == ["1", "3"]
         assert http_mock.request_history[0].qs["name_prefix"] == ["dstack-"]
         assert http_mock.request_history[1].qs["cursor"] == ["c"]
+
+
+class TestAddInstanceSshKey:
+    @pytest.mark.parametrize(["status_code", "status"], [(200, "added"), (202, "pending")])
+    def test_attaches_key(self, http_mock, status_code, status):
+        http_mock.post(
+            f"{API}/v1/instances/i1/ssh-keys",
+            status_code=status_code,
+            json=_ok({"status": status}),
+        )
+
+        assert EverXCloudApiClient("k").add_instance_ssh_key("i1", "k1") == status
+        assert http_mock.last_request.json() == {"ssh_key_id": "k1"}
+        assert http_mock.last_request.headers["Idempotency-Key"]
+
+    def test_unsupported_instance_raises_api_error(self, http_mock):
+        http_mock.post(
+            f"{API}/v1/instances/i1/ssh-keys",
+            status_code=409,
+            json=_error("ssh_key_unsupported"),
+        )
+
+        with pytest.raises(EverXCloudApiError) as exc_info:
+            EverXCloudApiClient("k").add_instance_ssh_key("i1", "k1")
+        assert exc_info.value.code == "ssh_key_unsupported"
