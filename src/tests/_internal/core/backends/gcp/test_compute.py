@@ -9,7 +9,7 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import compute_v1, tpu_v2
 from gpuhunt import AcceleratorVendor, CatalogItem
 
-from dstack._internal.core.backends.gcp.compute import GCPCompute
+from dstack._internal.core.backends.gcp.compute import ZONE_OPERATION_REQUEST_TIMEOUT, GCPCompute
 from dstack._internal.core.backends.gcp.models import GCPConfig, GCPDefaultCreds
 from dstack._internal.core.errors import (
     ComputeError,
@@ -81,7 +81,11 @@ class TestUpdateProvisioningData:
         with pytest.raises(NoCapacityError):
             compute.update_provisioning_data(data, "", "")
         operations.assert_called_with(
-            project=PROJECT_ID, zone="us-central1-b", operation="insert-1"
+            project=PROJECT_ID,
+            zone="us-central1-b",
+            operation="insert-1",
+            retry=None,
+            timeout=ZONE_OPERATION_REQUEST_TIMEOUT,
         )
 
     @pytest.mark.parametrize(

@@ -109,6 +109,8 @@ RESERVATION_PATTERN = re.compile(
 RESOURCE_NAME_PATTERN = re.compile(r"[a-z0-9-]+")
 TPU_VERSIONS = [tpu.name for tpu in KNOWN_TPUS]
 DEFAULT_GATEWAY_INSTANCE_TYPE = "e2-medium"
+# The instance worker polls again after a transient error.
+ZONE_OPERATION_REQUEST_TIMEOUT = 10
 
 
 class GCPVolumeDiskBackendData(CoreModel):
@@ -613,7 +615,11 @@ class GCPCompute(
     def _check_vm_create_operation(self, zone: str, name: str, spot: bool) -> bool:
         """Return False while creation is pending. Raise for a confirmed stockout or preemption."""
         operation = self.zone_operations_client.get(
-            project=self.config.project_id, zone=zone, operation=name
+            project=self.config.project_id,
+            zone=zone,
+            operation=name,
+            retry=None,
+            timeout=ZONE_OPERATION_REQUEST_TIMEOUT,
         )
         if operation.status != compute_v1.Operation.Status.DONE:
             return False
@@ -633,7 +639,9 @@ class GCPCompute(
                         '(operationType = "compute.instances.preempted")'
                     ),
                     max_results=1,
-                )
+                ),
+                retry=None,
+                timeout=ZONE_OPERATION_REQUEST_TIMEOUT,
             )
             if any(preemptions):
                 raise InstancePreemptedError("GCP preempted the Spot VM during startup")
