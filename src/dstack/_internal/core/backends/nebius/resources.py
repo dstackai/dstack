@@ -64,10 +64,10 @@ from nebius.api.nebius.compute.v1 import (
     SourceImageFamily,
     SpotPricingPolicySpec,
 )
-from nebius.api.nebius.iam.v1 import (
-    Container,
+from nebius.api.nebius.iam.v2 import (
     ListProjectsRequest,
     ListTenantsRequest,
+    Project,
     ProjectServiceClient,
     TenantServiceClient,
 )
@@ -185,7 +185,7 @@ def get_region_to_project_id_map(
     projects = list_tenant_projects(sdk, tenant_id=tenant_id)
     if configured_regions:
         validate_regions(
-            configured=set(configured_regions), available={p.status.region for p in projects}
+            configured=set(configured_regions), available={p.spec.region for p in projects}
         )
     if configured_project_ids is not None:
         return _get_region_to_configured_project_id_map(
@@ -223,7 +223,7 @@ def get_tenant_id(sdk: SDK) -> str:
     return tenants.items[0].metadata.id
 
 
-def list_tenant_projects(sdk: SDK, tenant_id: Optional[str] = None) -> Sequence[Container]:
+def list_tenant_projects(sdk: SDK, tenant_id: Optional[str] = None) -> Sequence[Project]:
     """Return projects for get_region_to_project_id_map() to validate and select.
 
     Without tenant_id, require exactly one visible tenant.
@@ -257,11 +257,11 @@ def list_resource_advice(sdk: SDK, tenant_id: str) -> list[ResourceAdvice]:
 
 
 def _get_region_to_default_project_id_map(
-    all_tenant_projects: Iterable[Container], configured_regions: Optional[list[str]]
+    all_tenant_projects: Iterable[Project], configured_regions: Optional[list[str]]
 ) -> dict[str, str]:
-    region_to_projects: defaultdict[str, list[Container]] = defaultdict(list)
+    region_to_projects: defaultdict[str, list[Project]] = defaultdict(list)
     for project in all_tenant_projects:
-        region_to_projects[project.status.region].append(project)
+        region_to_projects[project.spec.region].append(project)
     region_to_project_id = {}
     for region, region_projects in region_to_projects.items():
         if configured_regions and region not in configured_regions:
@@ -285,7 +285,7 @@ def _get_region_to_default_project_id_map(
 
 
 def _get_region_to_configured_project_id_map(
-    all_tenant_projects: Iterable[Container],
+    all_tenant_projects: Iterable[Project],
     configured_project_ids: list[str],
     configured_regions: Optional[list[str]],
 ) -> dict[str, str]:
@@ -298,17 +298,17 @@ def _get_region_to_configured_project_id_map(
                 [["projects"]],
                 f"Configured project ID {project_id!r} not found in this Nebius tenancy",
             )
-        duplicate_project_id = region_to_project_id.get(project.status.region)
+        duplicate_project_id = region_to_project_id.get(project.spec.region)
         if duplicate_project_id:
             raise_invalid_credentials_error(
                 [["projects"]],
                 (
                     f"Configured projects {project_id} and {duplicate_project_id}"
-                    f" both belong to the same region {project.status.region}."
+                    f" both belong to the same region {project.spec.region}."
                     " Only one project per region is allowed"
                 ),
             )
-        region_to_project_id[project.status.region] = project_id
+        region_to_project_id[project.spec.region] = project_id
     if configured_regions:
         # only filter by region after validating all project IDs
         return {
