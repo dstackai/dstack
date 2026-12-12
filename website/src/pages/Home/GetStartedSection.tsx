@@ -2,6 +2,7 @@ import { Fragment, Ref, useId, useRef, useState } from 'react';
 import CodeView from '@cloudscape-design/code-view/code-view';
 import shHighlight from '@cloudscape-design/code-view/highlight/sh';
 import Button, { ButtonProps } from '@cloudscape-design/components/button';
+import { track } from '../../analytics';
 import { mainButtonStyle } from '../../cloudscape-theme';
 import { CloudGlyph, GithubGlyph, LayersGlyph } from '../../components/Capabilities';
 import { ContentTabs } from '../../components/ContentTabs';
@@ -47,7 +48,14 @@ export function GetStartedSection() {
   const whitepaperButton = useRef<ButtonProps.Ref>(null);
   const id = useId();
   const footer = (
-    <ProductFooter product={product} onWhitepaper={() => setWhitepaper(true)} whitepaperButton={whitepaperButton} />
+    <ProductFooter
+      product={product}
+      onWhitepaper={() => {
+        setWhitepaper(true);
+        track('whitepaper_form_open');
+      }}
+      whitepaperButton={whitepaperButton}
+    />
   );
   const closeWhitepaper = () => {
     setWhitepaper(false);
@@ -74,6 +82,7 @@ export function GetStartedSection() {
                 onClick={() => {
                   setProduct(option.id);
                   setWhitepaper(false);
+                  track('get_started_select', { product: option.id });
                 }}
               >
                 <span className="gs-opt__ic">{option.icon}</span>

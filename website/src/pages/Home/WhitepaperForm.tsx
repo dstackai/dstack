@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import Button from '@cloudscape-design/components/button';
 import Link from '@cloudscape-design/components/link';
+import { track } from '../../analytics';
 import { mainButtonStyle } from '../../cloudscape-theme';
 import { PRIVACY_URL } from '../../routes';
 
@@ -57,6 +58,7 @@ export function WhitepaperForm({ onClose }: { onClose: () => void }) {
       }),
       keepalive: true,
     }).catch(() => {});
+    track('whitepaper_download');
     const link = document.createElement('a');
     link.href = WHITEPAPER_URL;
     link.download = 'dstack-whitepaper.pdf';
