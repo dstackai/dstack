@@ -1171,27 +1171,41 @@ class TestListResourceGroups:
         assert group.primary_id is None
         assert json.loads(group.backend_data or "")["instance_id"] == "instance-1"
 
-    def test_skips_resources_being_deleted(self, mock_listings):
+    @pytest.mark.parametrize("kind", ["disk", "pricing_policy", "instance", "all"])
+    def test_keeps_resources_being_deleted(self, mock_listings, kind):
         name = make_name()
         mock_listings(
-            disks=[
-                make_disk(name=name, labels=make_labels(name), state=DiskStatus.State.DELETING)
-            ],
+            disks=[make_disk(name=name, labels=make_labels(name), state=DiskStatus.State.DELETING)]
+            if kind in ("disk", "all")
+            else [],
             pricing_policies=[
                 make_pricing_policy(name=name, state=PricingPolicyStatus.State.STATE_DELETING)
-            ],
+            ]
+            if kind in ("pricing_policy", "all")
+            else [],
             instances=[
                 make_instance(
                     name=name,
                     labels=make_labels(name),
                     state=InstanceStatus.InstanceState.DELETING,
                 )
-            ],
+            ]
+            if kind in ("instance", "all")
+            else [],
         )
 
         listing = make_compute().list_resource_groups()
 
-        assert listing.resource_groups == []
+        assert len(listing.resource_groups) == 1
+        group = listing.resource_groups[0]
+        assert group.primary_id is None
+        assert group.provider_ref == PROVIDER_REF
+        assert group.created_at == CREATED_AT
+        assert json.loads(group.backend_data or "") == {
+            "instance_id": "instance-1" if kind in ("instance", "all") else None,
+            "disk_id": "disk-1" if kind in ("disk", "all") else None,
+            "pricing_policy_id": "pricingpolicy-1" if kind in ("pricing_policy", "all") else None,
+        }
 
     def test_groups_attempts_with_same_provider_ref_separately(self, mock_listings):
         name_1 = make_name(suffix="aaaa")
@@ -1274,6 +1288,7 @@ class TestDeleteResourceGroup:
                 for name in [
                     "get_instance",
                     "delete_instance",
+                    "get_disk",
                     "delete_disk",
                     "get_pricing_policy",
                     "delete_pricing_policy",
@@ -1281,6 +1296,7 @@ class TestDeleteResourceGroup:
             }
         )
         resources.get_instance.side_effect = make_request_error(StatusCode.NOT_FOUND)
+        resources.get_disk.return_value = make_disk()
         resources.get_pricing_policy.return_value = make_pricing_policy()
         return resources
 
@@ -1311,25 +1327,49 @@ class TestDeleteResourceGroup:
         resources.delete_instance.assert_not_called()
         resources.delete_disk.assert_not_called()
 
-    def test_deletes_disk_and_pricing_policy_once_instance_is_gone(self, resources):
+    def test_requests_disk_and_policy_deletion_once_instance_is_gone(self, resources):
         group = make_resource_group("instance-1", "disk-1", "pricingpolicy-1")
 
-        make_compute().delete_resource_group(group)
+        with pytest.raises(NotYetTerminated):
+            make_compute().delete_resource_group(group)
 
         resources.delete_disk.assert_called_once_with(NebiusCompute._sdk, "disk-1")
         resources.delete_pricing_policy.assert_called_once_with(
             NebiusCompute._sdk, "pricingpolicy-1"
         )
 
-    def test_waits_for_pricing_policy_being_created(self, resources):
-        resources.get_pricing_policy.return_value = make_pricing_policy(
-            state=PricingPolicyStatus.State.STATE_CREATING
-        )
+    @pytest.mark.parametrize(
+        "state",
+        [PricingPolicyStatus.State.STATE_CREATING, PricingPolicyStatus.State.STATE_DELETING],
+    )
+    def test_waits_for_pricing_policy(self, resources, state):
+        resources.get_pricing_policy.return_value = make_pricing_policy(state=state)
         group = make_resource_group(None, None, "pricingpolicy-1")
 
         with pytest.raises(NotYetTerminated):
             make_compute().delete_resource_group(group)
 
+        resources.delete_pricing_policy.assert_not_called()
+
+    def test_waits_for_disk_deletion_without_delaying_policy_deletion(self, resources):
+        resources.get_disk.return_value = make_disk(state=DiskStatus.State.DELETING)
+
+        with pytest.raises(NotYetTerminated):
+            make_compute().delete_resource_group(make_resource_group(None, "disk-1", "policy-1"))
+
+        resources.delete_disk.assert_not_called()
+        resources.delete_pricing_policy.assert_called_once_with(NebiusCompute._sdk, "policy-1")
+
+    def test_completes_only_when_all_resources_are_absent(self, resources):
+        resources.get_disk.side_effect = make_request_error(StatusCode.NOT_FOUND)
+        resources.get_pricing_policy.side_effect = make_request_error(StatusCode.NOT_FOUND)
+
+        make_compute().delete_resource_group(
+            make_resource_group("instance-1", "disk-1", "policy-1")
+        )
+
+        resources.delete_instance.assert_not_called()
+        resources.delete_disk.assert_not_called()
         resources.delete_pricing_policy.assert_not_called()
 
 
