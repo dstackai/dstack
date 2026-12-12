@@ -811,10 +811,11 @@ class TestCreateInstance:
             provider_ref=PROVIDER_REF,
         )
 
-    def test_waits_for_slow_spot_pricing_policy_and_creates_instance(self, mocker, clock):
+    def test_creates_instance_when_spot_pricing_policy_finishes_within_timeout(
+        self, mocker, clock
+    ):
         disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
-        policy_ready_at = 64.5
-        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=policy_ready_at)
+        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=10.0)
         instance_op = self._make_op("instance-1", clock=clock, ready_at=0.0)
 
         mocker.patch.object(compute_module.resources, "create_disk", return_value=disk_op)
@@ -830,13 +831,7 @@ class TestCreateInstance:
             return_value=make_instance(state=InstanceStatus.InstanceState.STARTING),
         )
         delete_pricing_policy = mocker.patch.object(
-            compute_module.resources,
-            "delete_pricing_policy",
-            side_effect=lambda sdk, policy_id: (
-                (_ for _ in ()).throw(make_request_error(StatusCode.FAILED_PRECONDITION))
-                if clock() < policy_ready_at
-                else None
-            ),
+            compute_module.resources, "delete_pricing_policy"
         )
         delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
 
@@ -853,42 +848,9 @@ class TestCreateInstance:
         assert create_instance.call_args.kwargs["pricing_policy_id"] == "pricingpolicy-1"
         delete_pricing_policy.assert_not_called()
         delete_disk.assert_not_called()
+        assert clock() == 10.0
 
-    def test_rollback_waits_for_creating_pricing_policy_and_deletes_it(self, mocker, clock):
-        disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
-        policy_ready_at = compute_module.WAIT_FOR_PRICING_POLICY_TIMEOUT + 15.0
-        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=policy_ready_at)
-
-        mocker.patch.object(compute_module.resources, "create_disk", return_value=disk_op)
-        mocker.patch.object(
-            compute_module.resources, "create_pricing_policy", return_value=policy_op
-        )
-        create_instance = mocker.patch.object(compute_module.resources, "create_instance")
-        deleted_policies: list[str] = []
-
-        def delete_pricing_policy(sdk, policy_id: str) -> None:
-            if clock() < policy_ready_at:
-                raise make_request_error(StatusCode.FAILED_PRECONDITION)
-            deleted_policies.append(policy_id)
-
-        delete_policy_mock = mocker.patch.object(
-            compute_module.resources,
-            "delete_pricing_policy",
-            side_effect=delete_pricing_policy,
-        )
-        delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
-
-        with pytest.raises(TimeoutError):
-            make_compute().create_instance(
-                self._make_spot_offer(), self._make_instance_config(), placement_group=None
-            )
-
-        create_instance.assert_not_called()
-        delete_disk.assert_called_once_with(NebiusCompute._sdk, "disk-1")
-        delete_policy_mock.assert_called_once_with(NebiusCompute._sdk, "pricingpolicy-1")
-        assert deleted_policies == ["pricingpolicy-1"]
-
-    def test_rollback_retries_pricing_policy_deletion_on_failed_precondition(self, mocker, clock):
+    def test_rollback_defers_refused_policy_deletion_to_orphan_cleanup(self, mocker, clock):
         disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
         policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=0.0)
 
@@ -902,11 +864,7 @@ class TestCreateInstance:
         delete_policy = mocker.patch.object(
             compute_module.resources,
             "delete_pricing_policy",
-            side_effect=[
-                make_request_error(StatusCode.FAILED_PRECONDITION),
-                make_request_error(StatusCode.FAILED_PRECONDITION),
-                None,
-            ],
+            side_effect=make_request_error(StatusCode.FAILED_PRECONDITION),
         )
         delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
 
@@ -916,16 +874,18 @@ class TestCreateInstance:
             )
 
         delete_disk.assert_called_once_with(NebiusCompute._sdk, "disk-1")
-        assert delete_policy.call_count == 3
+        delete_policy.assert_called_once_with(NebiusCompute._sdk, "pricingpolicy-1")
+        assert clock() == 0.0
 
-    def test_rollback_leaves_still_creating_pricing_policy_for_orphan_cleanup(self, mocker, clock):
+    def test_policy_timeout_leaves_unfinished_policy_for_orphan_cleanup(self, mocker, clock):
         disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
-        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=300.0)
+        policy_op = self._make_op("pricingpolicy-1", clock=clock, ready_at=64.5)
 
         mocker.patch.object(compute_module.resources, "create_disk", return_value=disk_op)
         mocker.patch.object(
             compute_module.resources, "create_pricing_policy", return_value=policy_op
         )
+        create_instance = mocker.patch.object(compute_module.resources, "create_instance")
         delete_policy = mocker.patch.object(compute_module.resources, "delete_pricing_policy")
         delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
 
@@ -934,8 +894,10 @@ class TestCreateInstance:
                 self._make_spot_offer(), self._make_instance_config(), placement_group=None
             )
 
+        create_instance.assert_not_called()
         delete_disk.assert_called_once_with(NebiusCompute._sdk, "disk-1")
         delete_policy.assert_not_called()
+        assert clock() == 30.0
 
     def test_rollback_does_not_retry_non_precondition_error_on_pricing_policy_delete(
         self, mocker, clock
@@ -968,9 +930,9 @@ class TestCreateInstance:
 
     @pytest.mark.parametrize(
         ("delete_outcome", "expected_policy_delete_calls"),
-        [("timeout", 1), ("failed", 1), ("deleted", 2), ("not_found", 2)],
+        [("timeout", 0), ("failed", 0), ("deleted", 1), ("not_found", 1)],
     )
-    def test_rollback_retries_policy_only_after_instance_is_deleted(
+    def test_rollback_deletes_policy_only_after_instance_is_deleted(
         self, mocker, clock, delete_outcome, expected_policy_delete_calls
     ):
         disk_op = self._make_op("disk-1", clock=clock, ready_at=0.0)
@@ -1001,11 +963,7 @@ class TestCreateInstance:
                 make_request_error(StatusCode.NOT_FOUND) if delete_outcome == "not_found" else None
             ),
         )
-        delete_policy = mocker.patch.object(
-            compute_module.resources,
-            "delete_pricing_policy",
-            side_effect=[make_request_error(StatusCode.FAILED_PRECONDITION), None],
-        )
+        delete_policy = mocker.patch.object(compute_module.resources, "delete_pricing_policy")
         delete_disk = mocker.patch.object(compute_module.resources, "delete_disk")
 
         with pytest.raises(compute_module.BackendError):
