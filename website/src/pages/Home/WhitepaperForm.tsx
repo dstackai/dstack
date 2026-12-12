@@ -1,8 +1,10 @@
 import { FormEvent, useState } from 'react';
 import Button from '@cloudscape-design/components/button';
+import Link from '@cloudscape-design/components/link';
 import { mainButtonStyle } from '../../cloudscape-theme';
+import { PRIVACY_URL, TERMS_URL } from '../../routes';
 
-// "Download whitepaper" in the dstack Factory box of "Get started": the box turns into this form, the
+// "Whitepaper" in the dstack Factory box of "Get started": the box turns into this form, the
 // paper's cover next to the fields. Download sends the details to dstack Sky, which adds the reader to
 // Mailchimp, starts the PDF and returns to the box; Cancel returns without it. Every field is
 // required; the browser's own validation says which one is missing.
@@ -100,10 +102,14 @@ export function WhitepaperForm({ onClose }: { onClose: () => void }) {
         </div>
       </div>
       <div className="gs-boxfoot">
-        <span className="gs-foot__note">All fields are required</span>
+        <span className="gs-foot__note">
+          By downloading, you agree to the{' '}
+          <Link href={TERMS_URL} target="_blank" external fontSize="inherit">Terms</Link> and{' '}
+          <Link href={PRIVACY_URL} target="_blank" external fontSize="inherit">Privacy policy</Link>
+        </span>
         <div className="gs-foot__actions">
-          <Button formAction="none" onClick={onClose} style={mainButtonStyle}>Cancel</Button>
           <Button variant="primary" style={mainButtonStyle}>Download</Button>
+          <Button formAction="none" onClick={onClose} style={mainButtonStyle}>Cancel</Button>
         </div>
       </div>
     </form>

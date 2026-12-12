@@ -42,7 +42,7 @@ type ProductId = (typeof products)[number]['id'];
 
 export function GetStartedSection() {
   const [product, setProduct] = useState<ProductId>('dstack');
-  // dstack Factory's "Download whitepaper" turns its box into a form; Cancel or Download turn it back.
+  // dstack Factory's "Whitepaper" button turns its box into a form; Cancel or Download turn it back.
   const [whitepaper, setWhitepaper] = useState(false);
   const whitepaperButton = useRef<ButtonProps.Ref>(null);
   const id = useId();
@@ -139,8 +139,8 @@ function ProductFooter({ product, onWhitepaper, whitepaperButton }: {
       </span>
       <div className="gs-foot__actions">
         {!isSky && (
-          <Button ref={whitepaperButton} onClick={onWhitepaper} style={mainButtonStyle}>
-            Download whitepaper
+          <Button ref={whitepaperButton} onClick={onWhitepaper} iconName="download" iconAlign="right" style={mainButtonStyle}>
+            Whitepaper
           </Button>
         )}
         <Button
