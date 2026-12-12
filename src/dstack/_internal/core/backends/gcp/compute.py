@@ -56,6 +56,7 @@ from dstack._internal.core.consts import DSTACK_OS_IMAGE_WITH_PROPRIETARY_NVIDIA
 from dstack._internal.core.errors import (
     ComputeError,
     ComputeResourceNotFoundError,
+    InstancePreemptedError,
     NoCapacityError,
     PlacementGroupInUseError,
     ProvisioningError,
@@ -108,6 +109,8 @@ RESERVATION_PATTERN = re.compile(
 RESOURCE_NAME_PATTERN = re.compile(r"[a-z0-9-]+")
 TPU_VERSIONS = [tpu.name for tpu in KNOWN_TPUS]
 DEFAULT_GATEWAY_INSTANCE_TYPE = "e2-medium"
+# The instance worker polls again after a transient error.
+ZONE_OPERATION_REQUEST_TIMEOUT = 10
 
 
 class GCPVolumeDiskBackendData(CoreModel):
@@ -151,6 +154,7 @@ class GCPCompute(
         self.config = config
         self.credentials, _ = auth.authenticate(config.creds, self.config.project_id)
         self.instances_client = compute_v1.InstancesClient(credentials=self.credentials)
+        self.zone_operations_client = compute_v1.ZoneOperationsClient(credentials=self.credentials)
         self.firewalls_client = compute_v1.FirewallsClient(credentials=self.credentials)
         self.regions_client = compute_v1.RegionsClient(credentials=self.credentials)
         self.subnetworks_client = compute_v1.SubnetworksClient(credentials=self.credentials)
@@ -505,11 +509,12 @@ class GCPCompute(
                 placement_policy=placement_policy,
                 reservation=reservation,
             )
+            backend_data = {"zone": zone}
             try:
-                # GCP needs some time to return an error in case of no capacity (< 30s).
-                # Call wait_for_operation() to get the capacity error and try another option.
-                # If the request succeeds, we'll probably timeout and update_provisioning_data() will get hostname.
+                # Try another zone for an early stockout. A late failure is checked while
+                # waiting for the VM's IP in update_provisioning_data().
                 operation = self.instances_client.insert(request=request)
+                backend_data["create_operation"] = operation.name
                 gcp_resources.wait_for_extended_operation(operation, timeout=30)
             except google.api_core.exceptions.BadRequest as e:
                 if "Network profile only allows resource creation in location" in e.message:
@@ -540,7 +545,7 @@ class GCPCompute(
                 ssh_port=22,
                 dockerized=True,
                 ssh_proxy=None,
-                backend_data=json.dumps({"zone": zone}),
+                backend_data=json.dumps(backend_data),
             )
         raise NoCapacityError()
 
@@ -551,14 +556,9 @@ class GCPCompute(
         project_ssh_private_key: str,
     ):
         allocate_public_ip = self.config.allocate_public_ips
-        zone = provisioning_data.region
-        is_tpu = False
-        if provisioning_data.backend_data is not None:
-            backend_data_dict = json.loads(provisioning_data.backend_data)
-            zone = backend_data_dict["zone"]
-            is_tpu = backend_data_dict.get("is_tpu", False)
-
-        if is_tpu:
+        backend_data = json.loads(provisioning_data.backend_data or "{}")
+        zone = backend_data.get("zone", provisioning_data.region)
+        if backend_data.get("is_tpu"):
             node_request = tpu_v2.GetNodeRequest(
                 name=f"projects/{self.config.project_id}/locations/{zone}/nodes/{provisioning_data.instance_id}",
             )
@@ -587,17 +587,65 @@ class GCPCompute(
                 project=self.config.project_id, zone=zone, instance=provisioning_data.instance_id
             )
         except google.api_core.exceptions.NotFound:
-            raise ProvisioningError("Failed to get instance IP address. Instance not found.")
+            instance = None
 
-        if instance.status in ["PROVISIONING", "STAGING"]:
-            return
-        if instance.status == "RUNNING":
-            provisioning_data.hostname = _get_instance_ip(instance, allocate_public_ip)
-            provisioning_data.internal_ip = instance.network_interfaces[0].network_i_p
-            return
-        raise ProvisioningError(
-            f"Failed to get instance IP address. Instance status: {instance.status}"
+        if instance is None:
+            failure = "Instance not found."
+        else:
+            if instance.status in ["PROVISIONING", "STAGING"]:
+                return
+            if instance.status == "RUNNING":
+                provisioning_data.hostname = _get_instance_ip(instance, allocate_public_ip)
+                provisioning_data.internal_ip = instance.network_interfaces[0].network_i_p
+                return
+            failure = f"Instance status: {instance.status}"
+
+        operation_name = backend_data.get("create_operation")
+        if operation_name is not None:
+            try:
+                if not self._check_vm_create_operation(
+                    zone, operation_name, spot=provisioning_data.instance_type.resources.spot
+                ):
+                    return
+            except (google.api_core.exceptions.Forbidden, google.api_core.exceptions.NotFound):
+                # Operations can expire, and listing preemptions requires optional permissions.
+                pass
+        raise ProvisioningError(f"Failed to get instance IP address. {failure}")
+
+    def _check_vm_create_operation(self, zone: str, name: str, spot: bool) -> bool:
+        """Return False while creation is pending. Raise for a confirmed stockout or preemption."""
+        operation = self.zone_operations_client.get(
+            project=self.config.project_id,
+            zone=zone,
+            operation=name,
+            retry=None,
+            timeout=ZONE_OPERATION_REQUEST_TIMEOUT,
         )
+        if operation.status != compute_v1.Operation.Status.DONE:
+            return False
+        for error in operation.error.errors:
+            if error.code in (
+                "ZONE_RESOURCE_POOL_EXHAUSTED",
+                "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS",
+            ):
+                raise NoCapacityError(error.message or error.code)
+        if not operation.error.errors and spot and operation.target_id:
+            preemptions = self.zone_operations_client.list(
+                request=compute_v1.ListZoneOperationsRequest(
+                    project=self.config.project_id,
+                    zone=zone,
+                    filter=(
+                        f'(targetId = "{operation.target_id}") AND '
+                        '(operationType = "compute.instances.preempted")'
+                    ),
+                    max_results=1,
+                ),
+                retry=None,
+                timeout=ZONE_OPERATION_REQUEST_TIMEOUT,
+            )
+            if any(preemptions):
+                raise InstancePreemptedError("GCP preempted the Spot VM during startup")
+        return True
 
     def create_placement_group(
         self,

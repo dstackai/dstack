@@ -802,6 +802,8 @@ class TestRunActiveWorker:
             run=run,
             status=JobStatus.FAILED,
             termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            job_provisioning_data=get_job_provisioning_data(hostname=None),
+            last_processed_at=trigger_time + timedelta(minutes=19),
         )
         lock_run(run)
         await session.commit()

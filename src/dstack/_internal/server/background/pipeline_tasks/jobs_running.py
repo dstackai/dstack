@@ -22,7 +22,7 @@ from dstack._internal.core.models.configurations import (
 )
 from dstack._internal.core.models.files import FileArchiveMapping
 from dstack._internal.core.models.gateways import GatewayReplicaStatus
-from dstack._internal.core.models.instances import InstanceStatus
+from dstack._internal.core.models.instances import InstanceStatus, InstanceTerminationReason
 from dstack._internal.core.models.metrics import Metric
 from dstack._internal.core.models.profiles import StartupOrder
 from dstack._internal.core.models.repos import RemoteRepoCreds
@@ -1038,11 +1038,19 @@ def _wait_for_instance_provisioning_data(
         return
 
     if job_model.instance.status == InstanceStatus.TERMINATED:
+        message = job_model.instance.termination_reason_message
+        if job_model.instance.termination_reason == InstanceTerminationReason.NO_CAPACITY:
+            reason = JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY
+        elif job_model.instance.termination_reason == InstanceTerminationReason.PREEMPTED:
+            reason = JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY
+        else:
+            reason = JobTerminationReason.WAITING_INSTANCE_LIMIT_EXCEEDED
+            message = "Instance is terminated"
         _terminate_job(
             job_model=job_model,
             job_update_map=result.job_update_map,
-            termination_reason=JobTerminationReason.WAITING_INSTANCE_LIMIT_EXCEEDED,
-            termination_reason_message="Instance is terminated",
+            termination_reason=reason,
+            termination_reason_message=message,
         )
         return
 

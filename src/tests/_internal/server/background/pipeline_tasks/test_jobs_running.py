@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from dstack._internal import settings
-from dstack._internal.core.errors import SSHError
+from dstack._internal.core.errors import InstancePreemptedError, NoCapacityError, SSHError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import NetworkMode, validate_json_extra_ignore
 from dstack._internal.core.models.configurations import (
@@ -26,7 +26,12 @@ from dstack._internal.core.models.configurations import (
 from dstack._internal.core.models.duration import Duration
 from dstack._internal.core.models.gateways import GatewayReplicaStatus, GatewayStatus
 from dstack._internal.core.models.instances import InstanceStatus
-from dstack._internal.core.models.profiles import Profile, StartupOrder, UtilizationPolicy
+from dstack._internal.core.models.profiles import (
+    Profile,
+    RetryEvent,
+    StartupOrder,
+    UtilizationPolicy,
+)
 from dstack._internal.core.models.runs import (
     ClusterInfo,
     ImagePullProgress,
@@ -43,6 +48,7 @@ from dstack._internal.core.models.runs import (
 from dstack._internal.core.models.volumes import InstanceMountPoint, VolumeMountPoint, VolumeStatus
 from dstack._internal.core.services.ssh.tunnel import SSHTunnel
 from dstack._internal.server import settings as server_settings
+from dstack._internal.server.background.pipeline_tasks.instances import InstanceWorker
 from dstack._internal.server.background.pipeline_tasks.jobs_running import (
     JOB_DISCONNECTED_RETRY_TIMEOUT,
     MAX_DURATION_ENFORCEMENT_GRACE,
@@ -98,9 +104,11 @@ from dstack._internal.server.testing.common import (
     get_runner_job_submission_mismatch_error,
     get_volume_configuration,
     list_events,
+    mock_lease,
 )
 from dstack._internal.utils.common import get_current_datetime, get_or_error
 from dstack._internal.utils.interpolator import InterpolatorError
+from tests._internal.server.background.pipeline_tasks.instances.helpers import process_instance
 
 pytestmark = pytest.mark.usefixtures("image_config_mock", "test_log_storage")
 
@@ -1501,6 +1509,60 @@ class TestJobRunningWorker:
 
         await session.refresh(master_job)
         assert master_job.status == JobStatus.RUNNING
+
+    @pytest.mark.parametrize(
+        ("provider_error", "retry_event"),
+        [
+            (NoCapacityError("Zone stockout"), RetryEvent.NO_CAPACITY),
+            (InstancePreemptedError("Spot VM preempted"), RetryEvent.INTERRUPTION),
+        ],
+    )
+    async def test_startup_failure_reaches_job_as_retry_event(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+        mocker,
+        provider_error,
+        retry_event,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        data = get_job_provisioning_data(
+            backend=BackendType.GCP, dockerized=True, spot=True, hostname=None, internal_ip=None
+        )
+        instance = await create_instance(
+            session=session,
+            project=project,
+            backend=data.backend,
+            status=InstanceStatus.PROVISIONING,
+            job_provisioning_data=data,
+            created_at=get_current_datetime(),
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            instance=instance,
+            status=JobStatus.PROVISIONING,
+            job_provisioning_data=data,
+            instance_assigned=True,
+        )
+        backend = Mock()
+        backend.compute().update_provisioning_data.side_effect = provider_error
+        mocker.patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(backend),
+        )
+        instance_worker = InstanceWorker(queue=Mock(), heartbeater=Mock(), pipeline_hinter=Mock())
+        await process_instance(session, instance_worker, instance)
+        await session.refresh(instance)
+        await process_instance(session, instance_worker, instance)
+        await _process_job(session, worker, job)
+        await session.refresh(job)
+        assert job.termination_reason is not None
+        assert job.termination_reason.to_retry_event() == retry_event
 
     async def test_provisioning_job_waiting_for_replica_ip_picks_up_instance_ip(
         self, test_db, session: AsyncSession, worker: JobRunningWorker

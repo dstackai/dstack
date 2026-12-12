@@ -19,7 +19,7 @@ from dstack._internal.core.backends.base.compute import (
     get_dstack_shim_version,
 )
 from dstack._internal.core.consts import DSTACK_SHIM_HTTP_PORT
-from dstack._internal.core.errors import ProvisioningError
+from dstack._internal.core.errors import InstancePreemptedError, NoCapacityError, ProvisioningError
 from dstack._internal.core.models.health import HealthStatus
 from dstack._internal.core.models.instances import (
     GpuDriverInfo,
@@ -360,18 +360,27 @@ async def _process_wait_for_instance_provisioning_data(
             result.instance_update_map["job_provisioning_data"] = (
                 job_provisioning_data.model_dump_json()
             )
-        except ProvisioningError as exc:
+        except (ProvisioningError, NoCapacityError) as exc:
             logger.warning(
                 "Error while waiting for instance %s to become running: %s",
                 instance_model.name,
                 repr(exc),
             )
+            reason = InstanceTerminationReason.ERROR
+            if isinstance(exc, NoCapacityError):
+                reason = InstanceTerminationReason.NO_CAPACITY
+            elif isinstance(exc, InstancePreemptedError):
+                reason = InstanceTerminationReason.PREEMPTED
             set_status_update(
                 update_map=result.instance_update_map,
                 instance_model=instance_model,
                 new_status=InstanceStatus.TERMINATING,
-                termination_reason=InstanceTerminationReason.ERROR,
-                termination_reason_message="Error while waiting for instance to become running",
+                termination_reason=reason,
+                termination_reason_message=(
+                    "Error while waiting for instance to become running"
+                    if reason == InstanceTerminationReason.ERROR
+                    else str(exc)
+                ),
             )
         except Exception:
             logger.exception(

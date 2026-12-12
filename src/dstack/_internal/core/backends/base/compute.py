@@ -205,8 +205,9 @@ class Compute(ABC):
         is not complete, e.g. missing `hostname` or `ssh_port`.
         It can be used if getting complete provisioning data takes a long of time.
         It should not wait but return immediately.
-        If it raises `ProvisioningError`, there will be no further attempts to update the provisioning data,
-        and the run will be terminated.
+        Raise `NoCapacityError` for a confirmed capacity failure or `InstancePreemptedError`
+        for a confirmed preemption so the server can apply the job's retry policy.
+        Other terminal provisioning failures should raise `ProvisioningError`.
         """
         pass
 
