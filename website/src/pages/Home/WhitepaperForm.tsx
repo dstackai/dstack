@@ -2,7 +2,7 @@ import { FormEvent, useState } from 'react';
 import Button from '@cloudscape-design/components/button';
 import Link from '@cloudscape-design/components/link';
 import { mainButtonStyle } from '../../cloudscape-theme';
-import { PRIVACY_URL, TERMS_URL } from '../../routes';
+import { PRIVACY_URL } from '../../routes';
 
 // "Whitepaper" in the dstack Factory box of "Get started": the box turns into this form, the
 // paper's cover next to the fields. Download sends the details to dstack Sky, which adds the reader to
@@ -104,7 +104,6 @@ export function WhitepaperForm({ onClose }: { onClose: () => void }) {
       <div className="gs-boxfoot">
         <span className="gs-foot__note">
           By downloading, you agree to the{' '}
-          <Link href={TERMS_URL} target="_blank" external fontSize="inherit">Terms</Link> and{' '}
           <Link href={PRIVACY_URL} target="_blank" external fontSize="inherit">Privacy policy</Link>
         </span>
         <div className="gs-foot__actions">
