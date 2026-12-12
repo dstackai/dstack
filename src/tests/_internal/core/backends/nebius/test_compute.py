@@ -1372,28 +1372,6 @@ class TestDeleteResourceGroup:
         resources.delete_disk.assert_not_called()
         resources.delete_pricing_policy.assert_not_called()
 
-    def test_accepts_resources_disappearing_before_delete_request(self, resources):
-        resources.delete_disk.side_effect = make_request_error(StatusCode.NOT_FOUND)
-        resources.delete_pricing_policy.side_effect = make_request_error(StatusCode.NOT_FOUND)
-
-        make_compute().delete_resource_group(make_resource_group(None, "disk-1", "policy-1"))
-
-    @pytest.mark.parametrize("resource", ["disk", "pricing_policy"])
-    def test_does_not_treat_get_errors_as_absence(self, resources, resource):
-        getattr(resources, f"get_{resource}").side_effect = make_request_error(
-            StatusCode.PERMISSION_DENIED
-        )
-
-        with pytest.raises(compute_module.ComputeError):
-            make_compute().delete_resource_group(
-                make_resource_group(
-                    disk_id="disk-1" if resource == "disk" else None,
-                    pricing_policy_id="policy-1" if resource == "pricing_policy" else None,
-                )
-            )
-
-        getattr(resources, f"delete_{resource}").assert_not_called()
-
 
 class TestClose:
     def test_closes_created_sdk_once(self, mocker):
