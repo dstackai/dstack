@@ -342,12 +342,13 @@ async def register_model_entrypoint(
 
 
 async def register_import(
-    importer_project: str,
+    importer_project: Optional[str],
     export_id: str,
     exporter_project: str,
     name: str,
     repo: GatewayProxyRepo,
 ) -> None:
+    """Registers a global import if `importer_project` is `None`."""
     imported_model = gateway_models.ImportedModel(
         importer_project=importer_project,
         export_id=export_id,
@@ -356,26 +357,31 @@ async def register_import(
     )
     await repo.set_import(imported_model)
     logger.info(
-        "Import of model %s from project %s is now registered in project %s",
+        "Import of model %s from project %s is now registered in %s",
         name,
         exporter_project,
-        importer_project,
+        _fmt_importer(importer_project),
     )
 
 
 async def unregister_import(
-    importer_project: str,
+    importer_project: Optional[str],
     export_id: str,
     name: str,
     repo: GatewayProxyRepo,
 ) -> None:
+    """Unregisters a global import if `importer_project` is `None`."""
     await repo.delete_import(importer_project, export_id, name)
     logger.info(
-        "Import of model %s through export %s is now unregistered in project %s",
+        "Import of model %s through export %s is now unregistered in %s",
         name,
         export_id,
-        importer_project,
+        _fmt_importer(importer_project),
     )
+
+
+def _fmt_importer(importer_project: Optional[str]) -> str:
+    return f"project {importer_project}" if importer_project is not None else "every project"
 
 
 async def apply_service(

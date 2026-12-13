@@ -11,7 +11,7 @@ from dstack._internal.proxy.gateway.services.metering import GatewayProxyMeter
 from dstack._internal.proxy.lib.auth import ProxyCaller
 from dstack._internal.proxy.lib.testing.common import make_service
 
-CALLER = ProxyCaller(project_id=uuid.uuid4(), user_id=uuid.uuid4())
+CALLER = ProxyCaller(project_id=uuid.uuid4(), user_id=uuid.uuid4(), owner_id=uuid.uuid4())
 SERVICE = make_service("test-proj", "test-run")
 
 
@@ -25,7 +25,9 @@ def add(meter: GatewayProxyMeter, input_tokens: int = 1) -> None:
 class TestGatewayProxyMeter:
     async def test_writes_one_record_per_hour_caller_and_service(self, tmp_path: Path):
         meter = GatewayProxyMeter(tmp_path)
-        other_caller = ProxyCaller(project_id=CALLER.project_id, user_id=uuid.uuid4())
+        other_caller = ProxyCaller(
+            project_id=CALLER.project_id, user_id=uuid.uuid4(), owner_id=CALLER.owner_id
+        )
         with time_machine.travel(datetime(2026, 11, 20, 10, 59, tzinfo=timezone.utc), tick=False):
             meter.add(
                 CALLER, SERVICE, None, input_tokens=800, cached_input_tokens=700, output_tokens=5

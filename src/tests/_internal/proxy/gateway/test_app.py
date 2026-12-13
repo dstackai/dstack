@@ -65,7 +65,7 @@ async def test_lifespan_writes_metered_tokens_on_shutdown(
     app = make_app(repo=GatewayProxyRepo(), nginx=Nginx(nginx_dir=nginx_dir), meter=meter)
     async with lifespan(app):
         meter.add(
-            ProxyCaller(project_id=uuid.uuid4(), user_id=uuid.uuid4()),
+            ProxyCaller(project_id=uuid.uuid4(), user_id=uuid.uuid4(), owner_id=uuid.uuid4()),
             make_service("test-proj", "test-run"),
             None,
             input_tokens=9,

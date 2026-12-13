@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI, Request
 from dstack._internal.proxy.gateway.repo.repo import GatewayProxyRepo
 from dstack._internal.proxy.gateway.services.metering import GatewayProxyMeter
 from dstack._internal.proxy.gateway.services.nginx import Nginx
+from dstack._internal.proxy.gateway.services.quotas import GatewayProxyQuotas
 from dstack._internal.proxy.gateway.services.stats import StatsCollector
 from dstack._internal.proxy.lib.auth import BaseProxyAuthProvider
 from dstack._internal.proxy.lib.deps import (
@@ -24,6 +25,7 @@ class GatewayDependencyInjector(ProxyDependencyInjector):
         nginx: Nginx,
         stats_collector: StatsCollector,
         meter: GatewayProxyMeter,
+        quotas: GatewayProxyQuotas,
     ) -> None:
         super().__init__()
         self._repo = repo
@@ -31,6 +33,7 @@ class GatewayDependencyInjector(ProxyDependencyInjector):
         self._nginx = nginx
         self._stats_collector = stats_collector
         self._meter = meter
+        self._quotas = quotas
 
     async def get_repo(self) -> AsyncGenerator[BaseProxyRepo, None]:
         yield self._repo
@@ -46,6 +49,9 @@ class GatewayDependencyInjector(ProxyDependencyInjector):
 
     def get_meter(self) -> GatewayProxyMeter:
         return self._meter
+
+    def get_quotas(self) -> GatewayProxyQuotas:
+        return self._quotas
 
 
 def get_gateway_injector_from_app(app: FastAPI) -> GatewayDependencyInjector:
@@ -83,3 +89,9 @@ async def get_gateway_proxy_meter(
     injector: Annotated[GatewayDependencyInjector, Depends(get_gateway_injector)],
 ) -> GatewayProxyMeter:
     return injector.get_meter()
+
+
+async def get_gateway_proxy_quotas(
+    injector: Annotated[GatewayDependencyInjector, Depends(get_gateway_injector)],
+) -> GatewayProxyQuotas:
+    return injector.get_quotas()

@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Optional
 
 import pytest
 from pydantic import AnyHttpUrl
@@ -15,10 +16,12 @@ from tests._internal.proxy.lib.routers.test_model_proxy import TGI_FORMAT, make_
 
 
 def make_import(
-    export_id: str = "export-1", exporter_project: str = "exporter-proj"
+    export_id: str = "export-1",
+    exporter_project: str = "exporter-proj",
+    importer_project: Optional[str] = "importer-proj",
 ) -> ImportedModel:
     return ImportedModel(
-        importer_project="importer-proj",
+        importer_project=importer_project,
         export_id=export_id,
         exporter_project=exporter_project,
         name="test-model",
@@ -33,6 +36,7 @@ async def test_persist_repo(tmp_path: Path) -> None:
     srv_2 = make_service("proj-2", "run-2", domain="run-2.gtw.test")
     model_1 = make_model("proj-1", "model-1", run_name="run-1")
     import_1 = make_import()
+    global_import_1 = make_import(importer_project=None)
     entrypoint_1 = ModelEntrypoint(project_name="proj-1", domain="gateway.gtw.test", https=True)
     config = GlobalProxyConfig(acme_settings=ACMESettings(server=AnyHttpUrl("https://acme.test")))
     file = tmp_path / "state-v2.json"
@@ -46,6 +50,7 @@ async def test_persist_repo(tmp_path: Path) -> None:
     await repo.set_service(srv_2)
     await repo.set_model(model_1)
     await repo.set_import(import_1)
+    await repo.set_import(global_import_1)
 
     repo = GatewayProxyRepo.load(file)  # reload from file
     assert await repo.get_config() == config
@@ -57,7 +62,7 @@ async def test_persist_repo(tmp_path: Path) -> None:
         srv_2,
     ]
     assert await repo.list_models("proj-1") == [model_1]
-    assert await repo.list_imports() == [import_1]
+    assert await repo.list_imports() == [import_1, global_import_1]
 
 
 @pytest.mark.asyncio
@@ -106,18 +111,47 @@ class TestImports:
         assert await repo.list_models("importer-proj") == []
         assert await repo.get_model("importer-proj", "test-model") is None
 
-    async def test_own_model_wins_over_import_with_same_name(self) -> None:
+    async def test_every_project_gets_model_of_global_import(self) -> None:
+        repo = GatewayProxyRepo()
+        model = make_model("exporter-proj", "test-model", run_name="run-1")
+        await repo.set_model(model)
+        await repo.set_import(make_import(importer_project=None))
+
+        # The gateway has nothing else of these projects.
+        imported_model = model.model_copy(update={"export_id": "export-1"})
+        assert await repo.list_models("importer-proj") == [imported_model]
+        assert await repo.get_model("Other-Proj", "test-model") == imported_model
+        assert await repo.get_model("exporter-proj", "test-model") == model
+
+        await repo.delete_import(None, "export-1", "test-model")
+        assert await repo.list_models("importer-proj") == []
+        assert await repo.get_model("other-proj", "test-model") is None
+
+    async def test_own_model_wins_over_import_and_import_over_global_import(self) -> None:
         repo = GatewayProxyRepo()
         own_model = make_model("importer-proj", "test-model", run_name="own-run")
         await repo.set_model(own_model)
         await repo.set_model(make_model("exporter-proj", "test-model", run_name="run-1"))
-        await repo.set_import(make_import())
+        await repo.set_model(make_model("exporter-proj-2", "test-model", run_name="run-2"))
+        await repo.set_import(make_import("export-1", "exporter-proj"))
+        await repo.set_import(make_import("export-2", "exporter-proj-2", importer_project=None))
         assert await repo.list_models("importer-proj") == [own_model]
         assert await repo.get_model("importer-proj", "test-model") == own_model
 
         await repo.delete_models_by_run("importer-proj", "own-run")
         [model] = await repo.list_models("importer-proj")
-        assert model.export_id == "export-1"
+        assert (model.project_name, model.export_id) == ("exporter-proj", "export-1")
+        assert await repo.get_model("importer-proj", "test-model") == model
+
+        # A project that the export does not name gets the global import.
+        model = await repo.get_model("other-proj", "test-model")
+        assert model is not None
+        assert (model.project_name, model.export_id) == ("exporter-proj-2", "export-2")
+
+        # So does the importer project while the exporter project has no service with the model.
+        await repo.delete_models_by_run("exporter-proj", "run-1")
+        [model] = await repo.list_models("importer-proj")
+        assert (model.project_name, model.export_id) == ("exporter-proj-2", "export-2")
 
     async def test_keeps_one_import_per_project_and_model_name(self) -> None:
         repo = GatewayProxyRepo()

@@ -26,6 +26,8 @@ class _ProjectAccess:
 
     project_id: Optional[uuid.UUID]
     """`None` if access is denied or the project does not exist."""
+    owner_id: Optional[uuid.UUID] = None
+    """The project's owner. `None` if `project_id` is."""
     member_ids: frozenset[uuid.UUID] = frozenset()
     """The project's members. The server also allows global admins,
     and any user if the project is public."""
@@ -45,14 +47,14 @@ class GatewayProxyAuthProvider(BaseProxyAuthProvider):
         access = await self._get_project_access(project_name, token)
         if not access.project_exists:
             raise ProxyError(f"Project {project_name} not found", status.HTTP_404_NOT_FOUND)
-        if access.project_id is None:
+        if access.project_id is None or access.owner_id is None:
             return None
         user_id = await self._get_user_id(token)
         if user_id is None:
             return None
         if user_id not in access.member_ids and not await self._is_global_admin(token):
             return None
-        return ProxyCaller(project_id=access.project_id, user_id=user_id)
+        return ProxyCaller(project_id=access.project_id, user_id=user_id, owner_id=access.owner_id)
 
     @cached(ttl=_AUTH_CACHE_TTL_SECONDS, noself=True)
     async def _get_project_access(self, project_name: str, token: str) -> _ProjectAccess:
@@ -67,6 +69,7 @@ class GatewayProxyAuthProvider(BaseProxyAuthProvider):
         project = _Project.model_validate_json(resp.content)
         return _ProjectAccess(
             project_id=project.project_id,
+            owner_id=project.owner.id,
             member_ids=frozenset(member.user.id for member in project.members),
         )
 
@@ -108,20 +111,21 @@ class GatewayProxyAuthProvider(BaseProxyAuthProvider):
         return resp
 
 
-# Only the fields that access checks need are parsed from the server's responses,
+# Only the fields that the gateway app needs are parsed from the server's responses,
 # so that changes to the other fields cannot break gateways that are not updated yet.
 
 
-class _MemberUser(BaseModel):
+class _ProjectUser(BaseModel):
     id: uuid.UUID
 
 
 class _Member(BaseModel):
-    user: _MemberUser
+    user: _ProjectUser
 
 
 class _Project(BaseModel):
     project_id: uuid.UUID
+    owner: _ProjectUser
     members: list[_Member]
 
 

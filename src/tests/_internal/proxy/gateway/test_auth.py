@@ -144,7 +144,9 @@ class TestGatewayProxyAuthProvider:
             transport=httpx2.MockTransport(handle), base_url="http://dstack/"
         ) as client:
             caller = await GatewayProxyAuthProvider(client).get_caller("test", "token")
-        expected = ProxyCaller(project_id=project.project_id, user_id=user.id)
+        expected = ProxyCaller(
+            project_id=project.project_id, user_id=user.id, owner_id=project.owner.id
+        )
         assert caller == (expected if is_allowed else None)
 
     async def test_get_caller_rechecks_global_admin_role(self):

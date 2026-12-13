@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from dstack._internal.proxy.lib.auth import BaseProxyAuthProvider, ProxyCaller
 from dstack._internal.proxy.lib.errors import ProxyError, UnexpectedProxyError
 from dstack._internal.proxy.lib.metering import BaseProxyMeter
+from dstack._internal.proxy.lib.quotas import BaseProxyQuotas
 from dstack._internal.proxy.lib.repo import BaseProxyRepo
 from dstack._internal.proxy.lib.services.service_connection import ServiceConnectionPool
 
@@ -35,6 +36,10 @@ class ProxyDependencyInjector(ABC):
 
     @abstractmethod
     def get_meter(self) -> BaseProxyMeter:
+        pass
+
+    @abstractmethod
+    def get_quotas(self) -> BaseProxyQuotas:
         pass
 
     async def get_service_connection_pool(self) -> ServiceConnectionPool:
@@ -70,6 +75,12 @@ async def get_proxy_meter(
     injector: Annotated[ProxyDependencyInjector, Depends(get_injector)],
 ) -> BaseProxyMeter:
     return injector.get_meter()
+
+
+async def get_proxy_quotas(
+    injector: Annotated[ProxyDependencyInjector, Depends(get_injector)],
+) -> BaseProxyQuotas:
+    return injector.get_quotas()
 
 
 async def get_service_connection_pool(

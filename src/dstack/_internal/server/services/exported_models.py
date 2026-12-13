@@ -4,11 +4,12 @@ Application logic related to models that projects export to other projects.
 
 import uuid
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Optional
 
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload, load_only, raiseload
+from sqlalchemy.orm import aliased, joinedload, load_only, raiseload
 
 from dstack._internal.core.errors import ServerClientError
 from dstack._internal.core.models.common import EntityReference, validate_json_extra_ignore
@@ -19,10 +20,154 @@ from dstack._internal.server.models import (
     ExportedModelModel,
     ExportModel,
     GatewayModel,
+    ImportModel,
     ProjectModel,
     RunModel,
 )
 from dstack._internal.utils.common import is_gateway_domain_fixed
+
+
+@dataclass(frozen=True)
+class GatewayImportedModel:
+    """A model that a gateway serves to an importer project through an export."""
+
+    importer_project_id: Optional[uuid.UUID]
+    importer_project_name: Optional[str]
+    """`None`, like `importer_project_id`, for a model of a global export:
+    the gateway serves it to every project."""
+    export_id: uuid.UUID
+    exporter_project_name: str
+    name: str
+    """The model's name in the exporter project."""
+
+
+_EXPORT_ORDER = (ExportModel.is_global, ExportModel.created_at, ExportModel.id)
+"""The order in which exports apply to a project that imports a model with the same name
+through several of them: an export that names the project comes before a global one,
+and between two of the same kind, the older export."""
+
+
+async def get_gateway_imported_models(
+    session: AsyncSession, gateway_model: GatewayModel
+) -> list[GatewayImportedModel]:
+    """
+    Returns the imports that the replicas of the gateway should have: the models
+    that the running services on the gateway can serve to importer projects,
+    for each export of the service's project that holds the model.
+
+    An export that names its importer projects gives one import per importer project.
+    A global export gives one import per model, with no importer project,
+    whatever the number of projects.
+
+    A gateway keeps one import per project and model name, and one global import
+    per model name. If several exports give the same one, the oldest export stays.
+    If a project has both for a model name, the gateway applies the one from the export
+    that names the project, see `get_imported_model_export_ids`.
+
+    `gateway_model` needs `id` and `wildcard_domain` loaded.
+    """
+    res = await session.execute(
+        select(RunModel)
+        .where(RunModel.gateway_id == gateway_model.id, *get_running_service_filters())
+        .options(
+            load_only(RunModel.project_id, RunModel.service_spec),
+            raiseload(RunModel.jobs),
+        )
+    )
+    # (project ID, model name) of the services that can serve their models to importer projects
+    served_models: set[tuple[uuid.UUID, str]] = set()
+    for run_model in res.scalars().all():
+        model = get_service_model(run_model)
+        if model is not None and can_serve_importer_projects(model, gateway_model):
+            served_models.add((run_model.project_id, model.name))
+    if not served_models:
+        return []
+    exporter_project_alias = aliased(ProjectModel)
+    importer_project_alias = aliased(ProjectModel)
+    res = await session.execute(
+        select(
+            ExportModel.id,
+            ExportModel.project_id,
+            exporter_project_alias.name,
+            ExportedModelModel.name,
+            importer_project_alias.id,
+            importer_project_alias.name,
+        )
+        .join(ExportModel.project.of_type(exporter_project_alias))
+        .join(ExportModel.exported_models)
+        # The imports that a global export has for every project are not read,
+        # so that it gives one row per model, with no importer project.
+        .outerjoin(
+            ImportModel,
+            and_(ImportModel.export_id == ExportModel.id, ExportModel.is_global == False),
+        )
+        .outerjoin(ImportModel.project.of_type(importer_project_alias))
+        .where(
+            ExportModel.project_id.in_({project_id for project_id, _ in served_models}),
+            ExportedModelModel.name.in_({name for _, name in served_models}),
+            or_(ExportModel.is_global == True, importer_project_alias.deleted == False),
+        )
+        .order_by(*_EXPORT_ORDER)
+    )
+    # (importer project ID, model name) -> import
+    imports: dict[tuple[Optional[uuid.UUID], str], GatewayImportedModel] = {}
+    for (
+        export_id,
+        exporter_project_id,
+        exporter_project_name,
+        model_name,
+        importer_project_id,
+        importer_project_name,
+    ) in res.all():
+        if (exporter_project_id, model_name) not in served_models:
+            continue
+        # The rows start with the oldest export, whose import is the one to stay.
+        imports.setdefault(
+            (importer_project_id, model_name),
+            GatewayImportedModel(
+                importer_project_id=importer_project_id,
+                importer_project_name=importer_project_name,
+                export_id=export_id,
+                exporter_project_name=exporter_project_name,
+                name=model_name,
+            ),
+        )
+    return list(imports.values())
+
+
+async def get_imported_model_export_ids(
+    session: AsyncSession, project_id: uuid.UUID
+) -> dict[str, uuid.UUID]:
+    """
+    Returns, for each model name that the project imports, the ID of the first export
+    by `_EXPORT_ORDER` among the exports that the project imports the name through.
+    This is the order in which gateways apply the imports
+    that `get_gateway_imported_models` returns.
+
+    The project's own models are not looked at: if a gateway has the project's own model
+    with the same name, it serves that model instead of the imported one,
+    and an export is still returned for the name.
+
+    The running services are not looked at either: if two exporter projects export a model
+    with the same name to the project, the first of their exports by this order is returned,
+    also while only the other project's service runs, or their services run
+    on different gateways, and a gateway applies the other export.
+
+    dstack does not call this function. dstack Factory uses it to list the policies
+    of imported models.
+    """
+    res = await session.execute(
+        select(ExportedModelModel.name, ExportModel.id)
+        .join(ExportedModelModel.export)
+        .join(ExportModel.imports)
+        .where(ImportModel.project_id == project_id)
+        .order_by(*_EXPORT_ORDER)
+    )
+    export_ids: dict[str, uuid.UUID] = {}
+    for model_name, export_id in res.all():
+        # The rows start with the export that applies.
+        export_ids.setdefault(model_name, export_id)
+    return export_ids
 
 
 async def check_can_export_models(

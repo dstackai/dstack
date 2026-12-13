@@ -3,7 +3,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 
 import dstack._internal.proxy.gateway.services.registry as registry_services
-from dstack._internal.proxy.gateway.deps import get_gateway_proxy_repo, get_nginx
+from dstack._internal.proxy.gateway.deps import (
+    get_gateway_proxy_quotas,
+    get_gateway_proxy_repo,
+    get_nginx,
+)
 from dstack._internal.proxy.gateway.repo.repo import GatewayProxyRepo
 from dstack._internal.proxy.gateway.schemas.common import OkResponse
 from dstack._internal.proxy.gateway.schemas.registry import (
@@ -13,12 +17,14 @@ from dstack._internal.proxy.gateway.schemas.registry import (
     RegisterImportRequest,
     RegisterReplicaRequest,
     RegisterServiceRequest,
+    SetImportQuotasRequest,
     SetServiceIdRequest,
     UnregisterImportRequest,
     UpdateReplicaProxyJumpKeysRequest,
     UpdateReplicaProxyJumpKeysResponse,
 )
 from dstack._internal.proxy.gateway.services.nginx import Nginx
+from dstack._internal.proxy.gateway.services.quotas import GatewayProxyQuotas
 from dstack._internal.proxy.lib.deps import get_service_connection_pool
 from dstack._internal.proxy.lib.services.service_connection import ServiceConnectionPool
 
@@ -183,6 +189,15 @@ async def list_imports(
     )
 
 
+@router.post("/imports/quotas/set")
+async def set_import_quotas(
+    body: SetImportQuotasRequest,
+    quotas: Annotated[GatewayProxyQuotas, Depends(get_gateway_proxy_quotas)],
+) -> OkResponse:
+    quotas.set(body.quotas, body.owners_with_balance)
+    return OkResponse()
+
+
 @router.post("/{importer_project}/imports/register")
 async def register_import(
     importer_project: str,
@@ -207,6 +222,35 @@ async def unregister_import(
 ) -> OkResponse:
     await registry_services.unregister_import(
         importer_project=importer_project.lower(),
+        export_id=body.export_id,
+        name=body.name,
+        repo=repo,
+    )
+    return OkResponse()
+
+
+@router.post("/global-imports/register")
+async def register_global_import(
+    body: RegisterImportRequest,
+    repo: Annotated[GatewayProxyRepo, Depends(get_gateway_proxy_repo)],
+) -> OkResponse:
+    await registry_services.register_import(
+        importer_project=None,
+        export_id=body.export_id,
+        exporter_project=body.exporter_project.lower(),
+        name=body.name,
+        repo=repo,
+    )
+    return OkResponse()
+
+
+@router.post("/global-imports/unregister")
+async def unregister_global_import(
+    body: UnregisterImportRequest,
+    repo: Annotated[GatewayProxyRepo, Depends(get_gateway_proxy_repo)],
+) -> OkResponse:
+    await registry_services.unregister_import(
+        importer_project=None,
         export_id=body.export_id,
         name=body.name,
         repo=repo,

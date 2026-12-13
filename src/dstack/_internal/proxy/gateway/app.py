@@ -30,6 +30,7 @@ from dstack._internal.proxy.gateway.routers.state import router as state_router
 from dstack._internal.proxy.gateway.routers.stats import router as stats_router
 from dstack._internal.proxy.gateway.services.metering import FLUSH_INTERVAL, GatewayProxyMeter
 from dstack._internal.proxy.gateway.services.nginx import Nginx
+from dstack._internal.proxy.gateway.services.quotas import GatewayProxyQuotas
 from dstack._internal.proxy.gateway.services.registry import ACCESS_LOG_PATH, apply_all
 from dstack._internal.proxy.gateway.services.server_client import HTTPMultiClient
 from dstack._internal.proxy.gateway.services.stats import StatsCollector
@@ -85,6 +86,7 @@ def make_app(
     repo: Optional[GatewayProxyRepo] = None,
     nginx: Optional[Nginx] = None,
     meter: Optional[GatewayProxyMeter] = None,
+    quotas: Optional[GatewayProxyQuotas] = None,
 ) -> FastAPI:
     if repo is None:
         migrate_from_state_v1(
@@ -101,6 +103,7 @@ def make_app(
         nginx=nginx or Nginx(),
         stats_collector=StatsCollector(ACCESS_LOG_PATH),
         meter=meter or GatewayProxyMeter(METERING_DIR),
+        quotas=quotas or GatewayProxyQuotas(),
     )
 
     # TODO: add CORS only to openai routers once fastapi supports it.

@@ -22,7 +22,7 @@ Currently, [fleets](fleets.md), [gateways](gateways.md), and [models](services.m
 ??? info "Limitations"
     - [Container-based](backends.md#container-based) backends of the exporter project cannot be used for fleet importers' runs.
     - Runs that mount [network volumes](volumes.md#network-volumes) cannot use imported backend fleets.
-    - Models cannot be added to [global exports](#global-exports).
+    - Global status cannot be removed from a [global export](#global-exports) that has models.
     - Importer projects can access an exported model only if its service uses the `openai` model format (the default) and a [gateway](gateways.md) whose `domain` doesn't include `${{ run.project_name }}`.
     - If the importer project runs a model with the same name on the same gateway, the project's own model is used.
 
@@ -137,7 +137,7 @@ $ dstack export create global-export --gateway shared-gateway --global
 
 </div>
 
-Only promoting an export to global requires the global admin role. Regular project admins can add or remove resources, remove global status, or delete the export.
+Only promoting an export to global requires the global admin role. Regular project admins can add or remove resources, remove global status, or delete the export. Global status cannot be removed from an export while it exports models.
 
 ### Export models
 
@@ -155,6 +155,29 @@ $ dstack export create my-models --model Qwen/Qwen3.8-27B-FP8 --importer team-b
 </div>
 
 Models are exported by name, so an export stays in place when the model's service is stopped, replaced, or not started yet.
+
+To bill importer projects per token and limit their requests and tokens, set the model's prices and quotas with `dstack export policy set`. Until then, the model is free and has no quotas, so to offer a model to all projects, set them before making the export [global](#global-exports):
+
+<div class="termy">
+
+```shell
+$ dstack export create public-models --model Qwen/Qwen3.8-27B-FP8
+ NAME           FLEETS  GATEWAYS  MODELS                IMPORTERS
+ public-models  -       -         Qwen/Qwen3.8-27B-FP8  -
+
+$ dstack export policy set public-models --model Qwen/Qwen3.8-27B-FP8 \
+    --price-input 0.15 --price-cached-input 0.03 --price-output 0.45 \
+    --requests-per-minute 600
+ EXPORT         MODEL                 PRICES            QUOTAS
+ public-models  Qwen/Qwen3.8-27B-FP8  0.15, 0.03, 0.45  600 req/min
+
+$ dstack export update public-models --set-global
+ NAME           FLEETS  GATEWAYS  MODELS                IMPORTERS
+ public-models  -       -         Qwen/Qwen3.8-27B-FP8  *
+
+```
+
+</div>
 
 ## Access imported resources
 
