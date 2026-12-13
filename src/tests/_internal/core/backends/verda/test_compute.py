@@ -141,6 +141,42 @@ class TestGetVMImageId:
 
 
 class TestCreateInstance:
+    @pytest.mark.parametrize(
+        ("is_spot", "expected_os_volume"),
+        [
+            pytest.param(False, {"name": "OS volume", "size": 100}, id="on-demand"),
+            pytest.param(
+                True,
+                {"name": "OS volume", "size": 100, "on_spot_discontinue": "delete_permanently"},
+                id="spot",
+            ),
+        ],
+    )
+    def test_sets_os_volume_policy_for_spot_instances(self, is_spot, expected_os_volume):
+        compute = VerdaCompute.__new__(VerdaCompute)
+        compute.client = MagicMock()
+        compute.client.ssh_keys.create.return_value.id = "ssh-key-id"
+        compute.client.startup_scripts.create.return_value.id = "startup-script-id"
+        compute.client.instances.create.return_value = SimpleNamespace(
+            id="provider-instance-id", location="FIN-01"
+        )
+
+        instance_offer = _instance_offer()
+        instance_offer.instance.resources.spot = is_spot
+        instance_offer.instance.resources.disk.size_mib = 100 * 1024
+        instance_config = _instance_config(["ssh-rsa test"])
+
+        with patch(
+            "dstack._internal.core.backends.verda.compute.get_shim_commands",
+            return_value=["echo ready"],
+        ):
+            compute.create_instance(instance_offer, instance_config, None)
+
+        compute.client.instances.create.assert_called_once()
+        request = compute.client.instances.create.call_args.kwargs
+        assert request["is_spot"] is is_spot
+        assert request["os_volume"] == expected_os_volume
+
     def test_cleans_up_created_ssh_keys_if_later_ssh_key_create_fails(self):
         compute = VerdaCompute.__new__(VerdaCompute)
         compute.client = MagicMock()
