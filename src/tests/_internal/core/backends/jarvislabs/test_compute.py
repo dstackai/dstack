@@ -440,13 +440,39 @@ def test_create_instance_cleans_up_created_ssh_key_if_later_ssh_key_create_fails
     api_client.delete_ssh_key.assert_called_once_with("ssh-key-id-1")
 
 
-def test_update_provisioning_data_raises_provisioning_error_from_failed_capacity_status():
+def test_update_provisioning_data_raises_no_capacity_error_from_failed_capacity_status():
     compute, api_client = _compute_with_mocked_api_client()
     api_client.get_instance.return_value = None
     api_client.get_instance_status.return_value = {
         "status": "Failed",
-        "error": "L4 not available at this moment, please try again later",
+        "error": "RTX-PRO6000 not available at this moment, please try again later",
         "code": 404,
+    }
+    provisioning_data = JobProvisioningData(
+        backend=BackendType.JARVISLABS,
+        instance_type=_gpu_offer().instance,
+        instance_id="123",
+        region="india-chennai-01",
+        price=1.49,
+        username="ubuntu",
+        ssh_port=22,
+        dockerized=True,
+    )
+
+    with pytest.raises(NoCapacityError, match="not available"):
+        compute.update_provisioning_data(
+            provisioning_data,
+            project_ssh_public_key="ssh-rsa AAAA test",
+            project_ssh_private_key="private-key",
+        )
+
+
+def test_update_provisioning_data_raises_no_capacity_error_from_failed_instance_capacity():
+    compute, api_client = _compute_with_mocked_api_client()
+    api_client.get_instance.return_value = {
+        "machine_id": "123",
+        "status": "Failed",
+        "error": "Insufficient capacity in region",
     }
     provisioning_data = JobProvisioningData(
         backend=BackendType.JARVISLABS,
@@ -459,7 +485,7 @@ def test_update_provisioning_data_raises_provisioning_error_from_failed_capacity
         dockerized=True,
     )
 
-    with pytest.raises(ProvisioningError):
+    with pytest.raises(NoCapacityError, match="Insufficient capacity"):
         compute.update_provisioning_data(
             provisioning_data,
             project_ssh_public_key="ssh-rsa AAAA test",

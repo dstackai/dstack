@@ -18,9 +18,12 @@ from dstack._internal.core.backends.base.compute import (
     get_shim_commands,
 )
 from dstack._internal.core.backends.base.offers import get_catalog_offers
-from dstack._internal.core.backends.jarvislabs.api_client import JarvisLabsAPIClient
+from dstack._internal.core.backends.jarvislabs.api_client import (
+    JarvisLabsAPIClient,
+    looks_like_no_capacity,
+)
 from dstack._internal.core.backends.jarvislabs.models import JarvisLabsConfig
-from dstack._internal.core.errors import ProvisioningError
+from dstack._internal.core.errors import NoCapacityError, ProvisioningError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
 from dstack._internal.core.models.instances import (
@@ -271,7 +274,11 @@ def _format_failed_status(status: dict) -> str:
 
 
 def _raise_failed_status(status: dict) -> None:
-    raise ProvisioningError(_format_failed_status(status), status)
+    formatted = _format_failed_status(status)
+    message = status.get("error") or status.get("message")
+    if isinstance(message, str) and looks_like_no_capacity(message):
+        raise NoCapacityError(formatted)
+    raise ProvisioningError(formatted, status)
 
 
 def _get_internal_ip(instance: dict) -> Optional[str]:

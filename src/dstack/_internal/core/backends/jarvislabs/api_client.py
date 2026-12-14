@@ -230,7 +230,7 @@ class JarvisLabsAPIClient:
             raise BackendInvalidCredentialsError(fields=[["creds", "api_key"]])
         if response.status_code == 404:
             raise JarvisLabsNotFoundError(message)
-        if response.status_code in [400, 409] and _looks_like_no_capacity(message):
+        if response.status_code in [400, 409] and looks_like_no_capacity(message):
             raise NoCapacityError(message)
         raise BackendError(message)
 
@@ -271,7 +271,7 @@ def _raise_if_unsuccessful(resp: Any, message: str) -> None:
     if _is_successful(resp):
         return
     backend_message = _backend_message(resp)
-    if _looks_like_no_capacity(backend_message):
+    if looks_like_no_capacity(backend_message):
         raise NoCapacityError(backend_message)
     raise BackendError(f"{message}: {backend_message}")
 
@@ -318,7 +318,7 @@ def _backend_message(resp: Any) -> str:
     return str(resp)
 
 
-def _looks_like_no_capacity(message: str) -> bool:
+def looks_like_no_capacity(message: str) -> bool:
     message = message.lower()
     return "capacity" in message or "available" in message or "stock" in message
 
