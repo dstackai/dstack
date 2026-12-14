@@ -245,7 +245,7 @@ class BaseRunConfigurator(
                 with MultiItemStatus(_get_apply_status(run), console=console) as live:
                     ready_wait_attempt = 0
                     while not _is_ready_to_attach(run):
-                        table = get_runs_table([run])
+                        table = get_runs_table([run], verbose=command_args.verbose)
                         live.update(
                             table,
                             *_get_apply_wait_renderables(run),
@@ -258,7 +258,7 @@ class BaseRunConfigurator(
                 console.print(
                     get_runs_table(
                         [run],
-                        verbose=run.status == RunStatus.FAILED,
+                        verbose=command_args.verbose or run.status == RunStatus.FAILED,
                         format_date=local_time,
                     )
                 )
