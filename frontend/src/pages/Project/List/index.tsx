@@ -148,7 +148,6 @@ export const ProjectList: React.FC = () => {
                         filteringText={filteringText}
                         onChange={({ detail }) => setFilteringText(detail.filteringText)}
                         onDelayedChange={() => setNamePattern(filteringText)}
-                        disabled={isLoading}
                         filteringPlaceholder={t('projects.search_placeholder') || ''}
                     />
                 }

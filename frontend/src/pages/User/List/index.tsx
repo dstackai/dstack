@@ -171,7 +171,6 @@ export const UserList: React.FC = () => {
                         onChange={({ detail }) => setFilteringText(detail.filteringText)}
                         onDelayedChange={() => setNamePattern(filteringText)}
                         filteringPlaceholder={t('users.search_placeholder')}
-                        disabled={isLoading}
                     />
                 }
                 footer={<Loader show={isLoadingMore} padding={{ vertical: 'm' }} />}
