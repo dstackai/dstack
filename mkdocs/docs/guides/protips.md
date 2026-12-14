@@ -22,8 +22,12 @@ $ npx skills add dstackai/dstack
 
 ## Fleets
 
-By default, `dstack` picks a suitable fleet for the run. To use a specific fleet, pass `--fleet` to `dstack apply`,
-or set [`fleets`](../reference/dstack.yml/dev-environment.md#_fleets) in the run configuration.
+When submitting a run, specify fleets explicitly using [`fleets`](../reference/dstack.yml/dev-environment.md#_fleets)
+in the configuration or `--fleet` in `dstack apply`. Include only fleets you are considering
+for the run. Listing all fleets, fleets unlikely to be used, or fleets with overlapping
+configurations is not recommended.
+
+Use `--fleet` when you don't want to hardcode fleet names in the configuration:
 
 <div class="termy">
 
@@ -32,6 +36,8 @@ $ dstack apply -f .dstack.yml --fleet my-fleet
 ```
 
 </div>
+
+Repeat `--fleet` to specify more than one fleet.
 
 > To see the offers available through a fleet, use `dstack offer --fleet my-fleet`.
 
@@ -533,8 +539,8 @@ The GPU vendor is indicated by one of the following case-insensitive values:
 
 ## Offers
 
-If you're not sure which offers (hardware configurations) are available with the configured backends, use the
-[`dstack offer`](../reference/cli/dstack/offer.md#list-gpu-offers) command.
+Before creating a backend fleet, use [`dstack offer`](../reference/cli/dstack/offer.md#list-gpu-offers)
+without `--fleet` to explore matching offers (hardware configurations) from configured backends:
 
 <div class="termy">
 
@@ -560,11 +566,21 @@ Getting offers...
 
 </div>
 
-By default, `dstack offer` ignores fleet configurations and shows all available offers that match the request.
-To inspect offers available through a specific fleet, pass `--fleet NAME`.
+To inspect offers available through existing fleets, pass `--fleet`:
+
+<div class="termy">
+
+```shell
+$ dstack offer --gpu H100 --fleet my-fleet
+```
+
+</div>
+
+Repeat `--fleet` to include multiple fleets.
 
 ??? info "Grouping offers"
     Use `--group-by` to aggregate offers. Accepted values: `gpu`, `backend`, `region`, and `count`.
+    Add `--fleet NAME` to group offers available through a selected fleet.
 
     <div class="termy">
 

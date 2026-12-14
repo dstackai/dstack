@@ -46,6 +46,8 @@ submits and exits.
 - Invent CLI flags not documented here or shown in `--help`
 - Guess YAML property names - verify in configuration reference links
 - Run `dstack apply` for runs without `-d` in automated contexts (blocks indefinitely)
+- Submit a run without explicitly specifying fleets via `fleets` in the configuration or `--fleet` in `dstack apply`
+- Specify all available fleets or include fleets unlikely to be used by the run
 - Retry failed commands without addressing the underlying error
 - Summarize or reformat tabular CLI output - show it as-is
 - Use `echo "y" |` when `-y` flag is available
@@ -170,6 +172,7 @@ Unless you use **Multi-node tasks** (see `### 2. Tasks`) or **Multi-replica serv
 
 **Best practices:**
 - Prefer giving configurations a `name` property for easier management
+- When submitting a run, specify fleets explicitly using `fleets` in the configuration or `--fleet` in `dstack apply`. Use `--fleet` when you don't want to hardcode fleet names in the configuration. Include only fleets being considered for the run. Avoid specifying fleets with overlapping configurations for the same run.
 - When configurations need credentials (API keys, tokens), list only env var names in the `env` section (e.g., `- HF_TOKEN`), not values. Recommend storing actual values in a `.envrc` file alongside the configuration, applied via `source .envrc && dstack apply`.
 - `python` and `image` are mutually exclusive in run configurations. If `image` is set, do not set `python`.
 - `commands` items are joined into one shell line with ` && `, so keep multi-line shell such as heredocs inside a single item (a `|` block). A heredoc that ends an item swallows every item after it, and the run exits 0 without running them. The same applies to a trailing `# comment` in an item, which comments out the rest of the line.
@@ -197,6 +200,7 @@ Use `files` and `repos` only when the user intends to use local/repo files insid
 ```yaml
 type: dev-environment
 name: cursor
+fleets: [my-fleet]
 
 python: "3.12"
 ide: vscode
@@ -215,6 +219,7 @@ resources:
 ```yaml
 type: task
 name: train
+fleets: [my-fleet]
 
 python: "3.12"
 env:
@@ -243,6 +248,7 @@ resources:
 ```yaml
 type: service
 name: llama31
+fleets: [my-fleet]
 
 python: "3.12"
 env:
@@ -486,10 +492,10 @@ dstack stop my-run-name --abort
 ### List offers
 
 Offers represent available instance configurations that match resource
-requirements. If `--fleet` is omitted, `dstack offer` checks all configured
-backends. Listing offers does not create capacity; submitting a run still
-requires at least one fleet that can provision or reuse matching instances.
-Use `--fleet` to inspect offers available through specific fleets.
+requirements. Use `dstack offer` in two main cases:
+
+**Exploring offers before creating a backend fleet:** omit `--fleet` to explore matching offers
+from configured backends and help decide how to configure the fleet.
 
 ```bash
 # Filter by specific backend
@@ -503,15 +509,20 @@ dstack offer --gpu 24GB..80GB
 
 # Combine filters
 dstack offer --backend aws --gpu A100:80GB
+```
 
-# Limit to a specific fleet
-dstack offer --fleet my-fleet
+**Inspecting offers in existing fleets:** use `--fleet` to inspect offers available through
+specific fleets, for example when deciding which fleets to use for a run.
+
+```bash
+# Inspect offers in a fleet with the run's GPU requirements
+dstack offer --fleet my-fleet --gpu A100
 
 # Combine offers from multiple fleets
 dstack offer --fleet my-fleet --fleet other-fleet
 
 # JSON output (for troubleshooting/scripting)
-dstack offer --json
+dstack offer --fleet my-fleet --json
 ```
 
 With one `--fleet`, `dstack offer` shows offers available through that fleet. With multiple `--fleet`, it combines offers available through the selected fleets. Identical backend offers are shown once, while matching existing instances stay separate.
@@ -532,7 +543,7 @@ When diagnosing issues with dstack workloads or infrastructure:
    dstack fleet get my-fleet --json
    dstack run get my-run --json
    dstack ps -n 10 --json
-   dstack offer --json
+   dstack offer --fleet my-fleet --json
    ```
 
 2. **Check verbose run status:**
@@ -551,7 +562,7 @@ When diagnosing issues with dstack workloads or infrastructure:
    ```
 
 Common issues:
-- **No offers:** Check `dstack offer`; if submitting a run, ensure at least one fleet can provision or reuse matching instances
+- **No offers:** For a run, check `dstack offer --fleet <fleet>` with the run's resource filters
 - **No fleet:** Ensure at least one fleet is created
 - **Configuration errors:** Validate YAML syntax; check `dstack apply` output for specific errors
 - **Provisioning timeouts:** Inspect the run with `dstack run get <run-name> --json`; consider spot vs on-demand

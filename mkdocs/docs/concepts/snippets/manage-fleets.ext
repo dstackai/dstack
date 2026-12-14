@@ -1,3 +1,30 @@
+### Fleets
+
+When submitting a run, specify fleets explicitly using [`fleets`](../reference/dstack.yml/dev-environment.md#_fleets)
+in the configuration or `--fleet` in `dstack apply`. Include only fleets you are considering
+for the run. Listing all fleets, fleets unlikely to be used, or fleets with overlapping
+configurations is not recommended.
+
+<div editor-title=".dstack.yml">
+
+```yaml
+fleets: [my-fleet]
+```
+
+</div>
+
+Use `--fleet` when you don't want to hardcode fleet names in the configuration:
+
+<div class="termy">
+
+```shell
+$ dstack apply -f .dstack.yml --fleet my-fleet
+```
+
+</div>
+
+Repeat `--fleet` to specify more than one fleet.
+
 ### Instances
 
 Use `instances` to restrict a run to particular existing fleet instances. You can specify

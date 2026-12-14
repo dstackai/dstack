@@ -63,11 +63,11 @@ Before you submit runs, you have to create [fleets](concepts/fleets.md).
 === "SSH fleet"
     If you have a group of on-prem servers accessible via SSH, you can create an SSH fleet as follows:
 
-    <div editor-title="fleets.dstack.yml"> 
+    <div editor-title="fleet.dstack.yml">
     
     ```yaml
     type: fleet
-    name: my-fleet
+    name: default
 
     ssh_config:
       user: ubuntu
@@ -89,9 +89,9 @@ Before you submit runs, you have to create [fleets](concepts/fleets.md).
     Provisioning...
     ---> 100%
 
-      FLEET     INSTANCE  GPU             PRICE  STATUS  CREATED 
-      my-fleet  0         L4:24GB (spot)  $0     idle    3 mins ago      
-                1         L4:24GB (spot)  $0     idle    3 mins ago    
+      FLEET     INSTANCE  GPU             PRICE  STATUS  CREATED
+      default   0         L4:24GB (spot)  $0     idle    3 mins ago
+                1         L4:24GB (spot)  $0     idle    3 mins ago
     ```
 
     </div>
@@ -114,6 +114,7 @@ Before you submit runs, you have to create [fleets](concepts/fleets.md).
     ```yaml
     type: dev-environment
     name: vscode
+    fleets: [default]
     
     # If `image` is not specified, dstack uses its default image
     python: "3.11"
@@ -127,6 +128,12 @@ Before you submit runs, you have to create [fleets](concepts/fleets.md).
     ```
 
     </div>
+
+    > When submitting a run, specify fleets explicitly using [`fleets`](concepts/dev-environments.md#fleets)
+    > in the configuration or `--fleet` in `dstack apply`. Use `--fleet` when you don't want to hardcode
+    > fleet names in the configuration. Include only fleets you are considering
+    > for the run. Listing all fleets, fleets unlikely to be used, or fleets with overlapping
+    > configurations is not recommended.
 
     Apply the configuration via `dstack apply`:
 
@@ -163,6 +170,7 @@ Before you submit runs, you have to create [fleets](concepts/fleets.md).
     ```yaml
     type: task
     name: streamlit
+    fleets: [default]
     
     # If `image` is not specified, dstack uses its default image
     python: "3.11"
@@ -182,6 +190,12 @@ Before you submit runs, you have to create [fleets](concepts/fleets.md).
     ```
 
     </div>
+
+    > When submitting a run, specify fleets explicitly using [`fleets`](concepts/tasks.md#fleets)
+    > in the configuration or `--fleet` in `dstack apply`. Use `--fleet` when you don't want to hardcode
+    > fleet names in the configuration. Include only fleets you are considering
+    > for the run. Listing all fleets, fleets unlikely to be used, or fleets with overlapping
+    > configurations is not recommended.
 
     By default, tasks run on a single instance. To run a multi-node task, specify
     [`nodes`](concepts/tasks.md#nodes) or define multiple [node groups](concepts/tasks.md#node-groups), and `dstack` will run it on a cluster.
@@ -222,6 +236,7 @@ Before you submit runs, you have to create [fleets](concepts/fleets.md).
     ```yaml
     type: service
     name: qwen36-service
+    fleets: [default]
 
     image: lmsysorg/sglang:v0.5.10.post1
 
@@ -244,6 +259,12 @@ Before you submit runs, you have to create [fleets](concepts/fleets.md).
     ```
 
     </div>
+
+    > When submitting a run, specify fleets explicitly using [`fleets`](concepts/services.md#fleets)
+    > in the configuration or `--fleet` in `dstack apply`. Use `--fleet` when you don't want to hardcode
+    > fleet names in the configuration. Include only fleets you are considering
+    > for the run. Listing all fleets, fleets unlikely to be used, or fleets with overlapping
+    > configurations is not recommended.
 
     By default, a service runs a single replica. To run multiple replicas, specify
     [`replicas`](concepts/services.md#replicas) or define multiple [replica groups](concepts/services.md#replica-groups), and `dstack` will run them behind a single endpoint.
