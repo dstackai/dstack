@@ -32,7 +32,12 @@ from dstack._internal.core.models.instances import (
     InstanceType,
     Resources,
 )
-from dstack._internal.core.models.profiles import FleetReferenceOrShorthand, Profile, Schedule
+from dstack._internal.core.models.profiles import (
+    FleetReferenceOrShorthand,
+    InstanceNameSelector,
+    Profile,
+    Schedule,
+)
 from dstack._internal.core.models.resources import GPUSpec, Range, ResourcesSpec
 from dstack._internal.core.models.runs import (
     ApplyRunPlanInput,
@@ -1619,6 +1624,66 @@ class TestGetRunPlan:
             headers=get_auth_headers(user.token),
         )
         assert response.status_code == 403
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @pytest.mark.parametrize(
+        ("for_offers_only", "profile", "expected_error"),
+        [
+            pytest.param(
+                False, Profile(name="default"), "Fleets must be specified", id="no-fleets"
+            ),
+            pytest.param(True, Profile(name="default"), None, id="no-fleets-offers-only"),
+            pytest.param(False, Profile(name="default", fleets=["fleet-1"]), None, id="fleets"),
+            pytest.param(
+                False,
+                Profile(name="default", instances=[InstanceNameSelector(name="instance-1")]),
+                None,
+                id="instances",
+            ),
+            pytest.param(
+                False,
+                Profile(name="default", fleets=["fleet-1", "fleet-2"]),
+                "The maximum is 1",
+                id="too-many-fleets",
+            ),
+            pytest.param(
+                True,
+                Profile(name="default", fleets=["fleet-1", "fleet-2"]),
+                "The maximum is 1",
+                id="too-many-fleets-offers-only",
+            ),
+        ],
+    )
+    async def test_run_fleets_limit(
+        self,
+        test_db,
+        session: AsyncSession,
+        client: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+        for_offers_only: bool,
+        profile: Profile,
+        expected_error: Optional[str],
+    ):
+        monkeypatch.setattr("dstack._internal.server.settings.SERVER_RUN_FLEETS_LIMIT", 1)
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        repo = await create_repo(session=session, project_id=project.id)
+        run_spec = get_run_spec(repo_id=repo.name, profile=profile)
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backends",
+            mock_lease([]),
+        ):
+            response = await client.post(
+                f"/api/project/{project.name}/runs/get_plan",
+                headers=get_auth_headers(user.token),
+                json={"run_spec": run_spec.model_dump(), "for_offers_only": for_offers_only},
+            )
+        if expected_error is None:
+            assert response.status_code == 200, response.json()
+        else:
+            assert response.status_code == 400
+            assert expected_error in response.json()["detail"][0]["msg"]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
@@ -3568,6 +3633,51 @@ class TestApplyPlan:
             )
         assert response.status_code == 400
         assert "forbids" in response.json()["detail"][0]["msg"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @pytest.mark.parametrize(
+        ("fleets", "expected_error"),
+        [
+            pytest.param(None, "Fleets must be specified", id="no-fleets"),
+            pytest.param(["fleet-1", "fleet-2"], "The maximum is 1", id="too-many-fleets"),
+            pytest.param(["fleet-1"], None, id="fleets"),
+        ],
+    )
+    async def test_run_fleets_limit(
+        self,
+        test_db,
+        session: AsyncSession,
+        client: AsyncClient,
+        monkeypatch: pytest.MonkeyPatch,
+        fleets: Optional[list[str]],
+        expected_error: Optional[str],
+    ):
+        monkeypatch.setattr("dstack._internal.server.settings.SERVER_RUN_FLEETS_LIMIT", 1)
+        user = await create_user(session=session, global_role=GlobalRole.USER)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.USER
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        run_spec = get_run_spec(repo_id=repo.name, profile=Profile(name="default", fleets=fleets))
+        response = await client.post(
+            f"/api/project/{project.name}/runs/apply",
+            headers=get_auth_headers(user.token),
+            json={
+                "plan": {"run_spec": run_spec.model_dump(), "current_resource": None},
+                "force": False,
+            },
+        )
+        res = await session.execute(select(RunModel))
+        runs = res.scalars().all()
+        if expected_error is None:
+            assert response.status_code == 200, response.json()
+            assert len(runs) == 1
+        else:
+            assert response.status_code == 400
+            assert expected_error in response.json()["detail"][0]["msg"]
+            assert len(runs) == 0
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
