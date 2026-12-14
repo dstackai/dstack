@@ -35,6 +35,10 @@ from dstack._internal.core.backends.dstack.models import (
     DstackBackendConfig,
     DstackBaseBackendConfig,
 )
+from dstack._internal.core.backends.everxcloud.models import (
+    EverXCloudBackendConfig,
+    EverXCloudBackendConfigWithCreds,
+)
 from dstack._internal.core.backends.gcp.models import (
     GCPBackendConfig,
     GCPBackendConfigWithCreds,
@@ -116,6 +120,7 @@ AnyBackendConfigWithoutCreds = Union[
     CudoBackendConfig,
     DaytonaBackendConfig,
     BaseDigitalOceanBackendConfig,
+    EverXCloudBackendConfig,
     GCPBackendConfig,
     HotAisleBackendConfig,
     JarvisLabsBackendConfig,
@@ -148,6 +153,7 @@ AnyBackendConfigWithCreds = Union[
     VerdaBackendConfigWithCreds,
     DaytonaBackendConfigWithCreds,
     BaseDigitalOceanBackendConfigWithCreds,
+    EverXCloudBackendConfigWithCreds,
     GCPBackendConfigWithCreds,
     HotAisleBackendConfigWithCreds,
     JarvisLabsBackendConfigWithCreds,
@@ -195,6 +201,7 @@ AnyBackendFileConfigWithCreds = Union[
     VerdaBackendConfigWithCreds,
     DaytonaBackendConfigWithCreds,
     BaseDigitalOceanBackendConfigWithCreds,
+    EverXCloudBackendConfigWithCreds,
     GCPBackendFileConfigWithCreds,
     HotAisleBackendFileConfigWithCreds,
     JarvisLabsBackendFileConfigWithCreds,
