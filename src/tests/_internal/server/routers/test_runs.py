@@ -32,7 +32,12 @@ from dstack._internal.core.models.instances import (
     InstanceType,
     Resources,
 )
-from dstack._internal.core.models.profiles import FleetReferenceOrShorthand, Profile, Schedule
+from dstack._internal.core.models.profiles import (
+    FleetReferenceOrShorthand,
+    InstanceNameSelector,
+    Profile,
+    Schedule,
+)
 from dstack._internal.core.models.resources import GPUSpec, Range, ResourcesSpec
 from dstack._internal.core.models.runs import (
     ApplyRunPlanInput,
@@ -1631,7 +1636,10 @@ class TestGetRunPlan:
             pytest.param(True, Profile(name="default"), None, id="no-fleets-offers-only"),
             pytest.param(False, Profile(name="default", fleets=["fleet-1"]), None, id="fleets"),
             pytest.param(
-                False, Profile(name="default", instances=["instance-1"]), None, id="instances"
+                False,
+                Profile(name="default", instances=[InstanceNameSelector(name="instance-1")]),
+                None,
+                id="instances",
             ),
             pytest.param(
                 False,
