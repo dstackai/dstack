@@ -69,7 +69,7 @@ class ApplyCommand(APIBaseCommand):
         self._parser.add_argument(
             "-v",
             "--verbose",
-            help="Show all plan properties including those with default values",
+            help="Show more information",
             action="store_true",
         )
 
