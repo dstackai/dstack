@@ -542,10 +542,6 @@ the trial. Set the service `model` name to the client-facing model name from
 `dstack`'s default readiness probe — an independent check that the model can
 serve requests. If the service never passes the probe, treat that as a real
 failure of the configuration, not something to work around by removing `model`.
-Make sure the model reports cached tokens in `usage`
-(`prompt_tokens_details.cached_tokens`), e.g. by passing
-`--enable-cache-report` to SGLang or `--enable-prompt-tokens-details` to vLLM:
-`dstack` gateways meter them.
 
 Record every attempt in its own directory `service/<k>/`, where `<k>` is
 the attempt number: attempts are numbered from 1 in the order they are
