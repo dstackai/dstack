@@ -272,27 +272,6 @@ to configure [backends](../../concepts/backends.md) and other [server-level sett
         type:
             required: true
 
-<!--
-
-##### `projects[n].backends[type=tensordock]` { #tensordock data-toc-label="tensordock" }
-
-#SCHEMA# dstack._internal.core.backends.tensordock.models.TensorDockBackendConfigWithCreds
-    overrides:
-        show_root_heading: false
-        type:
-            required: true
-        item_id_prefix: tensordock-
-
-###### `projects[n].backends[type=tensordock].creds` { #tensordock-creds data-toc-label="creds" }
-
-#SCHEMA# dstack._internal.core.backends.tensordock.models.TensorDockAPIKeyCreds
-    overrides:
-        show_root_heading: false
-        type:
-            required: true
-
--->
-
 ##### `projects[n].backends[type=oci]` { #oci data-toc-label="oci" }
 
 #SCHEMA# dstack._internal.core.backends.oci.models.OCIBackendConfigWithCreds

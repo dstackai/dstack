@@ -48,15 +48,14 @@ interrup the `dstack apply` or `dstack attach` command.
 If you go offline without manually stopping anything, `dstack` will
 automatically detect inactivity and shut down the environment within approximately three minutes.
 
-If you’ve configured `inactivity_duration`, you can check how long a dev environment environment has been inactive using:
+If you’ve configured `inactivity_duration`, you can check how long a dev environment has been inactive using:
 
 <div class="termy">
 
 ```shell
 $ dstack ps --verbose
- NAME    BACKEND  RESOURCES       PRICE    STATUS                 SUBMITTED
- vscode  cudo     2xCPU, 8GB,     $0.0286  running                8 mins ago
-                  100.0GB (disk)           (inactive for 2m 34s)
+ ...  STATUS
+ ...  running (inactive for 2m 34s)
 ```
 
 </div>

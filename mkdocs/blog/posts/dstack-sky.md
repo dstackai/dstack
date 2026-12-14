@@ -54,14 +54,12 @@ Now, you can use `dstack`'s CLI or API – just like you would with your own clo
 <div class="termy">
 
 ```shell
-$ dstack run . -b tensordock -b vastai
+$ dstack run . -b vastai
 
  #  BACKEND     REGION  RESOURCES                    SPOT  PRICE 
  1  vastai      canada  16xCPU/64GB/1xRTX4090/1TB    no    $0.35
  2  vastai      canada  16xCPU/64GB/1xRTX4090/400GB  no    $0.34
- 3  tensordock  us      8xCPU/48GB/1xRTX4090/480GB   no    $0.74
     ...
- Shown 3 of 50 offers, $0.7424 max
 
 Continue? [y/n]:
 ```

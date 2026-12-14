@@ -17,6 +17,7 @@ from mkdocs.structure.files import File
 from pydantic import BaseModel, RootModel
 from pydantic_core import PydanticUndefined
 
+from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.resources import Range
 
 FILE_PATTERN = "docs/reference/**.md"
@@ -153,6 +154,9 @@ def get_friendly_type(annotation: Any) -> str:
         # Enum — list values
         if issubclass(annotation, Enum):
             values = [e.value for e in annotation]
+            if annotation is BackendType:
+                # Compatibility identifiers are not supported configuration choices.
+                values = [v for v in values if v not in ("cudo", "tensordock")]
             return " | ".join(f'"{v}"' for v in values)
 
         # Range — depends on inner type parameter

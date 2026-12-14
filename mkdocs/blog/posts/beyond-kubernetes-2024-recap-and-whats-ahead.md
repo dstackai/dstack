@@ -23,7 +23,6 @@ sharing our vision of simplifying AI infrastructure orchestration with a lightwe
 
 This year, we’re excited to welcome our first partners: [Lambda](https://lambdalabs.com/), 
 [Runpod](https://www.runpod.io/), 
-[CUDO Compute](https://www.cudocompute.com/), 
 and [Hot Aisle](https://hotaisle.xyz/).
 
 We’d also like to thank [Oracle ](https://www.oracle.com/cloud/) 
