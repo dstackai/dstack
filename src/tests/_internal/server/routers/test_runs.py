@@ -1625,7 +1625,9 @@ class TestGetRunPlan:
     @pytest.mark.parametrize(
         ("for_offers_only", "profile", "expected_error"),
         [
-            pytest.param(False, Profile(name="default"), "must specify fleets", id="no-fleets"),
+            pytest.param(
+                False, Profile(name="default"), "Fleets must be specified", id="no-fleets"
+            ),
             pytest.param(True, Profile(name="default"), None, id="no-fleets-offers-only"),
             pytest.param(False, Profile(name="default", fleets=["fleet-1"]), None, id="fleets"),
             pytest.param(
@@ -3629,7 +3631,7 @@ class TestApplyPlan:
     @pytest.mark.parametrize(
         ("fleets", "expected_error"),
         [
-            pytest.param(None, "must specify fleets", id="no-fleets"),
+            pytest.param(None, "Fleets must be specified", id="no-fleets"),
             pytest.param(["fleet-1", "fleet-2"], "The maximum is 1", id="too-many-fleets"),
             pytest.param(["fleet-1"], None, id="fleets"),
         ],

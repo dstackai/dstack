@@ -181,12 +181,12 @@ def validate_run_spec_fleets(run_spec: RunSpec, require_fleets: bool) -> None:
     if profile.fleets is None:
         if require_fleets and profile.instances is None:
             raise ServerClientError(
-                "The run must specify fleets: set `fleets` in the configuration or pass `--fleet`"
+                "Fleets must be specified: set `fleets` in the configuration or pass `--fleet`"
             )
         return
     if len(profile.fleets) > limit:
         raise ServerClientError(
-            f"The run specifies {len(profile.fleets)} fleets. The maximum is {limit}"
+            f"Too many fleets specified ({len(profile.fleets)}). The maximum is {limit}"
         )
 
 
