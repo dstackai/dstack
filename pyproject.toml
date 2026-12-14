@@ -145,6 +145,9 @@ filterwarnings = [
     # Fail on any use of a pydantic v1 shim (`.dict()`, `parse_obj_as`, class-based `Config`, ...)
     # so they cannot creep back after the v2 migration.
     "error::pydantic.PydanticDeprecatedSince20",
+    # opentelemetry-instrumentation-logging<=0.67b1 imports the deprecated `opentelemetry._logs`.
+    # Drop when it migrates; dstack's own imports already prefer the new modules.
+    'ignore:The opentelemetry\._logs module is deprecated:DeprecationWarning:opentelemetry\.instrumentation',
 ]
 
 [tool.tox]
