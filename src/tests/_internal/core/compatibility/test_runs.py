@@ -1,3 +1,5 @@
+import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
 import pytest
@@ -6,14 +8,15 @@ from dstack._internal.core.backends.vastai.profile_options import VastAIProfileO
 from dstack._internal.core.compatibility.runs import (
     get_get_plan_excludes,
     get_job_spec_excludes,
+    get_job_submission_excludes,
     get_run_spec_excludes,
 )
 from dstack._internal.core.models.configurations import TaskConfiguration
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.resources import ResourcesSpec
-from dstack._internal.core.models.runs import JobSpec, Requirements
+from dstack._internal.core.models.runs import JobSpec, JobStatus, JobSubmission, Requirements
 from dstack._internal.server.schemas.runs import GetRunPlanRequest
-from dstack._internal.server.testing.common import get_run_spec
+from dstack._internal.server.testing.common import get_job_runtime_data, get_run_spec
 
 
 class TestGetGetPlanExcludes:
@@ -77,3 +80,27 @@ class TestGetJobSpecExcludes:
             assert "min_inet_down" not in options
         else:
             assert options["min_inet_down"] == min_inet_down
+
+
+class TestGetJobSubmissionExcludes:
+    @pytest.mark.parametrize("blocks", [None, 2])
+    def test_omits_unset_job_blocks(self, blocks: Optional[int]):
+        total_blocks = None if blocks is None else 4
+        submission = JobSubmission(
+            id=uuid.uuid4(),
+            submission_num=0,
+            submitted_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            last_processed_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            status=JobStatus.RUNNING,
+            job_runtime_data=get_job_runtime_data(blocks=blocks, total_blocks=total_blocks),
+        )
+
+        body = submission.model_dump(exclude=get_job_submission_excludes([submission]))
+
+        runtime_data = body["job_runtime_data"]
+        if blocks is None:
+            assert "blocks" not in runtime_data
+            assert "total_blocks" not in runtime_data
+        else:
+            assert runtime_data["blocks"] == 2
+            assert runtime_data["total_blocks"] == 4

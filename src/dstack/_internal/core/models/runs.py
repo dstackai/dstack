@@ -318,6 +318,16 @@ class JobSpec(CoreModel):
 
 
 class JobProvisioningData(CoreModel):
+    """
+    Describes the instance: a VM or a host, or the job's container on container-based backends.
+    The instance stores it, and each job on the instance stores a copy.
+
+    If the instance is shared (see `JobRuntimeData.blocks`), `instance_type` in the job's copy is
+    the job's share of the instance. All other fields, including `price`, describe the whole
+    instance. Jobs assigned by older servers have the whole instance's `instance_type`, so read
+    the job's instance type with `get_job_instance_type()`.
+    """
+
     backend: BackendType
     base_backend: Optional[BackendType] = None
     """`base_backend` may be set when a backend provisions an instance in another backend and wants
@@ -368,7 +378,7 @@ class JobProvisioningData(CoreModel):
 class JobRuntimeData(CoreModel):
     """
     Holds various information only available after the job is submitted, such as:
-        * offer (depends on the instance)
+        * blocks of the instance occupied by the job
         * volumes used by the job
         * resource constraints for container (depend on the instance)
         * port mapping (reported by the shim only after the container is started)
@@ -392,7 +402,19 @@ class JobRuntimeData(CoreModel):
     volume_names: Optional[list[str]] = None
     """`volume_names` stores the list of volumes used by the job. It is `None` for backward compatibility."""
     offer: Optional[InstanceOfferWithAvailability] = None
-    """`offer` stores the virtual shared offer. It is `None` for backward compatibility."""
+    """`offer` stores the offer the job was assigned, the job's share of the instance if the
+    instance is shared. It is not updated after provisioning, so it may differ from what the job
+    got. It is written only for older servers and clients; read `blocks`, `total_blocks`, and the
+    job's `JobProvisioningData` instead. It is `None` for backward compatibility.
+    """
+    blocks: Optional[int] = None
+    """`blocks` stores the number of the instance's blocks the job occupies. It is `None` if the job
+    was assigned by an older server; read it with `get_job_blocks()`.
+    """
+    total_blocks: Optional[int] = None
+    """`total_blocks` stores the number of blocks the instance is split into. It is `None` if the
+    job was assigned by an older server; read it with `get_job_blocks()`.
+    """
     working_dir: Optional[str] = None
     """`working_dir` stores the resolved working directory reported by the runner.
     `None` if the runner has not reported it yet or if it is an old runner.
@@ -768,6 +790,39 @@ def get_policy_map(spot_policy: Optional[SpotPolicy], default: SpotPolicy) -> Op
         SpotPolicy.ONDEMAND: False,
     }
     return policy_map[spot_policy]
+
+
+def get_job_blocks(job_runtime_data: Optional[JobRuntimeData]) -> tuple[int, int]:
+    """
+    Returns the number of the instance's blocks the job occupies and the number of blocks
+    the instance is split into. Both are `1` if the instance is not shared.
+    """
+    if job_runtime_data is None:
+        return 1, 1
+    if job_runtime_data.blocks is not None and job_runtime_data.total_blocks is not None:
+        return job_runtime_data.blocks, job_runtime_data.total_blocks
+    # Assigned by an older server
+    if job_runtime_data.offer is not None:
+        return job_runtime_data.offer.blocks, job_runtime_data.offer.total_blocks
+    return 1, 1
+
+
+def get_job_instance_type(
+    job_provisioning_data: JobProvisioningData, job_runtime_data: Optional[JobRuntimeData]
+) -> InstanceType:
+    """
+    Returns the job's instance type, the job's share of the instance if the instance is shared.
+    """
+    if (
+        job_runtime_data is not None
+        and job_runtime_data.blocks is None
+        and job_runtime_data.offer is not None
+        and job_runtime_data.offer.total_blocks > 1
+    ):
+        # Older servers copied the whole instance type to the job's provisioning data,
+        # and only `offer` has the job's share.
+        return job_runtime_data.offer.instance
+    return job_provisioning_data.instance_type
 
 
 def get_service_port(job_spec: JobSpec, configuration: ServiceConfiguration) -> int:
