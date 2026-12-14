@@ -54,6 +54,8 @@ export const API = {
         INFO: (username: string) => `${API.USER_BILLING.BASE(username)}/info`,
         CHECKOUT_SESSION: (username: string) => `${API.USER_BILLING.BASE(username)}/checkout_session`,
         PORTAL_SESSION: (username: string) => `${API.USER_BILLING.BASE(username)}/portal_session`,
+        SET_AUTO_TOP_UP: (username: string) => `${API.USER_BILLING.BASE(username)}/set_auto_top_up`,
+        CARD: (username: string) => `${API.USER_BILLING.BASE(username)}/card`,
     },
 
     EVENTS: {

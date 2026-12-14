@@ -16,6 +16,7 @@ import { selectUserName } from 'App/slice';
 
 import { CreditsHistory } from '../CreditsHistory';
 import { Payments } from '../Payments';
+import { AutoTopUpForm } from './AutoTopUpForm';
 import { MINIMAL_AMOUNT, PayForm } from './PayForm';
 
 import { FormValues } from './PayForm/types';
@@ -103,6 +104,14 @@ export const Billing: React.FC = () => {
                     </SpaceBetween>
                 )}
             </div>
+
+            {isCurrentUser && data && (
+                <AutoTopUpForm
+                    username={paramUserName}
+                    autoTopUp={data.auto_top_up}
+                    defaultAmount={data.default_payment_amount}
+                />
+            )}
 
             <Payments
                 payments={data?.billing_history ?? []}

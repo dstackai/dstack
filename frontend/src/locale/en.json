@@ -891,7 +891,17 @@
         "amount_description": "Minimum: ${{value}}",
         "make_payment": "Make a payment",
         "min_amount_error_message": "The amount is allowed to be more than {{value}}",
-        "payment_success_message": "Payment succeeded. There can be a short delay before the balance is updated."
+        "payment_success_message": "Payment succeeded. There can be a short delay before the balance is updated.",
+        "auto_top_up": "Automatic top-up",
+        "auto_top_up_enable": "Enable automatic top-up",
+        "auto_top_up_card": "Charged to {{brand}} •••• {{last4}}",
+        "threshold": "Threshold",
+        "threshold_description": "A payment is made when the balance falls below it",
+        "auto_top_up_saved_message": "Automatic top-up settings saved.",
+        "auto_top_up_disabled_header": "Automatic top-up was disabled",
+        "auto_top_up_confirm_title": "Enable automatic top-up",
+        "auto_top_up_confirm_button": "Enable",
+        "auto_top_up_confirm_message": "When your balance falls below ${{threshold}}, ${{amount}} plus tax is charged to your saved card, at most once per hour. If the balance is already below ${{threshold}}, the first payment is made at once."
     },
     "validation": {
         "required": "This is required field"

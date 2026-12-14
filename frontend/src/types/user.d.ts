@@ -40,8 +40,21 @@ declare interface IUserWithCreds extends IUser {
 
 declare interface IUserAuthData extends Pick<IUserWithCreds['creds'], 'token'> {}
 
+declare interface IAutoTopUp {
+    enabled: boolean;
+    threshold: number;
+    amount: number;
+    status_message: string | null;
+}
+
+declare interface IBillingCard {
+    brand: string;
+    last4: string;
+}
+
 declare interface IUserBillingInfo {
     balance: number;
     default_payment_amount: number;
     billing_history: IPayment[];
+    auto_top_up: IAutoTopUp | null;
 }
