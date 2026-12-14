@@ -9,12 +9,14 @@ from dstack._internal.proxy.lib.auth import ProxyCaller
 from dstack._internal.proxy.lib.deps import (
     get_proxy_caller,
     get_proxy_meter,
+    get_proxy_quotas,
     get_proxy_repo,
     get_service_connection_pool,
 )
 from dstack._internal.proxy.lib.errors import ProxyError, UnexpectedProxyError
 from dstack._internal.proxy.lib.metering import BaseProxyMeter
 from dstack._internal.proxy.lib.models import OpenAIChatModelFormat
+from dstack._internal.proxy.lib.quotas import BaseProxyQuotas
 from dstack._internal.proxy.lib.repo import BaseProxyRepo
 from dstack._internal.proxy.lib.schemas.model_proxy import (
     ChatCompletionsChunk,
@@ -54,6 +56,7 @@ async def post_chat_completions(
     repo: Annotated[BaseProxyRepo, Depends(get_proxy_repo)],
     service_conn_pool: Annotated[ServiceConnectionPool, Depends(get_service_connection_pool)],
     meter: Annotated[BaseProxyMeter, Depends(get_proxy_meter)],
+    quotas: Annotated[BaseProxyQuotas, Depends(get_proxy_quotas)],
 ):
     model = await repo.get_model(project_name, body.model)
     if model is None:
@@ -77,6 +80,7 @@ async def post_chat_completions(
             repo=repo,
             service_conn_pool=service_conn_pool,
             meter=meter,
+            quotas=quotas,
         )
     # Models with other formats are converted to and from typed schemas and are not metered.
     try:

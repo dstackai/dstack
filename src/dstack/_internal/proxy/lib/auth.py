@@ -10,6 +10,8 @@ class ProxyCaller:
 
     project_id: uuid.UUID
     user_id: uuid.UUID
+    owner_id: uuid.UUID
+    """The owner of the project, who pays for the project's requests to imported models."""
 
 
 class BaseProxyAuthProvider(ABC):

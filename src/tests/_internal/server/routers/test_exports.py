@@ -316,6 +316,28 @@ class TestCreateExport:
         res = await session.execute(select(func.count()).select_from(ImportModel))
         assert res.scalar_one() == 2
 
+    async def test_creates_global_export_with_models(
+        self, session: AsyncSession, client: AsyncClient
+    ):
+        admin = await create_user(session=session, global_role=GlobalRole.ADMIN)
+        exporter_project = await create_project(
+            session=session, name="ExporterProject", owner=admin
+        )
+        importer_project = await create_project(
+            session=session, name="ImporterProject", owner=admin
+        )
+
+        response = await client.post(
+            f"/api/project/{exporter_project.name}/exports/create",
+            headers=get_auth_headers(admin.token),
+            json={"name": "my-export", "is_global": True, "exported_models": ["test-model"]},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["is_global"] is True
+        assert [m["name"] for m in data["exported_models"]] == ["test-model"]
+        assert [imp["project_name"] for imp in data["imports"]] == [importer_project.name]
+
     @pytest.mark.parametrize(
         "body,error",
         [
@@ -1004,24 +1026,6 @@ class TestUpdateExport:
                 "Cannot change global status and add/remove importers at the same time",
                 id="unset-global-with-importer-changes",
             ),
-            pytest.param(
-                {
-                    "name": "test-export",
-                    "set_global": True,
-                    "remove_exported_models": ["test-model"],
-                },
-                "Cannot change global status and add/remove models at the same time",
-                id="set-global-with-model-changes",
-            ),
-            pytest.param(
-                {
-                    "name": "test-export",
-                    "unset_global": True,
-                    "add_exported_models": ["test-model"],
-                },
-                "Cannot change global status and add/remove models at the same time",
-                id="unset-global-with-model-changes",
-            ),
         ],
     )
     async def test_rejects_invalid_update(
@@ -1344,9 +1348,7 @@ class TestUpdateExport:
             "model3",
         ]
 
-    async def test_cannot_add_model_to_global_export(
-        self, session: AsyncSession, client: AsyncClient
-    ):
+    async def test_adds_model_to_global_export(self, session: AsyncSession, client: AsyncClient):
         user = await create_user(session=session, global_role=GlobalRole.USER)
         project = await create_project(session=session, owner=user)
         await add_project_member(
@@ -1366,19 +1368,18 @@ class TestUpdateExport:
             headers=get_auth_headers(user.token),
             json={"name": "my-export", "add_exported_models": ["test-model"]},
         )
-        assert response.status_code == 400
-        assert response.json()["detail"][0]["msg"] == (
-            "Cannot add 'test-model' to 'my-export': the export is global,"
-            " and models cannot be exported to all projects yet."
-            " Add the model to an export that names its importer projects instead."
-        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["is_global"] is True
+        assert [m["name"] for m in data["exported_models"]] == ["test-model"]
 
-    async def test_cannot_set_global_export_with_models(
-        self, session: AsyncSession, client: AsyncClient
-    ):
+    async def test_set_global_export_with_models(self, session: AsyncSession, client: AsyncClient):
         admin = await create_user(session=session, global_role=GlobalRole.ADMIN)
-        project = await create_project(session=session, owner=admin)
-        export = await create_export(
+        project = await create_project(session=session, name="ExporterProject", owner=admin)
+        importer_project = await create_project(
+            session=session, name="ImporterProject", owner=admin
+        )
+        await create_export(
             session=session,
             exporter_project=project,
             importer_projects=[],
@@ -1392,14 +1393,75 @@ class TestUpdateExport:
             headers=get_auth_headers(admin.token),
             json={"name": "my-export", "set_global": True},
         )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["is_global"] is True
+        assert [m["name"] for m in data["exported_models"]] == ["test-model"]
+        assert [imp["project_name"] for imp in data["imports"]] == [importer_project.name]
+
+    async def test_cannot_unset_global_export_with_models(
+        self, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session=session, global_role=GlobalRole.USER)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=project,
+            importer_projects=[],
+            exported_fleets=[],
+            exported_models=["test-model"],
+            name="public-models",
+            is_global=True,
+        )
+
+        response = await client.post(
+            f"/api/project/{project.name}/exports/update",
+            headers=get_auth_headers(user.token),
+            json={"name": "public-models", "unset_global": True},
+        )
         assert response.status_code == 400
         assert response.json()["detail"][0]["msg"] == (
-            "Cannot make 'my-export' global: it exports models ('test-model'),"
-            " and models cannot be exported to all projects yet."
-            " Name its importer projects instead."
+            "Cannot unset global on 'public-models': it exports models."
+            " To stop offering them, remove them or delete the export;"
+            " to offer them to some projects, create an export that names them."
         )
         await session.refresh(export)
-        assert not export.is_global
+        assert export.is_global
+
+    async def test_unsets_global_export_and_removes_all_its_models_in_one_update(
+        self, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session=session, global_role=GlobalRole.USER)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+        )
+        await create_export(
+            session=session,
+            exporter_project=project,
+            importer_projects=[],
+            exported_fleets=[],
+            exported_models=["model1", "model2"],
+            name="public-models",
+            is_global=True,
+        )
+
+        response = await client.post(
+            f"/api/project/{project.name}/exports/update",
+            headers=get_auth_headers(user.token),
+            json={
+                "name": "public-models",
+                "unset_global": True,
+                "remove_exported_models": ["model1", "model2"],
+            },
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["is_global"] is False
+        assert data["exported_models"] == []
 
     @pytest.mark.parametrize(
         "body",

@@ -15,7 +15,10 @@ from dstack._internal.core.models.instances import SSHConnectionParams
 from dstack._internal.proxy.gateway.app import make_app
 from dstack._internal.proxy.gateway.repo.repo import GatewayProxyRepo
 from dstack._internal.proxy.gateway.services.nginx import Nginx
+from dstack._internal.proxy.gateway.services.quotas import GatewayProxyQuotas
 from dstack._internal.proxy.gateway.testing.common import Mocks
+from dstack._internal.proxy.lib.auth import ProxyCaller
+from dstack._internal.proxy.lib.errors import ProxyError
 from dstack._internal.proxy.lib.models import ChatModel, OpenAIChatModelFormat
 from dstack._internal.proxy.lib.services.service_connection import ServiceConnection
 from dstack._internal.proxy.lib.testing.common import make_project, make_service
@@ -23,9 +26,15 @@ from dstack._internal.server.testing.common import get_ssh_key
 from tests._internal.utils.test_ssh import PRIVATE_KEY, PUBLIC_KEY
 
 
-def make_client(nginx_dir: Path, repo: Optional[GatewayProxyRepo] = None) -> httpx2.AsyncClient:
+def make_client(
+    nginx_dir: Path,
+    repo: Optional[GatewayProxyRepo] = None,
+    quotas: Optional[GatewayProxyQuotas] = None,
+) -> httpx2.AsyncClient:
     (nginx_dir / "sites-enabled").mkdir(exist_ok=True)
-    app = make_app(repo=repo or GatewayProxyRepo(), nginx=Nginx(nginx_dir=nginx_dir))
+    app = make_app(
+        repo=repo or GatewayProxyRepo(), nginx=Nginx(nginx_dir=nginx_dir), quotas=quotas
+    )
     return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test/")
 
 
@@ -890,3 +899,109 @@ class TestImports:
         assert resp.status_code == 200
         assert resp.json() == {"status": "ok"}
         assert (await client.get("/api/registry/imports/list")).json() == {"imports": []}
+
+    async def test_register_list_unregister_global_import(self, tmp_path: Path) -> None:
+        client = make_client(tmp_path)
+        export_id = uuid.uuid4().hex
+        previous_export_id = uuid.uuid4().hex
+        project_import = {
+            "importer_project": "importer-proj",
+            "export_id": export_id,
+            "exporter_project": "exporter-proj",
+            "name": "Test/Model",
+        }
+        global_import = {**project_import, "importer_project": None}
+        resp = await client.post(
+            "/api/registry/Importer-Proj/imports/register",
+            json={
+                "export_id": export_id,
+                "exporter_project": "Exporter-Proj",
+                "name": "Test/Model",
+            },
+        )
+        assert resp.status_code == 200
+        # The global import of the model through another export is replaced,
+        # and registering an import again changes nothing.
+        for global_export_id in (previous_export_id, export_id, export_id):
+            resp = await client.post(
+                "/api/registry/global-imports/register",
+                json={
+                    "export_id": global_export_id,
+                    "exporter_project": "Exporter-Proj",
+                    "name": "Test/Model",
+                },
+            )
+            assert resp.status_code == 200
+            assert resp.json() == {"status": "ok"}
+        imports = {"imports": [project_import, global_import]}
+        resp = await client.get("/api/registry/imports/list")
+        assert resp.status_code == 200
+        assert resp.json() == imports
+
+        # The global import of the model is through this export, not through the given one.
+        resp = await client.post(
+            "/api/registry/global-imports/unregister",
+            json={"export_id": previous_export_id, "name": "Test/Model"},
+        )
+        assert resp.status_code == 200
+        assert (await client.get("/api/registry/imports/list")).json() == imports
+
+        resp = await client.post(
+            "/api/registry/global-imports/unregister",
+            json={"export_id": export_id, "name": "Test/Model"},
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "ok"}
+        assert (await client.get("/api/registry/imports/list")).json() == {
+            "imports": [project_import]
+        }
+
+
+@pytest.mark.asyncio
+class TestSetImportQuotas:
+    async def test_replaces_quotas_and_keeps_owners_with_balance_if_not_sent(
+        self, tmp_path: Path
+    ) -> None:
+        quotas = GatewayProxyQuotas()
+        client = make_client(tmp_path, quotas=quotas)
+        export_id = uuid.uuid4()
+        caller = ProxyCaller(project_id=uuid.uuid4(), user_id=uuid.uuid4(), owner_id=uuid.uuid4())
+        caller_without_balance = ProxyCaller(
+            project_id=uuid.uuid4(), user_id=uuid.uuid4(), owner_id=uuid.uuid4()
+        )
+
+        def get_status(caller: ProxyCaller, name: str) -> int:
+            try:
+                quotas.check_request(caller, export_id.hex, name, stream=False, n=1)
+            except ProxyError as e:
+                return e.status_code
+            return 200
+
+        model_1 = {"export_id": str(export_id), "name": "model-1", "priced": True}
+        model_2 = {"export_id": str(export_id), "name": "model-2", "priced": True}
+        resp = await client.post(
+            "/api/registry/imports/quotas/set",
+            json={
+                "quotas": [{**model_1, "requests_per_minute": 1}, model_2],
+                "owners_with_balance": [str(caller.owner_id)],
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "ok"}
+        assert [get_status(caller, "model-1") for _ in range(2)] == [200, 429]
+        assert get_status(caller_without_balance, "model-2") == 402
+
+        # Quotas that are not sent anymore do not apply, and the owners that were sent stay.
+        resp = await client.post("/api/registry/imports/quotas/set", json={"quotas": [model_1]})
+        assert resp.status_code == 200
+        assert [get_status(caller, "model-1") for _ in range(2)] == [200, 200]
+        assert get_status(caller_without_balance, "model-1") == 402
+        assert get_status(caller_without_balance, "model-2") == 200
+
+        # An empty list of owners replaces the one that the gateway has.
+        resp = await client.post(
+            "/api/registry/imports/quotas/set",
+            json={"quotas": [model_1], "owners_with_balance": []},
+        )
+        assert resp.status_code == 200
+        assert get_status(caller, "model-1") == 402

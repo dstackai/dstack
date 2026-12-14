@@ -1,6 +1,7 @@
 """
 Chat completions for models with the `openai` format. Requests and responses pass through
-unchanged, and the tokens that the model reports in `usage` are metered.
+unchanged, and the tokens that the model reports in `usage` are metered. Requests to imported
+models are checked and counted against the quotas of the importer project.
 """
 
 import asyncio
@@ -16,6 +17,7 @@ from dstack._internal.proxy.lib.auth import ProxyCaller
 from dstack._internal.proxy.lib.errors import ProxyError
 from dstack._internal.proxy.lib.metering import BaseProxyMeter
 from dstack._internal.proxy.lib.models import Service
+from dstack._internal.proxy.lib.quotas import BaseProxyQuotas
 from dstack._internal.proxy.lib.repo import BaseProxyRepo
 from dstack._internal.proxy.lib.schemas.model_proxy import (
     ChatCompletionsPassthroughRequest,
@@ -46,15 +48,24 @@ async def forward_chat_completions(
     repo: BaseProxyRepo,
     service_conn_pool: ServiceConnectionPool,
     meter: BaseProxyMeter,
+    quotas: BaseProxyQuotas,
 ) -> Response:
     """
     Forwards the request to the service and returns the service's response, whatever its status.
     Meters the tokens of the response as they are counted. If the client disconnects,
     closes the connection to the service, so that the model stops generating.
 
+    A request to an imported model is forwarded only if `quotas` lets it through,
+    and its tokens count against the quotas as they are metered.
+
     `service` must have at least one replica. `export_id` is the export that the request
     comes through, `None` for a request to the project's own model.
     """
+    if export_id is not None:
+        # A project imports a model under the name that it has in the exporter project.
+        quotas.check_request(
+            caller, export_id, body.model, stream=bool(body.stream), n=body.n or 1
+        )
     stream_options = body.stream_options or ChatCompletionsStreamOptions()
     if body.stream:
         # Ask for token counts on every chunk, so that a stream the client stops is metered too.
@@ -65,7 +76,7 @@ async def forward_chat_completions(
                 )
             }
         )
-    request_meter = _RequestMeter(meter, caller, service, export_id)
+    request_meter = _RequestMeter(meter, quotas, caller, service, export_id, body.model)
     client = await get_service_replica_client(service, repo, service_conn_pool)
     upstream_request = client.build_request(
         "POST", f"{prefix}/chat/completions", json=body.model_dump(exclude_unset=True)
@@ -170,21 +181,26 @@ class _StreamErrorEvent(BaseModel):
 
 class _RequestMeter:
     """
-    Meters one request. The counts in `usage` are totals for the request so far,
-    so each update adds only what is new since the previous one.
+    Meters one request, and counts its tokens against the quotas if it is to an imported model.
+    The counts in `usage` are totals for the request so far, so each update adds
+    only what is new since the previous one.
     """
 
     def __init__(
         self,
         meter: BaseProxyMeter,
+        quotas: BaseProxyQuotas,
         caller: ProxyCaller,
         service: Service,
         export_id: Optional[str],
+        model_name: str,
     ) -> None:
         self._meter = meter
+        self._quotas = quotas
         self._caller = caller
         self._service = service
         self._export_id = export_id
+        self._model_name = model_name
         self._input_tokens = 0
         self._cached_input_tokens = 0
         self._output_tokens = 0
@@ -213,6 +229,11 @@ class _RequestMeter:
             cached_input_tokens=cached_input_tokens,
             output_tokens=output_tokens,
         )
+        if self._export_id is not None:
+            # `input_tokens` includes the cached ones.
+            self._quotas.add_tokens(
+                self._caller, self._export_id, self._model_name, input_tokens + output_tokens
+            )
 
     def log_if_no_counts(self) -> None:
         if not (self._input_tokens or self._output_tokens):

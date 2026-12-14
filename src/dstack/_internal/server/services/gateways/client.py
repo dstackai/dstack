@@ -18,8 +18,10 @@ from dstack._internal.proxy.gateway.schemas.metering import (
 from dstack._internal.proxy.gateway.schemas.registry import (
     ImportListItem,
     ImportListResponse,
+    ImportQuotas,
     RegisterImportRequest,
     ReplicaProxyJumpKeyUpdate,
+    SetImportQuotasRequest,
     UnregisterImportRequest,
     UpdateReplicaProxyJumpKeysResponse,
 )
@@ -232,6 +234,49 @@ class GatewayClient:
         resp = await self._client.post(
             self._url(f"/api/registry/{importer_project}/imports/unregister"),
             json=UnregisterImportRequest(export_id=export_id.hex, name=name).model_dump(),
+        )
+        resp.raise_for_status()
+        self.is_server_ready = True
+
+    async def register_global_import(
+        self, export_id: uuid.UUID, exporter_project: str, name: str
+    ) -> None:
+        resp = await self._client.post(
+            self._url("/api/registry/global-imports/register"),
+            json=RegisterImportRequest(
+                export_id=export_id.hex,
+                exporter_project=exporter_project,
+                name=name,
+            ).model_dump(),
+        )
+        resp.raise_for_status()
+        self.is_server_ready = True
+
+    async def unregister_global_import(self, export_id: uuid.UUID, name: str) -> None:
+        resp = await self._client.post(
+            self._url("/api/registry/global-imports/unregister"),
+            json=UnregisterImportRequest(export_id=export_id.hex, name=name).model_dump(),
+        )
+        resp.raise_for_status()
+        self.is_server_ready = True
+
+    async def set_import_quotas(
+        self,
+        quotas: list[ImportQuotas],
+        owners_with_balance: Optional[list[uuid.UUID]],
+        timeout: float,
+    ) -> None:
+        """
+        Replaces the quotas of imported models on the gateway replica and, unless
+        `owners_with_balance` is `None`, its list of the users whose balance is above zero.
+        A gateway that is not updated yet responds with 404.
+        """
+        resp = await self._client.post(
+            self._url("/api/registry/imports/quotas/set"),
+            json=SetImportQuotasRequest(
+                quotas=quotas, owners_with_balance=owners_with_balance
+            ).model_dump(mode="json"),
+            timeout=timeout,
         )
         resp.raise_for_status()
         self.is_server_ready = True

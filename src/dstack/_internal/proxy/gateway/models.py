@@ -18,7 +18,8 @@ class ModelEntrypoint(ImmutableModel):
 class ImportedModel(ImmutableModel):
     """A model that the importer project accesses through an export of the exporter project."""
 
-    importer_project: str
+    importer_project: Optional[str]
+    """`None` for a global import, which every project has."""
     export_id: str
     """Metered with each request to the model, like `Service.id`."""
     exporter_project: str

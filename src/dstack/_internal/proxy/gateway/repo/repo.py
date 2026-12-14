@@ -22,6 +22,8 @@ class State(BaseModel):
     models: dict[str, dict[str, ChatModel]] = {}
     imports: dict[str, dict[str, ImportedModel]] = {}
     """Importer project -> model name -> import."""
+    global_imports: dict[str, ImportedModel] = {}
+    """Model name -> import that every project has."""
     entrypoints: dict[str, ModelEntrypoint] = {}
     projects: dict[str, Project] = {}
     config: GlobalProxyConfig = GlobalProxyConfig()
@@ -89,6 +91,7 @@ class GatewayProxyRepo(BaseProxyRepo):
             project_name = project_name.lower()
             names = list(self._state.models.get(project_name, {}))
             names += list(self._state.imports.get(project_name, {}))
+            names += list(self._state.global_imports)
             # `dict.fromkeys` leaves each name once
             models = [self._get_model(project_name, name) for name in dict.fromkeys(names)]
             return [model for model in models if model is not None]
@@ -111,27 +114,35 @@ class GatewayProxyRepo(BaseProxyRepo):
                 self._state.models.pop(project_name, None)
 
     async def list_imports(self) -> list[ImportedModel]:
+        """Returns the imports of the projects and the global imports."""
         async with self.reader():
             imports_by_project = (
                 project_imports.values() for project_imports in self._state.imports.values()
             )
-            return list(chain(*imports_by_project))
+            return list(chain(*imports_by_project, self._state.global_imports.values()))
 
     async def set_import(self, imported_model: ImportedModel) -> None:
-        """Replaces the project's import of the model, if it has one through another export."""
+        """
+        Replaces the project's import of the model, if it has one through another export.
+        A global import replaces the global import of the model.
+        """
         async with self.writer():
-            self._state.imports.setdefault(imported_model.importer_project, {})[
-                imported_model.name
-            ] = imported_model
+            imports = self._get_imports(imported_model.importer_project)
+            imports[imported_model.name] = imported_model
 
-    async def delete_import(self, importer_project: str, export_id: str, name: str) -> None:
-        """Deletes the project's import of the model, unless it is through another export."""
+    async def delete_import(
+        self, importer_project: Optional[str], export_id: str, name: str
+    ) -> None:
+        """
+        Deletes the project's import of the model, unless it is through another export.
+        `importer_project` is `None` for the global import of the model.
+        """
         async with self.writer():
-            project_imports = self._state.imports.get(importer_project, {})
-            imported_model = project_imports.get(name)
+            imports = self._get_imports(importer_project)
+            imported_model = imports.get(name)
             if imported_model is not None and imported_model.export_id == export_id:
-                project_imports.pop(name)
-            if not project_imports:
+                imports.pop(name)
+            if importer_project is not None and not imports:
                 self._state.imports.pop(importer_project, None)
 
     async def list_entrypoints(self) -> list[ModelEntrypoint]:
@@ -192,21 +203,31 @@ class GatewayProxyRepo(BaseProxyRepo):
             finally:
                 temporary_path.unlink(missing_ok=True)
 
+    def _get_imports(self, importer_project: Optional[str]) -> dict[str, ImportedModel]:
+        """Returns the project's imports by model name, or the global ones for `None`."""
+        if importer_project is None:
+            return self._state.global_imports
+        return self._state.imports.setdefault(importer_project, {})
+
     def _get_model(self, project_name: str, name: str) -> Optional[ChatModel]:
         """
         Returns the project's own model with this name. If the project has none,
-        returns the model that it imports under this name, with the export set.
+        returns the model that it imports under this name, with the export set:
+        through an export that names the project, or else through a global export.
 
-        The import is skipped while the exporter project has no model with this name
+        An import is skipped while the exporter project has no model with this name
         and the `openai` format, since only requests to models with this format are metered.
         """
         model = self._state.models.get(project_name, {}).get(name)
         if model is not None:
             return model
-        imported_model = self._state.imports.get(project_name, {}).get(name)
-        if imported_model is None:
-            return None
-        model = self._state.models.get(imported_model.exporter_project, {}).get(name)
-        if model is None or not isinstance(model.format_spec, OpenAIChatModelFormat):
-            return None
-        return model.model_copy(update={"export_id": imported_model.export_id})
+        for imported_model in (
+            self._state.imports.get(project_name, {}).get(name),
+            self._state.global_imports.get(name),
+        ):
+            if imported_model is None:
+                continue
+            model = self._state.models.get(imported_model.exporter_project, {}).get(name)
+            if model is not None and isinstance(model.format_spec, OpenAIChatModelFormat):
+                return model.model_copy(update={"export_id": imported_model.export_id})
+        return None

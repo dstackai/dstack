@@ -5,8 +5,10 @@ from dstack._internal.proxy.lib.auth import BaseProxyAuthProvider
 from dstack._internal.proxy.lib.deps import ProxyDependencyInjector
 from dstack._internal.proxy.lib.metering import BaseProxyMeter
 from dstack._internal.proxy.lib.models import Project, Replica, Service
+from dstack._internal.proxy.lib.quotas import BaseProxyQuotas
 from dstack._internal.proxy.lib.repo import BaseProxyRepo
 from dstack._internal.proxy.lib.testing.metering import ProxyTestMeter
+from dstack._internal.proxy.lib.testing.quotas import ProxyTestQuotas
 
 
 class ProxyTestDependencyInjector(ProxyDependencyInjector):
@@ -15,11 +17,13 @@ class ProxyTestDependencyInjector(ProxyDependencyInjector):
         repo: BaseProxyRepo,
         auth: BaseProxyAuthProvider,
         meter: Optional[BaseProxyMeter] = None,
+        quotas: Optional[BaseProxyQuotas] = None,
     ) -> None:
         super().__init__()
         self._repo = repo
         self._auth = auth
         self._meter = meter or ProxyTestMeter()
+        self._quotas = quotas or ProxyTestQuotas()
 
     async def get_repo(self) -> AsyncGenerator[BaseProxyRepo, None]:
         yield self._repo
@@ -29,6 +33,9 @@ class ProxyTestDependencyInjector(ProxyDependencyInjector):
 
     def get_meter(self) -> BaseProxyMeter:
         return self._meter
+
+    def get_quotas(self) -> BaseProxyQuotas:
+        return self._quotas
 
 
 def make_project(name: str) -> Project:
