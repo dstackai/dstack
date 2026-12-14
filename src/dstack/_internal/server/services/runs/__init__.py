@@ -566,6 +566,8 @@ async def get_plan(
         user=user,
         run_spec=effective_run_spec,
         legacy_repo_dir=legacy_repo_dir,
+        # Offers without fleets are fetched once from project backends regardless of fleets.
+        require_fleets=not for_offers_only,
     )
 
     current_resource = None

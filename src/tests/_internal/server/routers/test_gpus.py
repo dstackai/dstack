@@ -20,6 +20,7 @@ from dstack._internal.core.models.profiles import CreationPolicy, Profile
 from dstack._internal.core.models.resources import GPUSpec, Range, ResourcesSpec
 from dstack._internal.core.models.runs import RunSpec
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
+from dstack._internal.server import settings
 from dstack._internal.server.models import DecryptedString, FleetModel, ProjectModel
 from dstack._internal.server.services import gpus as gpus_services
 from dstack._internal.server.services.projects import add_project_member
@@ -945,6 +946,38 @@ class TestListGpus:
         )
 
         assert response.status_code == 400
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_run_fleets_limit_does_not_require_fleets(
+        self, test_db, session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(settings, "SERVER_RUN_FLEETS_LIMIT", 1)
+        user, project, _, run_spec = await gpu_test_setup(session)
+
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backends",
+            mock_lease([]),
+        ):
+            response = await call_gpus_api(client, project.name, user.token, run_spec)
+
+        assert response.status_code == 200, response.json()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_run_fleets_limit_rejects_too_many_fleets(
+        self, test_db, session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(settings, "SERVER_RUN_FLEETS_LIMIT", 1)
+        user, project, repo, _ = await gpu_test_setup(session)
+        run_spec = get_run_spec(
+            repo_id=repo.name, profile=Profile(name="default", fleets=["fleet-1", "fleet-2"])
+        )
+
+        response = await call_gpus_api(client, project.name, user.token, run_spec)
+
+        assert response.status_code == 400
+        assert "The maximum is 1" in response.json()["detail"][0]["msg"]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)

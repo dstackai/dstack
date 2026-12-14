@@ -81,7 +81,10 @@ _TYPE_SPECIFIC_CONF_UPDATABLE_FIELDS = {
 
 
 def validate_run_spec_and_set_defaults(
-    user: UserModel, run_spec: RunSpec, legacy_repo_dir: bool = False
+    user: UserModel,
+    run_spec: RunSpec,
+    legacy_repo_dir: bool = False,
+    require_fleets: bool = True,
 ):
     # This function may set defaults for null run_spec values,
     # although most defaults are resolved when building job_spec
@@ -100,6 +103,7 @@ def validate_run_spec_and_set_defaults(
         validate_dstack_resource_name(run_spec.run_name)
     _validate_retry_duration(run_spec)
     _validate_groups_ip_refs(run_spec)
+    validate_run_spec_fleets(run_spec, require_fleets=require_fleets)
     for mount_point in run_spec.configuration.volumes:
         if not is_valid_docker_volume_target(mount_point.path):
             raise ServerClientError(f"Invalid volume mount path: {mount_point.path}")
@@ -162,6 +166,28 @@ def validate_run_spec_and_set_defaults(
             raise ServerClientError("ssh_key_pub must be set if the user has no ssh_public_key")
     if run_spec.configuration.working_dir is None and legacy_repo_dir:
         run_spec.configuration.working_dir = LEGACY_REPO_DIR
+
+
+def validate_run_spec_fleets(run_spec: RunSpec, require_fleets: bool) -> None:
+    """
+    Enforces `settings.SERVER_RUN_FLEETS_LIMIT`, if set. Offer processing grows with
+    the number of candidate fleets, so the limit caps `fleets` and, if `require_fleets`,
+    requires the run to specify `fleets` or `instances` instead of considering all fleets.
+    """
+    limit = settings.SERVER_RUN_FLEETS_LIMIT
+    if limit is None:
+        return
+    profile = run_spec.merged_profile
+    if profile.fleets is None:
+        if require_fleets and profile.instances is None:
+            raise ServerClientError(
+                "The run must specify fleets: set `fleets` in the configuration or pass `--fleet`"
+            )
+        return
+    if len(profile.fleets) > limit:
+        raise ServerClientError(
+            f"The run specifies {len(profile.fleets)} fleets. The maximum is {limit}"
+        )
 
 
 def set_run_spec_resources_defaults(run_spec: RunSpec) -> None:
