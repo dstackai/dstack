@@ -38,6 +38,10 @@ To create a fleet, define its configuration in a YAML file. The filename must en
 
     </div>
 
+    > To explore matching offers from configured backends before creating the fleet, use
+    > [`dstack offer`](../reference/cli/dstack/offer.md) without `--fleet`.
+    > Use `--gpu`, `--backend`, and [other arguments](../reference/cli/dstack/offer.md#usage) to filter offers.
+
     Pass the fleet configuration to `dstack apply`:
 
     <div class="termy">
@@ -564,7 +568,7 @@ $ dstack offer --gpu H100 --fleet my-fleet
 
 </div>
 
-Use `--group-by gpu,backend` to aggregate offers.
+Repeat `--fleet` to include multiple fleets. Use `--group-by gpu,backend` to aggregate offers.
 
 !!! info "What's next?"
     1. Check [dev environments](dev-environments.md), [tasks](tasks.md), and
