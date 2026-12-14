@@ -33,7 +33,7 @@ from dstack._internal.core.models.presets import (
     PresetVerificationReplicaGroup,
     PresetWorkload,
 )
-from dstack._internal.core.models.runs import JobStatus, Run, RunStatus
+from dstack._internal.core.models.runs import JobStatus, Run, RunStatus, get_job_instance_type
 
 
 def _prepare_report(value: Any, info: ValidationInfo) -> Any:
@@ -294,12 +294,13 @@ def _get_verification_replica_groups(
             ]
             if not submissions:
                 continue
-            runtime_data = submissions[-1].job_runtime_data
-            if runtime_data is None or runtime_data.offer is None:
+            submission = submissions[-1]
+            if submission.job_provisioning_data is None:
                 raise CLIError("Final service run does not expose actual instance resources")
-            resources.append(
-                resources_spec_from_instance_resources(runtime_data.offer.instance.resources)
+            instance_type = get_job_instance_type(
+                submission.job_provisioning_data, submission.job_runtime_data
             )
+            resources.append(resources_spec_from_instance_resources(instance_type.resources))
         if not resources:
             raise CLIError(f"Final service replica group {group.name!r} has no running replicas")
         groups.append(PresetVerificationReplicaGroup(name=group.name, replicas=resources))

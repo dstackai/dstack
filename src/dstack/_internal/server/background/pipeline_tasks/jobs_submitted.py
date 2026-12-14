@@ -110,6 +110,7 @@ from dstack._internal.server.services.jobs import (
     get_extra_authorized_keys,
     get_job_configured_volume_models,
     get_job_configured_volumes,
+    get_job_provisioning_data_from_instance,
     get_job_runtime_data,
     get_job_spec,
     interpolate_job_spec_secrets,
@@ -1255,8 +1256,11 @@ def _assign_instance_to_job(
     job_model.instance_assigned = True
     job_model.instance = instance_model
     job_model.used_instance_id = instance_model.id
-    job_model.job_provisioning_data = instance_model.job_provisioning_data
-    job_model.job_runtime_data = _prepare_job_runtime_data(offer, multinode).model_dump_json()
+    job_runtime_data = _prepare_job_runtime_data(offer, multinode)
+    job_model.job_provisioning_data = get_job_provisioning_data_from_instance(
+        instance_model, job_runtime_data
+    )
+    job_model.job_runtime_data = job_runtime_data.model_dump_json()
     job_model.skip_min_processing_interval = True
 
     switch_instance_status(session, instance_model, InstanceStatus.BUSY)
@@ -1289,10 +1293,14 @@ def _prepare_job_runtime_data(
         return JobRuntimeData(
             network_mode=network_mode,
             offer=offer,
+            blocks=offer.blocks,
+            total_blocks=offer.total_blocks,
         )
     return JobRuntimeData(
         network_mode=NetworkMode.BRIDGE,
         offer=offer,
+        blocks=offer.blocks,
+        total_blocks=offer.total_blocks,
         cpu=offer.instance.resources.cpus,
         gpu=len(offer.instance.resources.gpus),
         memory=Memory(offer.instance.resources.memory_mib / 1024),
@@ -1432,12 +1440,16 @@ async def _apply_existing_instance_provisioning(
 ) -> None:
     context = await _load_submitted_job_context(session=session, job_model=job_model)
     instance_model = get_or_error(context.job_model.instance)
-    context.job_model.job_provisioning_data = instance_model.job_provisioning_data
-    if context.job_model.job_runtime_data is None:
-        context.job_model.job_runtime_data = _prepare_job_runtime_data(
+    job_runtime_data = get_job_runtime_data(context.job_model)
+    if job_runtime_data is None:
+        job_runtime_data = _prepare_job_runtime_data(
             offer=get_or_error(get_instance_offer(instance_model)),
             multinode=context.multinode,
-        ).model_dump_json()
+        )
+        context.job_model.job_runtime_data = job_runtime_data.model_dump_json()
+    context.job_model.job_provisioning_data = get_job_provisioning_data_from_instance(
+        instance_model, job_runtime_data
+    )
     switch_job_status(session, context.job_model, JobStatus.PROVISIONING)
     await _apply_volume_attachment_result(
         session=session,

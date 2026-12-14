@@ -18,12 +18,13 @@ from dstack._internal.core.models.configurations import (
     ServiceConfiguration,
     TaskConfiguration,
 )
-from dstack._internal.core.models.instances import Disk, InstanceType, Resources
+from dstack._internal.core.models.instances import Disk, Gpu, InstanceType, Resources
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.resources import Range
 from dstack._internal.core.models.runs import (
     ImagePullProgress,
     JobProvisioningData,
+    JobRuntimeData,
     JobStatus,
     JobTerminationReason,
     RunStatus,
@@ -37,7 +38,9 @@ from dstack._internal.server.testing.common import (
     create_repo,
     create_run,
     create_user,
+    get_instance_offer_with_availability,
     get_job_provisioning_data,
+    get_job_runtime_data,
     get_run_spec,
 )
 from dstack.api import Run
@@ -96,6 +99,7 @@ async def create_run_with_job(
     job_status: JobStatus = JobStatus.RUNNING,
     configuration: Optional[AnyRunConfiguration] = None,
     job_provisioning_data: Optional[JobProvisioningData] = None,
+    job_runtime_data: Optional[JobRuntimeData] = None,
     termination_reason: Optional[JobTerminationReason] = None,
     exit_status: Optional[int] = None,
     termination_reason_message: Optional[str] = None,
@@ -176,6 +180,7 @@ async def create_run_with_job(
         submitted_at=submitted_at,
         last_processed_at=submitted_at,
         job_provisioning_data=job_provisioning_data,
+        job_runtime_data=job_runtime_data,
         termination_reason=termination_reason,
     )
 
@@ -229,6 +234,51 @@ class TestGetRunsTable:
 
         status_style = get_table_cell_style(table, "STATUS", 0)
         assert status_style == "bold sea_green3"
+
+    @pytest.mark.parametrize("assigned_by_older_server", [False, True])
+    async def test_job_on_shared_instance(
+        self, session: AsyncSession, assigned_by_older_server: bool
+    ):
+        instance_type = InstanceType(
+            name="g5.12xlarge",
+            resources=Resources(
+                cpus=48,
+                memory_mib=192 * 1024,
+                gpus=[Gpu(name="A10G", memory_mib=24 * 1024)] * 4,
+                spot=False,
+                disk=Disk(size_mib=200 * 1024),
+            ),
+        )
+        job_share = InstanceType(
+            name="g5.12xlarge",
+            resources=Resources(
+                cpus=12,
+                memory_mib=48 * 1024,
+                gpus=[Gpu(name="A10G", memory_mib=24 * 1024)],
+                spot=False,
+                disk=Disk(size_mib=200 * 1024),
+            ),
+        )
+        if assigned_by_older_server:
+            # Older servers copied the whole instance type and stored the job's share in the offer
+            job_provisioning_data = get_job_provisioning_data(instance_type=instance_type)
+            offer = get_instance_offer_with_availability(blocks=1, total_blocks=4)
+            offer.instance = job_share
+            job_runtime_data = get_job_runtime_data(offer=offer)
+        else:
+            job_provisioning_data = get_job_provisioning_data(instance_type=job_share)
+            job_runtime_data = get_job_runtime_data(blocks=1, total_blocks=4)
+        api_run = await create_run_with_job(
+            session=session,
+            job_provisioning_data=job_provisioning_data,
+            job_runtime_data=job_runtime_data,
+        )
+
+        table = get_runs_table([api_run], verbose=True)
+
+        row = get_table_cells(table)[0]
+        assert row["RESOURCES"] == "cpu=12 mem=48GB disk=200GB gpu=A10G:24GB:1"
+        assert row["INSTANCE TYPE"] == "g5.12xlarge (1/4)"
 
     @pytest.mark.parametrize(
         "job_status,termination_reason,exit_status,termination_reason_message,expected_status,expected_style",

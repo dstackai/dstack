@@ -38,6 +38,7 @@ from dstack._internal.core.models.runs import (
     Run,
     RunSpec,
     RunStatus,
+    get_job_instance_type,
 )
 from dstack._internal.core.models.volumes import InstanceMountPoint, Volume, VolumeMountPoint
 from dstack._internal.server import settings as server_settings
@@ -94,6 +95,7 @@ from dstack._internal.server.services.jobs import (
     find_job,
     get_extra_authorized_keys,
     get_job_attached_volumes,
+    get_job_provisioning_data_from_instance,
     get_job_runtime_data,
     get_job_spec,
     interpolate_job_spec_secrets,
@@ -1054,7 +1056,9 @@ def _wait_for_instance_provisioning_data(
         )
         return
 
-    result.job_update_map["job_provisioning_data"] = job_model.instance.job_provisioning_data
+    result.job_update_map["job_provisioning_data"] = get_job_provisioning_data_from_instance(
+        job_model.instance, _get_result_job_runtime_data(job_model, result)
+    )
 
 
 def _handle_instance_unreachable(
@@ -1971,14 +1975,10 @@ def _get_cluster_info(
         submission = job.job_submissions[-1]
         jpd = get_or_error(submission.job_provisioning_data)
         job_ips.append(jpd.internal_ip or "")
-        jrd = submission.job_runtime_data
-        if jrd is not None and jrd.offer is not None:
-            gpus_per_node.append(len(jrd.offer.instance.resources.gpus))
-        else:
-            gpus_per_node.append(len(jpd.instance_type.resources.gpus))
-    gpus_per_job = len(job_provisioning_data.instance_type.resources.gpus)
-    if job_runtime_data is not None and job_runtime_data.offer is not None:
-        gpus_per_job = len(job_runtime_data.offer.instance.resources.gpus)
+        instance_type = get_job_instance_type(jpd, submission.job_runtime_data)
+        gpus_per_node.append(len(instance_type.resources.gpus))
+    instance_type = get_job_instance_type(job_provisioning_data, job_runtime_data)
+    gpus_per_job = len(instance_type.resources.gpus)
     return ClusterInfo(
         job_ips=job_ips,
         master_job_ip=job_ips[0],

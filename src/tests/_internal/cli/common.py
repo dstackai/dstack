@@ -224,9 +224,10 @@ def get_running_service_run() -> Run:
             SimpleNamespace(
                 deployment_num=0,
                 status=JobStatus.RUNNING,
-                job_runtime_data=SimpleNamespace(
-                    offer=SimpleNamespace(instance=SimpleNamespace(resources=resources))
+                job_provisioning_data=SimpleNamespace(
+                    instance_type=SimpleNamespace(resources=resources)
                 ),
+                job_runtime_data=None,
             )
         ],
     )

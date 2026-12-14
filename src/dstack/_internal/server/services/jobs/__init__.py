@@ -29,6 +29,7 @@ from dstack._internal.core.models.runs import (
     JobTerminationReason,
     RegistryAuth,
     RunSpec,
+    get_job_blocks,
 )
 from dstack._internal.core.models.volumes import Volume, VolumeMountPoint, VolumeStatus
 from dstack._internal.server import settings
@@ -43,6 +44,7 @@ from dstack._internal.server.services import events
 from dstack._internal.server.services import volumes as volumes_services
 from dstack._internal.server.services.ides import get_ide
 from dstack._internal.server.services.instances import (
+    get_instance_provisioning_data,
     get_instance_ssh_private_keys,
 )
 from dstack._internal.server.services.jobs.configurators.base import (
@@ -53,6 +55,7 @@ from dstack._internal.server.services.jobs.configurators.dev import DevEnvironme
 from dstack._internal.server.services.jobs.configurators.service import ServiceJobConfigurator
 from dstack._internal.server.services.jobs.configurators.task import TaskJobConfigurator
 from dstack._internal.server.services.logging import fmt
+from dstack._internal.server.services.offers import get_shared_instance_type
 from dstack._internal.server.services.probes import probe_model_to_probe
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
@@ -288,6 +291,25 @@ def get_job_runtime_data(job_model: JobModel) -> Optional[JobRuntimeData]:
     if job_model.job_runtime_data is None:
         return None
     return validate_json_extra_ignore(JobRuntimeData, job_model.job_runtime_data)
+
+
+def get_job_provisioning_data_from_instance(
+    instance_model: InstanceModel, job_runtime_data: Optional[JobRuntimeData]
+) -> Optional[str]:
+    """
+    Returns the serialized copy of the instance's provisioning data to store in the job.
+    If the instance is shared, `instance_type` is replaced with the job's share of the instance.
+    """
+    blocks, total_blocks = get_job_blocks(job_runtime_data)
+    if blocks == total_blocks:
+        return instance_model.job_provisioning_data
+    job_provisioning_data = get_instance_provisioning_data(instance_model)
+    if job_provisioning_data is None:
+        return None
+    job_provisioning_data.instance_type = get_shared_instance_type(
+        job_provisioning_data.instance_type, blocks, total_blocks
+    )
+    return job_provisioning_data.model_dump_json()
 
 
 def get_extra_authorized_keys(run_spec: RunSpec) -> list[str]:

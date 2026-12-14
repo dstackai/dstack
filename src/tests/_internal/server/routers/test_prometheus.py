@@ -31,7 +31,6 @@ from dstack._internal.server.testing.common import (
     get_auth_headers,
     get_instance_offer_with_availability,
     get_job_provisioning_data,
-    get_job_runtime_data,
     get_run_spec,
 )
 
@@ -112,10 +111,15 @@ class TestGetPrometheusMetrics:
             """),
         )
         project_1 = await _create_project(session, "project-1", user)
-        # jrd.offer.instance.resources has higher priority than jpd.instance_type.resources,
-        # should be ignored
-        jpd_1_1 = get_job_provisioning_data(backend=BackendType.AWS, gpu_count=4, gpu_name="T4")
-        jrd_1_1 = get_job_runtime_data(offer=offer)
+        jpd_1_1 = get_job_provisioning_data(
+            backend=BackendType.AWS,
+            cpu_count=32,
+            memory_gib=128,
+            gpu_count=2,
+            gpu_name="V4",
+            gpu_memory_gib=16,
+            price=12,
+        )
         job_1_1 = await _create_job(
             session=session,
             run_name="run-1",
@@ -123,7 +127,6 @@ class TestGetPrometheusMetrics:
             user=user,
             status=JobStatus.RUNNING,
             job_provisioning_data=jpd_1_1,
-            job_runtime_data=jrd_1_1,
             submitted_at=FAKE_NOW - timedelta(seconds=120),
         )
         await create_job_prometheus_metrics(

@@ -1269,8 +1269,13 @@ class TestJobTerminatingWorker:
             (EventTargetType.JOB, job.id),
         }
 
+    @pytest.mark.parametrize("assigned_by_older_server", [False, True])
     async def test_terminates_job_on_shared_instance(
-        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobTerminatingWorker,
+        assigned_by_older_server: bool,
     ):
         project = await create_project(session)
         user = await create_user(session)
@@ -1283,8 +1288,12 @@ class TestJobTerminatingWorker:
             busy_blocks=3,
         )
         run = await create_run(session=session, project=project, repo=repo, user=user)
-        shared_offer = get_instance_offer_with_availability(blocks=2, total_blocks=4)
-        jrd = get_job_runtime_data(offer=shared_offer)
+        if assigned_by_older_server:
+            # Older servers stored the job's blocks only in the offer
+            shared_offer = get_instance_offer_with_availability(blocks=2, total_blocks=4)
+            jrd = get_job_runtime_data(offer=shared_offer)
+        else:
+            jrd = get_job_runtime_data(blocks=2, total_blocks=4)
         job = await create_job(
             session=session,
             run=run,

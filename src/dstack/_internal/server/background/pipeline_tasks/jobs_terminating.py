@@ -17,11 +17,11 @@ from dstack._internal.core.models.gateways import GatewayReplicaStatus
 from dstack._internal.core.models.instances import InstanceStatus, InstanceTerminationReason
 from dstack._internal.core.models.runs import (
     JobProvisioningData,
-    JobRuntimeData,
     JobSpec,
     JobStatus,
     JobTerminationReason,
     RunTerminationReason,
+    get_job_blocks,
 )
 from dstack._internal.server import settings
 from dstack._internal.server.background.pipeline_tasks.base import (
@@ -767,7 +767,8 @@ async def _process_terminating_job(
         result.job_update_map["volumes_detached_at"] = NOW_PLACEHOLDER
 
     instance_update_map = get_or_error(result.instance_update_map)
-    busy_blocks = instance_model.busy_blocks - _get_job_occupied_blocks(jrd)
+    job_blocks, _ = get_job_blocks(jrd)
+    busy_blocks = instance_model.busy_blocks - job_blocks
     instance_update_map["busy_blocks"] = busy_blocks
     if instance_model.status != InstanceStatus.BUSY or jpd is None or not jpd.dockerized:
         if instance_model.status not in InstanceStatus.finished_statuses():
@@ -1004,12 +1005,6 @@ def _get_volume_update_rows(volume_models: list[VolumeModel]) -> list[_VolumeUpd
         }
         for volume_model in volume_models
     ]
-
-
-def _get_job_occupied_blocks(jrd: Optional[JobRuntimeData]) -> int:
-    if jrd is not None and jrd.offer is not None:
-        return jrd.offer.blocks
-    return 1
 
 
 async def _stop_container(

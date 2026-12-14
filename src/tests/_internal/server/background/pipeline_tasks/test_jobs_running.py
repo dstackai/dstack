@@ -1613,6 +1613,47 @@ class TestJobRunningWorker:
         assert job_provisioning_data.hostname == "1.2.3.4"
         assert job_provisioning_data.internal_ip == "10.0.0.1"
 
+    async def test_provisioning_job_on_shared_instance_picks_up_its_share_of_instance(
+        self, test_db, session: AsyncSession, worker: JobRunningWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+            job_provisioning_data=get_job_provisioning_data(
+                dockerized=True, hostname="1.2.3.4", cpu_count=8, memory_gib=32
+            ),
+            total_blocks=2,
+            busy_blocks=1,
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.PROVISIONING,
+            submitted_at=get_current_datetime(),
+            job_provisioning_data=get_job_provisioning_data(
+                dockerized=True, hostname=None, cpu_count=4, memory_gib=16
+            ),
+            job_runtime_data=get_job_runtime_data(blocks=1, total_blocks=2),
+            instance=instance,
+            instance_assigned=True,
+        )
+
+        await _process_job(session, worker, job)
+
+        await session.refresh(job)
+        assert job.status == JobStatus.PROVISIONING
+        job_provisioning_data = validate_json_extra_ignore(
+            JobProvisioningData, get_or_error(job.job_provisioning_data)
+        )
+        assert job_provisioning_data.hostname == "1.2.3.4"
+        assert job_provisioning_data.instance_type.resources.cpus == 4
+        assert job_provisioning_data.instance_type.resources.memory_mib == 16 * 1024
+
     async def test_waiting_for_replica_ip_blocks_only_runner_submission(
         self,
         test_db,

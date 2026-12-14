@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, joinedload, load_only
 
 from dstack._internal.core.models.instances import InstanceStatus
-from dstack._internal.core.models.runs import JobStatus, RunStatus
+from dstack._internal.core.models.runs import JobStatus, RunStatus, get_job_instance_type
 from dstack._internal.server.models import (
     FleetModel,
     InstanceModel,
@@ -153,12 +153,8 @@ async def get_job_metrics(session: AsyncSession) -> Iterable[Metric]:
         jpd = get_job_provisioning_data(job)
         if jpd is None:
             continue
-        jrd = get_job_runtime_data(job)
-        resources = jpd.instance_type.resources
+        resources = get_job_instance_type(jpd, get_job_runtime_data(job)).resources
         price = jpd.price
-        if jrd is not None and jrd.offer is not None:
-            resources = jrd.offer.instance.resources
-            price = jrd.offer.price
         gpus = resources.gpus
         cpus = resources.cpus
         run_spec = get_run_spec(job.run)

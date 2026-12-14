@@ -21,6 +21,13 @@ from dstack._internal.core.models.runs import (
     RunSpec,
     RunStatus,
     RunTerminationReason,
+    get_job_blocks,
+    get_job_instance_type,
+)
+from dstack._internal.server.testing.common import (
+    get_instance_offer_with_availability,
+    get_job_provisioning_data,
+    get_job_runtime_data,
 )
 
 
@@ -175,3 +182,51 @@ class TestRunSpec:
     def test_missing_configuration_rejected(self):
         with pytest.raises(ValidationError, match="configuration"):
             validate_extra_ignore(RunSpec, {})
+
+
+class TestGetJobBlocks:
+    def test_returns_one_block_without_runtime_data(self):
+        assert get_job_blocks(None) == (1, 1)
+
+    def test_returns_runtime_data_blocks(self):
+        offer = get_instance_offer_with_availability(blocks=1, total_blocks=1)
+        jrd = get_job_runtime_data(offer=offer, blocks=2, total_blocks=4)
+        assert get_job_blocks(jrd) == (2, 4)
+
+    def test_returns_offer_blocks_if_assigned_by_older_server(self):
+        offer = get_instance_offer_with_availability(blocks=2, total_blocks=4)
+        jrd = get_job_runtime_data(offer=offer)
+        assert get_job_blocks(jrd) == (2, 4)
+
+    def test_returns_one_block_without_blocks_and_offer(self):
+        assert get_job_blocks(get_job_runtime_data()) == (1, 1)
+
+
+class TestGetJobInstanceType:
+    def test_returns_provisioning_data_instance_type_if_offer_differs(self):
+        # E.g., a Kubernetes pod scheduled on another node than the offer's
+        jpd = get_job_provisioning_data(gpu_count=1, gpu_name="H100")
+        offer = get_instance_offer_with_availability(gpu_count=1, gpu_name="A100")
+        jrd = get_job_runtime_data(offer=offer, blocks=1, total_blocks=1)
+        assert get_job_instance_type(jpd, jrd) == jpd.instance_type
+
+    def test_returns_provisioning_data_instance_type_on_shared_instance(self):
+        jpd = get_job_provisioning_data(cpu_count=4, gpu_count=2, gpu_name="H100")
+        offer = get_instance_offer_with_availability(
+            cpu_count=4, gpu_count=2, gpu_name="A100", blocks=1, total_blocks=4
+        )
+        jrd = get_job_runtime_data(offer=offer, blocks=1, total_blocks=4)
+        assert get_job_instance_type(jpd, jrd) == jpd.instance_type
+
+    def test_returns_offer_instance_type_on_shared_instance_if_assigned_by_older_server(self):
+        # Older servers copied the whole instance type to the job's provisioning data
+        jpd = get_job_provisioning_data(cpu_count=8, gpu_count=4)
+        offer = get_instance_offer_with_availability(
+            cpu_count=4, gpu_count=2, blocks=2, total_blocks=4
+        )
+        jrd = get_job_runtime_data(offer=offer)
+        assert get_job_instance_type(jpd, jrd) == offer.instance
+
+    def test_returns_provisioning_data_instance_type_without_runtime_data(self):
+        jpd = get_job_provisioning_data()
+        assert get_job_instance_type(jpd, None) == jpd.instance_type
