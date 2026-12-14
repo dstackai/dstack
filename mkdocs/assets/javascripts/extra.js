@@ -477,3 +477,27 @@ window.addEventListener("DOMContentLoaded", function() {
         }
       });
 })()
+
+// GA4 events. Material's analytics integration (extra.analytics in mkdocs.yml) loads gtag.
+function gtag() {
+    (window.dataLayer = window.dataLayer || []).push(arguments);
+}
+
+document.addEventListener("click", event => {
+    const copy = event.target.closest("[data-clipboard-target], .dstack-termy-copy");
+    if (copy) {
+        const code = copy.dstackTermynalCopyText ?? document.querySelector(copy.dataset.clipboardTarget)?.textContent ?? "";
+        gtag("event", "code_copy", { code: code.trim().split("\n")[0].slice(0, 100) });
+    }
+    const tab = event.target.closest(".tabbed-labels > label");
+    if (tab) {
+        gtag("event", "tab_select", { tab: tab.textContent.trim() });
+    }
+});
+
+document.addEventListener("focusout", event => {
+    if (event.target.matches(".md-search__input") && event.target.value
+        && !document.querySelector(".md-search-result__item")) {
+        gtag("event", "search_no_results", { search_term: event.target.value });
+    }
+});

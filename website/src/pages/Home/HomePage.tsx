@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import Button from '@cloudscape-design/components/button';
+import { track } from '../../analytics';
 import { useLayoutContext } from '../../App';
 import { heroButtonStyle } from '../../cloudscape-theme';
 import { HeroSquircle } from '../../components/HeroSquircle';
@@ -9,6 +11,23 @@ import { TrustedBySection } from './TrustedBySection';
 
 export function HomePage() {
   const { theme } = useLayoutContext();
+
+  // section_view, once per section, when its heading first comes into view.
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          track('section_view', { section: (entry.target as HTMLElement).innerText.replace(/\s+/g, ' ') });
+          observer.unobserve(entry.target);
+        }
+      },
+      { threshold: 0.5 },
+    );
+    document.querySelectorAll('.home-stack h2').forEach(heading => observer.observe(heading));
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <main className="home-main">
       <section className="home-hero">
