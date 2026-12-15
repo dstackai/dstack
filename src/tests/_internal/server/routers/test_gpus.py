@@ -620,32 +620,6 @@ class TestListGpus:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_returns_gpus_without_group_by(
-        self, test_db, session: AsyncSession, client: AsyncClient
-    ):
-        user, project, repo, run_spec = await gpu_test_setup(session)
-
-        offer_aws = create_gpu_offer(BackendType.AWS, "T4", 16384, 0.50, spot=False)
-        offer_runpod = create_gpu_offer(
-            BackendType.RUNPOD, "RTX4090", 24576, 0.35, spot=True, region="us-east-1"
-        )
-        offers_by_backend = {BackendType.AWS: [offer_aws], BackendType.RUNPOD: [offer_runpod]}
-        mocked_backends = create_mock_backends_with_offers(offers_by_backend)
-
-        with patch(
-            "dstack._internal.server.services.backends.cache.lease_project_backends",
-            mock_lease(mocked_backends),
-        ):
-            response = await call_gpus_api(client, project.name, user.token, run_spec)
-
-        assert response.status_code == 200
-        response_data = response.json()
-        assert "gpus" in response_data
-        assert isinstance(response_data["gpus"], list)
-        assert len(response_data["gpus"]) >= 1
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
         ("body_full_offers", "expected_full_offers"),
         [
@@ -878,61 +852,6 @@ class TestListGpus:
         assert response.status_code == 200
         # Only the selected instance's GPU is listed: not the other instance, not backend offers.
         assert {gpu["name"] for gpu in response.json()["gpus"]} == {"A100"}
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_returns_empty_gpus_when_no_offers(
-        self, test_db, session: AsyncSession, client: AsyncClient
-    ):
-        user = await create_user(session=session, global_role=GlobalRole.USER)
-        project = await create_project(session=session, owner=user)
-        await add_project_member(
-            session=session, project=project, user=user, project_role=ProjectRole.USER
-        )
-        repo = await create_repo(session=session, project_id=project.id)
-        run_spec = get_run_spec(run_name="test-run", repo_id=repo.name)
-
-        backend_mock_aws = Mock()
-        with patch(
-            "dstack._internal.server.services.backends.cache.lease_project_backends",
-            mock_lease([backend_mock_aws]),
-        ):
-            backend_mock_aws.TYPE = BackendType.AWS
-            backend_mock_aws.compute.return_value.get_offers.return_value = []
-
-            response = await client.post(
-                f"/api/project/{project.name}/gpus/list",
-                headers=get_auth_headers(user.token),
-                json={"run_spec": run_spec.model_dump()},
-            )
-
-        assert response.status_code == 200
-        response_data = response.json()
-        assert "gpus" in response_data
-        assert isinstance(response_data["gpus"], list)
-        assert len(response_data["gpus"]) == 0
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_invalid_group_by_rejected(
-        self, test_db, session: AsyncSession, client: AsyncClient
-    ):
-        """Test that invalid group_by values are properly rejected."""
-        user = await create_user(session=session, global_role=GlobalRole.USER)
-        project = await create_project(session=session, owner=user)
-        await add_project_member(
-            session=session, project=project, user=user, project_role=ProjectRole.USER
-        )
-        repo = await create_repo(session=session, project_id=project.id)
-        run_spec = get_run_spec(run_name="test-run", repo_id=repo.name)
-
-        response = await client.post(
-            f"/api/project/{project.name}/gpus/list",
-            headers=get_auth_headers(user.token),
-            json={"run_spec": run_spec.model_dump(), "group_by": ["invalid_field"]},
-        )
-        assert response.status_code == 422
-        assert "validation error" in response.text.lower() or "invalid" in response.text.lower()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)

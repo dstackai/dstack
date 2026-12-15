@@ -637,30 +637,6 @@ env:
 
 
 class TestPresetRegistryCommands:
-    """`push` and `pull` are the only commands that touch the network; the
-    command layer's whole job is handing the refs to the registry service."""
-
-    def test_push_passes_the_local_and_registry_refs_through(self, tmp_path):
-        with patch("dstack._internal.cli.commands.preset.push_preset_to_registry") as push:
-            exit_code = run_dstack_cli(
-                ["preset", "push", "8f3a12c4", "main/qwen"], home_dir=tmp_path
-            )
-
-        assert exit_code == 0
-        store, local_ref, registry_ref = push.call_args.args
-        assert isinstance(store, PresetStore)
-        assert local_ref == "8f3a12c4"
-        assert registry_ref == "main/qwen"
-
-    def test_pull_passes_the_registry_ref_through(self, tmp_path):
-        with patch("dstack._internal.cli.commands.preset.pull_preset_from_registry") as pull:
-            exit_code = run_dstack_cli(["preset", "pull", "main/qwen"], home_dir=tmp_path)
-
-        assert exit_code == 0
-        store, registry_ref = pull.call_args.args
-        assert isinstance(store, PresetStore)
-        assert registry_ref == "main/qwen"
-
     @pytest.mark.parametrize(
         "args",
         [

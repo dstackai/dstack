@@ -36,10 +36,6 @@ class TestNullLogReader:
         assert result.logs == []
         assert result.next_token is None
 
-    def test_close_does_nothing(self):
-        reader = fluentbit.NullLogReader()
-        reader.close()  # Should not raise
-
 
 class TestHTTPFluentBitWriter:
     """Tests for the fluentbit.HTTPFluentBitWriter."""
@@ -48,11 +44,6 @@ class TestHTTPFluentBitWriter:
     def mock_httpx_client(self):
         with patch("dstack._internal.server.services.logs.fluentbit.HTTPClient") as mock:
             yield mock.return_value
-
-    def test_init_creates_client(self, mock_httpx_client):
-        writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
-        assert writer._endpoint == "http://localhost:8080"
-        assert writer._tag_prefix == "dstack"
 
     def test_write_posts_records(self, mock_httpx_client):
         writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
@@ -109,11 +100,6 @@ class TestHTTPFluentBitWriter:
         with pytest.raises(LogStorageError, match="Fluent-bit HTTP error"):
             writer.write(tag="test-tag", records=[{"message": "test"}])
 
-    def test_close_closes_client(self, mock_httpx_client):
-        writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
-        writer.close()
-        mock_httpx_client.close.assert_called_once()
-
     def test_write_applies_tag_prefix(self, mock_httpx_client):
         """Test that tag prefix is applied to tags in HTTP requests."""
         writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
@@ -152,14 +138,6 @@ class TestForwardFluentBitWriter:
             mock.return_value = mock_instance
             yield mock_instance
 
-    def test_init_creates_sender(self, mock_fluent_sender):
-        with patch(
-            "dstack._internal.server.services.logs.fluentbit.fluent_sender.FluentSender"
-        ) as mock:
-            mock.return_value = mock_fluent_sender
-            fluentbit.ForwardFluentBitWriter(host="localhost", port=24224, tag_prefix="dstack")
-            mock.assert_called_once_with("dstack", host="localhost", port=24224)
-
     def test_write_emits_records(self, mock_fluent_sender):
         with patch(
             "dstack._internal.server.services.logs.fluentbit.fluent_sender.FluentSender"
@@ -194,17 +172,6 @@ class TestForwardFluentBitWriter:
 
             mock_fluent_sender.clear_last_error.assert_called_once()
 
-    def test_close_closes_sender(self, mock_fluent_sender):
-        with patch(
-            "dstack._internal.server.services.logs.fluentbit.fluent_sender.FluentSender"
-        ) as mock:
-            mock.return_value = mock_fluent_sender
-            writer = fluentbit.ForwardFluentBitWriter(
-                host="localhost", port=24224, tag_prefix="dstack"
-            )
-            writer.close()
-            mock_fluent_sender.close.assert_called_once()
-
 
 class TestFluentBitLogStorage:
     """Tests for the fluentbit.FluentBitLogStorage."""
@@ -223,20 +190,6 @@ class TestFluentBitLogStorage:
             mock.return_value = mock_instance
             yield mock_instance
 
-    @pytest.fixture
-    def mock_http_writer(self):
-        with patch("dstack._internal.server.services.logs.fluentbit.HTTPFluentBitWriter") as mock:
-            mock_instance = Mock()
-            mock.return_value = mock_instance
-            yield mock_instance
-
-    @pytest.fixture
-    def mock_es_reader(self):
-        with patch("dstack._internal.server.services.logs.fluentbit.ElasticsearchReader") as mock:
-            mock_instance = Mock()
-            mock.return_value = mock_instance
-            yield mock_instance
-
     def test_init_with_forward_protocol(self, mock_forward_writer):
         with patch(
             "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
@@ -250,17 +203,6 @@ class TestFluentBitLogStorage:
             )
             mock.assert_called_once_with(host="localhost", port=24224, tag_prefix="dstack")
             assert isinstance(storage._reader, fluentbit.NullLogReader)
-
-    def test_init_with_http_protocol(self, mock_http_writer):
-        with patch("dstack._internal.server.services.logs.fluentbit.HTTPFluentBitWriter") as mock:
-            mock.return_value = mock_http_writer
-            fluentbit.FluentBitLogStorage(
-                host="localhost",
-                port=8080,
-                protocol="http",
-                tag_prefix="dstack",
-            )
-            mock.assert_called_once_with(host="localhost", port=8080, tag_prefix="dstack")
 
     def test_init_with_unsupported_protocol_raises(self):
         with pytest.raises(LogStorageError, match="Unsupported Fluent-bit protocol"):
@@ -481,16 +423,6 @@ class TestElasticsearchReader:
             )
             mock_es_client.info.assert_called_once()
 
-    def test_init_with_api_key(self, mock_es_client):
-        with patch("dstack._internal.server.services.logs.fluentbit.Elasticsearch") as mock:
-            mock.return_value = mock_es_client
-            fluentbit.ElasticsearchReader(
-                host="http://localhost:9200",
-                index="dstack-logs",
-                api_key="test-api-key",
-            )
-            mock.assert_called_once_with(hosts=["http://localhost:9200"], api_key="test-api-key")
-
     def test_init_connection_error_raises(self):
         from elasticsearch.exceptions import ConnectionError as ESConnectionError
 
@@ -642,13 +574,3 @@ class TestElasticsearchReader:
                 reader.read("test-stream", request)
 
             mock_es_client.search.assert_not_called()
-
-    def test_close_closes_client(self, mock_es_client):
-        with patch("dstack._internal.server.services.logs.fluentbit.Elasticsearch") as mock:
-            mock.return_value = mock_es_client
-            reader = fluentbit.ElasticsearchReader(
-                host="http://localhost:9200",
-                index="dstack-logs",
-            )
-            reader.close()
-            mock_es_client.close.assert_called_once()

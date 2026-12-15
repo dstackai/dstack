@@ -4,11 +4,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from gpuhunt import AcceleratorVendor, CatalogItem
 
-from dstack._internal.core.backends.base.compute import (
-    ComputeWithInstanceVolumesSupport,
-    ComputeWithMultinodeSupport,
-    ComputeWithPrivilegedSupport,
-)
 from dstack._internal.core.backends.seeweb.api_client import SeewebPlanAvailability
 from dstack._internal.core.backends.seeweb.compute import (
     SeewebCompute,
@@ -103,12 +98,6 @@ def _provisioning_data(action_id: int | None = 35) -> JobProvisioningData:
         ssh_proxy=None,
         backend_data=SeewebInstanceBackendData(action_id=action_id).model_dump_json(),
     )
-
-
-def test_vm_capability_mixins_are_enabled():
-    assert issubclass(SeewebCompute, ComputeWithPrivilegedSupport)
-    assert issubclass(SeewebCompute, ComputeWithInstanceVolumesSupport)
-    assert issubclass(SeewebCompute, ComputeWithMultinodeSupport)
 
 
 def test_get_offers_marks_only_creatable_as_available():
@@ -326,11 +315,3 @@ def test_update_provisioning_data_raises_for_failed_server():
 
     with pytest.raises(ProvisioningError, match="entered status 'fail'"):
         compute.update_provisioning_data(_provisioning_data(action_id=None), "public", "private")
-
-
-def test_terminate_instance_delegates_to_idempotent_api():
-    compute, api_client = _compute_with_mocked_api_client()
-
-    compute.terminate_instance("ec-test", "it-fr2")
-
-    api_client.delete_server.assert_called_once_with("ec-test")

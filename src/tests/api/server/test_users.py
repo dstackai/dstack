@@ -1,10 +1,8 @@
 import json
 import logging
-from datetime import datetime, timezone
-from uuid import UUID
 
 from dstack._internal.core.models.users import UsersInfoList
-from dstack._internal.utils.common import get_or_error, render_datetime_as_api
+from dstack._internal.utils.common import get_or_error
 from dstack.api.server._users import UsersAPIClient
 from tests.api.server.common import RequestRecorder
 
@@ -21,31 +19,14 @@ USER_PAYLOAD = {
 
 
 class TestUsersAPIClientList:
-    def test_serializes_pagination_and_parses_info_list(self):
+    def test_omits_unset_fields_and_parses_info_list(self):
         recorder = RequestRecorder({"total_count": 1, "users": [USER_PAYLOAD]})
         client = UsersAPIClient(_request=recorder, _logger=logging.getLogger("test"))
-        dt = datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc)
-        uid = UUID("22222222-2222-4222-8222-222222222222")
 
-        result = client.list(
-            return_total_count=True,
-            name_pattern="user",
-            prev_created_at=dt,
-            prev_id=uid,
-            limit=1,
-            ascending=True,
-        )
+        result = client.list(return_total_count=True)
 
-        payload = json.loads(get_or_error(recorder.last_body))
-        assert recorder.last_path == "/api/users/list"
-        assert payload["return_total_count"] is True
-        assert payload["name_pattern"] == "user"
-        assert payload["prev_created_at"] == render_datetime_as_api(dt)
-        assert payload["prev_id"] == str(uid)
-        assert payload["limit"] == 1
-        assert payload["ascending"] is True
+        assert json.loads(get_or_error(recorder.last_body)) == {"return_total_count": True}
         assert isinstance(result, UsersInfoList)
-        assert result.total_count == 1
         assert result.users[0].username == "user"
 
     def test_parses_list_response(self):

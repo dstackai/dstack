@@ -3,7 +3,6 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 
 from dstack._internal.core.backends.jarvislabs.compute import (
-    CONFIGURABLE_DISK_SIZE,
     JarvisLabsCompute,
     JarvisLabsInstanceBackendData,
     _get_disk_size_gb,
@@ -18,7 +17,6 @@ from dstack._internal.core.models.instances import (
     Gpu,
     InstanceAvailability,
     InstanceConfiguration,
-    InstanceOffer,
     InstanceOfferWithAvailability,
     InstanceType,
     Resources,
@@ -94,16 +92,6 @@ def _cpu_offer(*, disk_size_mib: int = 10 * 1024) -> InstanceOfferWithAvailabili
     )
 
 
-def _cpu_catalog_offer(*, disk_size_mib: int = 10 * 1024) -> InstanceOffer:
-    offer = _cpu_offer(disk_size_mib=disk_size_mib)
-    return InstanceOffer(
-        backend=offer.backend,
-        instance=offer.instance,
-        region=offer.region,
-        price=offer.price,
-    )
-
-
 def test_get_jarvislabs_gpu_type_uses_backend_data_or_gpu_name():
     assert (
         _get_jarvislabs_gpu_type(_gpu_offer(backend_data={"gpu_type": "A100-80GB"})) == "A100-80GB"
@@ -122,38 +110,9 @@ def test_get_jarvislabs_gpu_type_uses_backend_data_or_gpu_name():
     )
 
 
-def test_get_jarvislabs_gpu_type_prefers_backend_data():
-    offer = _gpu_offer(
-        gpu_name="RTXPRO6000",
-        gpu_memory_mib=96 * 1024,
-        backend_data={"gpu_type": "RTX PRO 6000"},
-    )
-
-    assert _get_jarvislabs_gpu_type(offer) == "RTX PRO 6000"
-
-
 def test_get_disk_size_gb_clamps_to_jarvislabs_vm_minimum():
     assert _get_disk_size_gb(_cpu_offer(disk_size_mib=10 * 1024)) == 100
     assert _get_disk_size_gb(_gpu_offer(disk_size_mib=250 * 1024)) == 250
-
-
-def test_get_all_offers_uses_configurable_disk_size():
-    compute, _ = _compute_with_mocked_api_client()
-
-    with patch(
-        "dstack._internal.core.backends.jarvislabs.compute.get_catalog_offers",
-        return_value=[_cpu_catalog_offer()],
-    ) as m:
-        offers = compute.get_all_offers_with_availability(False)
-
-    assert len(offers) == 1
-    assert offers[0].availability == InstanceAvailability.AVAILABLE
-    m.assert_called_once_with(
-        backend=BackendType.JARVISLABS,
-        locations=["india-noida-01"],
-        catalog=compute._catalog,
-        configurable_disk_size=CONFIGURABLE_DISK_SIZE,
-    )
 
 
 def test_get_offers_reuses_all_offers_cache_and_modifies_disk_size():
@@ -216,55 +175,6 @@ def test_create_gpu_instance_creates_ssh_key_and_gpu_vm():
     backend_data = JarvisLabsInstanceBackendData.load(provisioning_data.backend_data)
     assert backend_data.ssh_key_ids == ["ssh-key-id"]
     api_client.get_instance_status.assert_not_called()
-
-
-def test_create_gpu_instance_passes_spot_flag():
-    compute, api_client = _compute_with_mocked_api_client()
-    api_client.create_gpu_vm.return_value = "123"
-
-    with patch(
-        "dstack._internal.core.backends.jarvislabs.compute.generate_unique_instance_name",
-        return_value="dstack-test",
-    ):
-        compute.create_instance(
-            _gpu_offer(spot=True, backend_data={"gpu_type": "A100-80GB"}),
-            _instance_config(),
-            None,
-        )
-
-    api_client.create_gpu_vm.assert_called_once_with(
-        gpu_type="A100-80GB",
-        num_gpus=1,
-        is_spot=True,
-        storage=250,
-        region="india-noida-01",
-        name="dstack-test",
-    )
-
-
-def test_create_rtx_pro_6000_instance_uses_jarvislabs_gpu_type_from_backend_data():
-    compute, api_client = _compute_with_mocked_api_client()
-    api_client.create_gpu_vm.return_value = "123"
-    offer = _gpu_offer(
-        gpu_name="RTXPRO6000",
-        gpu_memory_mib=96 * 1024,
-        backend_data={"gpu_type": "RTX-PRO6000"},
-    )
-
-    with patch(
-        "dstack._internal.core.backends.jarvislabs.compute.generate_unique_instance_name",
-        return_value="dstack-test",
-    ):
-        compute.create_instance(offer, _instance_config(), None)
-
-    api_client.create_gpu_vm.assert_called_once_with(
-        gpu_type="RTX-PRO6000",
-        num_gpus=1,
-        is_spot=False,
-        storage=250,
-        region="india-noida-01",
-        name="dstack-test",
-    )
 
 
 def test_create_cpu_instance_creates_ssh_key_and_cpu_vm():

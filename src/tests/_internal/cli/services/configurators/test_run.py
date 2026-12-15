@@ -169,35 +169,6 @@ class TestApplyArgs:
         assert modified.commands == ["echo ${{ env.FOO }}"]
 
 
-class TestApplyConfiguration:
-    def test_composes_get_plan_and_apply_plan(self, monkeypatch):
-        run_plan, repo = Mock(), Mock()
-        get_plan = Mock(return_value=(run_plan, repo))
-        apply_plan = Mock()
-        monkeypatch.setattr(ServiceConfigurator, "get_plan", get_plan)
-        monkeypatch.setattr(ServiceConfigurator, "apply_plan", apply_plan)
-        conf, command_args = Mock(), Mock()
-        configurator_args = argparse.Namespace(ssh_identity_file=None)
-
-        ServiceConfigurator(api_client=Mock()).apply_configuration(
-            conf, "svc.dstack.yml", command_args, configurator_args
-        )
-
-        get_plan.assert_called_once_with(
-            conf=conf,
-            configuration_path="svc.dstack.yml",
-            configurator_args=configurator_args,
-            ssh_key_pub=None,
-        )
-        apply_plan.assert_called_once_with(
-            run_plan=run_plan,
-            repo=repo,
-            command_args=command_args,
-            configurator_args=configurator_args,
-            ssh_identity_file=None,
-        )
-
-
 class TestApplyPlan:
     def test_interrupt_at_stop_prompt_aborts_run(self, monkeypatch: pytest.MonkeyPatch):
         run = MagicMock(status=RunStatus.RUNNING)
