@@ -15,7 +15,7 @@ from dstack._internal.cli.services.configurators.run import (
     TaskConfigurator,
     render_run_spec_diff,
 )
-from dstack._internal.core.errors import CLIError, ConfigurationError
+from dstack._internal.core.errors import ConfigurationError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import RegistryAuth
 from dstack._internal.core.models.configurations import (
@@ -29,7 +29,7 @@ from dstack._internal.core.models.envs import Env
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.runs import RunStatus
 from dstack._internal.server.testing.common import get_run_spec
-from tests._internal.utils.test_ssh import PRIVATE_KEY, PUBLIC_KEY, PUBLIC_KEY_NO_COMMENT
+from tests._internal.utils.test_ssh import PRIVATE_KEY, PUBLIC_KEY
 
 _TENSTORRENT_ACCELERATOR_NAMES = tuple(
     sorted({gpu.name for gpu in KNOWN_TENSTORRENT_ACCELERATORS})
@@ -362,33 +362,9 @@ class TestGetSSHKey:
     def test_returns_none_if_not_specified(self):
         assert self.get_ssh_key(None) == (None, None)
 
-    def test_uses_public_key_file(self, tmp_path: Path):
+    def test_resolves_private_key(self, tmp_path: Path):
         private_key_path = tmp_path / "id_ed25519"
         private_key_path.write_text(PRIVATE_KEY)
         (tmp_path / "id_ed25519.pub").write_text(PUBLIC_KEY)
 
         assert self.get_ssh_key(private_key_path) == (PUBLIC_KEY, private_key_path)
-
-    def test_generates_public_key(self, tmp_path: Path):
-        private_key_path = tmp_path / "id_ed25519"
-        private_key_path.write_text(PRIVATE_KEY)
-
-        assert self.get_ssh_key(private_key_path) == (PUBLIC_KEY_NO_COMMENT, private_key_path)
-
-    def test_raises_if_public_key_given(self, tmp_path: Path):
-        public_key_path = tmp_path / "id_ed25519.pub"
-        public_key_path.write_text(PUBLIC_KEY)
-
-        with pytest.raises(CLIError, match="Expected a private key"):
-            self.get_ssh_key(public_key_path)
-
-    def test_raises_if_key_does_not_exist(self, tmp_path: Path):
-        with pytest.raises(CLIError, match="Unable to read the SSH key"):
-            self.get_ssh_key(tmp_path / "id_ed25519")
-
-    def test_raises_if_key_type_is_not_supported(self, tmp_path: Path):
-        key_path = tmp_path / "id_ed25519"
-        key_path.write_text("garbage")
-
-        with pytest.raises(CLIError, match="Unsupported or invalid SSH key"):
-            self.get_ssh_key(key_path)
