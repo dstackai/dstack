@@ -5,6 +5,7 @@ from dstack._internal.core.backends.kubernetes.models import (
     KubernetesProxyJumpConfig,
 )
 from dstack._internal.core.backends.models import AnyBackendConfigWithCreds
+from dstack._internal.core.backends.verda.models import VerdaBackendConfigWithCreds
 from dstack._internal.core.models.common import IncludeExcludeStrDictType
 
 
@@ -17,6 +18,16 @@ def get_backend_config_excludes(config: AnyBackendConfigWithCreds) -> IncludeExc
     excludes: IncludeExcludeStrDictType = {}
     if isinstance(config, GCPBackendConfigWithCreds) and config.tpu is None:
         excludes["tpu"] = True
+    if (
+        isinstance(config, GCPBackendConfigWithCreds)
+        and config.experimental_instance_types is None
+    ):
+        excludes["experimental_instance_types"] = True
+    if (
+        isinstance(config, VerdaBackendConfigWithCreds)
+        and config.experimental_instance_types is None
+    ):
+        excludes["experimental_instance_types"] = True
     if isinstance(config, HotAisleBackendConfigWithCreds) and config.bare_metal is None:
         excludes["bare_metal"] = True
     if isinstance(config, KubernetesBackendConfigWithCreds):
