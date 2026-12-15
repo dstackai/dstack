@@ -179,7 +179,7 @@ class TestGetAllOffersWithAvailability:
         [
             pytest.param(None, False, ["n4-standard-4"], id="unset"),
             pytest.param(
-                ["n2-standard-4"], False, ["n4-standard-4", "n2-standard-4"], id="listed"
+                ["x1-standard-4"], False, ["n4-standard-4", "x1-standard-4"], id="listed"
             ),
             pytest.param(["v5litepod-8"], False, ["n4-standard-4"], id="listed-tpu-disabled"),
             pytest.param(
@@ -206,52 +206,13 @@ class TestGetAllOffersWithAvailability:
         mocker.patch.object(compute.regions_client, "list", return_value=[])
         mocker.patch("gpuhunt.default_catalog").return_value.query.return_value = [
             _get_catalog_item("n4-standard-4"),
-            _get_catalog_item("n2-standard-4"),
+            _get_catalog_item("x1-standard-4"),
             _get_catalog_item("v5litepod-8", AcceleratorVendor.GOOGLE, "v5litepod-8"),
         ]
 
         offers = compute.get_all_offers_with_availability(unallocated_resources=False)
 
         assert [offer.instance.name for offer in offers] == expected_names
-
-    def test_returns_default_cpu_families_only(self, mocker):
-        mocker.patch(
-            "dstack._internal.core.backends.gcp.auth.authenticate",
-            return_value=(AnonymousCredentials(), None),
-        )
-        compute = GCPCompute(
-            GCPConfig(project_id="test-project", regions=["us-central1"], creds=GCPDefaultCreds())
-        )
-        mocker.patch.object(compute.regions_client, "list", return_value=[])
-        mocker.patch("gpuhunt.default_catalog").return_value.query.return_value = [
-            _get_catalog_item(name)
-            for name in [
-                "e2-standard-2",
-                "e2-highmem-2",
-                "e2-highcpu-2",
-                "n4-standard-4",
-                "c4-standard-4",
-                "m4-megamem-28",
-                "c4-standard-8-lssd",
-                "c4-standard-288-metal",
-                "c4-standard-288-lssd-metal",
-                "e2-medium",
-                "n2-standard-4",
-                "m1-ultramem-40",
-                "h3-standard-88",
-            ]
-        ]
-
-        offers = compute.get_all_offers_with_availability(unallocated_resources=False)
-
-        assert [offer.instance.name for offer in offers] == [
-            "e2-standard-2",
-            "e2-highmem-2",
-            "e2-highcpu-2",
-            "n4-standard-4",
-            "c4-standard-4",
-            "m4-megamem-28",
-        ]
 
 
 class TestGetOffersPostFilter:

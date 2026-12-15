@@ -68,8 +68,6 @@ LOCATIONS = [
     ("(South America) Brazil South", "brazilsouth"),
 ]
 LOCATION_VALUES = [loc[1] for loc in LOCATIONS]
-# `eastasia` offers only A10 and V100 GPUs, which most default locations also offer.
-# It is used only if configured explicitly.
 NON_DEFAULT_LOCATIONS = {"eastasia"}
 DEFAULT_LOCATIONS = [loc for loc in LOCATION_VALUES if loc not in NON_DEFAULT_LOCATIONS]
 MAIN_LOCATION = "eastus"
