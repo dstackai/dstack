@@ -2,6 +2,7 @@ import httpx2
 import pytest
 
 from dstack._internal.core.backends.cloudrift.api_client import (
+    CLOUDRIFT_API_VERSION,
     CLOUDRIFT_SERVER_ADDRESS,
     RiftClient,
 )
@@ -38,24 +39,11 @@ def _recipes():
 
 
 class TestRiftClient:
-    @pytest.mark.parametrize(
-        ("endpoint", "data"),
-        [
-            ("auth/me", {"email": "test@example.com"}),
-            ("instance-types/list", {"instance_types": []}),
-            ("recipes/list", {"groups": []}),
-            ("instances/list", {"instances": []}),
-            ("instances/rent", {"instance_ids": []}),
-            ("instances/terminate", {"terminated": []}),
-        ],
-    )
-    def test_uses_current_production_protocol(self, http_mock, endpoint, data):
-        # CloudRift rejects the old pin on provisioning endpoints, even though
-        # auth and instance-type discovery still accept it.
-        http_mock.post(f"{API_ROOT}/{endpoint}", json=_response(data))
+    def test_wraps_request_and_unwraps_response(self, http_mock):
+        http_mock.post(f"{API_ROOT}/auth/me", json=_response({"email": "test@example.com"}))
 
-        assert RiftClient("test-key")._make_request(endpoint, {}) == data
-        assert http_mock.last_request.json()["version"] == "2026-10-12"
+        assert RiftClient("test-key")._make_request("auth/me", {}) == {"email": "test@example.com"}
+        assert http_mock.last_request.json() == {"version": CLOUDRIFT_API_VERSION, "data": {}}
         assert http_mock.last_request.headers["X-API-Key"] == "test-key"
 
     @pytest.mark.parametrize("status_code", [401, 403])

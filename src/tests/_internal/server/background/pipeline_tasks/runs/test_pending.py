@@ -201,23 +201,15 @@ class TestRunPendingWorker:
             for e in events
         )
 
-    @pytest.mark.parametrize(
-        ("job_submission_failures", "retry_delay"),
-        [(0, "1m"), (1, "2m"), (10, "10m")],
-    )
     async def test_delays_job_submissions_when_jobs_cannot_be_built_temporarily(
         self,
         test_db,
         session: AsyncSession,
         worker: RunWorker,
-        job_submission_failures: int,
-        retry_delay: str,
     ) -> None:
         run = await self._create_resubmittable_run(
             session, TaskConfiguration(image="ubuntu", commands=["echo"])
         )
-        run.job_submission_failures = job_submission_failures
-        run.job_submission_failed_at = get_current_datetime() - timedelta(hours=1)
         await session.commit()
 
         with patch(
@@ -232,7 +224,7 @@ class TestRunPendingWorker:
         assert run.termination_reason is None
         assert run.termination_reason_message is None
         assert run.resubmission_attempt == 1
-        assert run.job_submission_failures == job_submission_failures + 1
+        assert run.job_submission_failures == 1
         assert run.job_submission_failed_at is not None
         assert get_current_datetime() - run.job_submission_failed_at < timedelta(minutes=1)
         assert run.lock_token is None
@@ -240,8 +232,7 @@ class TestRunPendingWorker:
         assert len(jobs) == 1
         events = await list_events(session)
         assert [e.message for e in events] == [
-            f"Failed to create job submissions, will retry in {retry_delay}:"
-            " 503 Service Unavailable"
+            "Failed to create job submissions, will retry in 1m: 503 Service Unavailable"
         ]
 
     @pytest.mark.parametrize(

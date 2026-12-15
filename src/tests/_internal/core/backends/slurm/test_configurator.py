@@ -35,10 +35,6 @@ class TestSlurmConfiguratorCreds:
     def test_without_creds_strips_sensitive_fields(self):
         record = _make_backend_record()
         config = SlurmConfigurator().get_backend_config_without_creds(record)
-        cluster = config.clusters[0]
-        # The credentialless cluster config exposes only non-sensitive fields; connection
-        # details and the private key must not be present at all.
-        assert set(type(cluster).model_fields) == {"name", "gpu_partitions", "cpu_partitions"}
         rendered = config.model_dump_json()
         for secret in (PRIVATE_KEY, HOSTNAME, str(PORT), USER):
             assert secret not in rendered

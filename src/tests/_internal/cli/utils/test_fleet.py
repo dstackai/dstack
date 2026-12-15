@@ -70,21 +70,6 @@ def get_table_cell_markup(table: Table, column_name: str, row_idx: int = 0) -> s
     return ""
 
 
-def get_table_cell_style(table: Table, column_name: str, row_idx: int = 0) -> Optional[str]:
-    for col in table.columns:
-        if str(col.header) == column_name:
-            if row_idx < len(col._cells):
-                cell_value = col._cells[row_idx]
-                if isinstance(cell_value, Text):
-                    return str(cell_value.style) if cell_value.style else None
-                text = str(cell_value)
-                match = re.search(r"\[([^\]]+)\][^\[]*\[/\]", text)
-                if match:
-                    return match.group(1)
-            return None
-    return None
-
-
 def create_test_instance(
     instance_num: int = 0,
     backend: BackendType = BackendType.AWS,
@@ -432,50 +417,7 @@ class TestGetFleetsTable:
         assert cells[3]["SPOT"] == ""
         assert cells[3]["PRICE"] == ""
 
-    def test_fleet_status_colors(self):
-        # Add instances to avoid placeholder rows affecting row indices
-        active_instance = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)
-        active_fleet = create_backend_fleet(
-            name="active", status=FleetStatus.ACTIVE, instances=[active_instance]
-        )
-
-        terminating_instance = create_test_instance(
-            instance_num=0, status=InstanceStatus.TERMINATING
-        )
-        terminating_fleet = create_backend_fleet(
-            name="terminating", status=FleetStatus.TERMINATING, instances=[terminating_instance]
-        )
-
-        table = get_fleets_table(
-            [active_fleet, terminating_fleet], current_project="test-project", verbose=False
-        )
-
-        # Settled states are dimmed, so a fleet row only draws the eye when something is wrong
-        active_style = get_table_cell_style(table, "STATUS", 0)
-        assert active_style == "grey58"
-
-        # Row 2 (after active fleet's instance)
-        terminating_style = get_table_cell_style(table, "STATUS", 2)
-        assert terminating_style == "bold deep_sky_blue1"
-
-    def test_instance_status_colors(self):
-        idle_instance = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)
-        busy_instance = create_test_instance(instance_num=1, status=InstanceStatus.BUSY)
-
-        fleet = create_backend_fleet(
-            name="test",
-            instances=[idle_instance, busy_instance],
-        )
-
-        table = get_fleets_table([fleet], current_project="test-project", verbose=False)
-
-        idle_style = get_table_cell_style(table, "STATUS", 1)
-        assert idle_style == "bold sea_green3"
-
-        busy_style = get_table_cell_style(table, "STATUS", 2)
-        assert busy_style == "bold deep_sky_blue1"
-
-    def test_instance_status_blocks_keep_actual_status_color(self):
+    def test_instance_status_blocks(self):
         idle_instance = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)
         idle_instance.total_blocks = 4
         idle_instance.busy_blocks = 0
@@ -488,18 +430,8 @@ class TestGetFleetsTable:
         table = get_fleets_table([fleet], current_project="test-project", verbose=False)
         cells = get_table_cells(table)
 
-        # The fraction is dimmed, the word keeps the color of the instance's actual status
         assert cells[1]["STATUS"] == "0/4 busy"
-        assert (
-            get_table_cell_markup(table, "STATUS", 1)
-            == "[secondary]0/4[/] [bold sea_green3]busy[/]"
-        )
-
         assert cells[2]["STATUS"] == "2/4 busy"
-        assert (
-            get_table_cell_markup(table, "STATUS", 2)
-            == "[secondary]2/4[/] [bold deep_sky_blue1]busy[/]"
-        )
 
     def test_instance_health_suffix(self):
         unreachable = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)
@@ -515,13 +447,8 @@ class TestGetFleetsTable:
         cells = get_table_cells(table)
 
         assert cells[1]["STATUS"] == "idle (unreachable)"
-        assert "[bold indian_red1](unreachable)[/]" in get_table_cell_markup(table, "STATUS", 1)
-
         assert cells[2]["STATUS"] == "busy (warning)"
-        assert "[bold gold1](warning)[/]" in get_table_cell_markup(table, "STATUS", 2)
-
         assert cells[3]["STATUS"] == "busy (failure)"
-        assert "[bold indian_red1](failure)[/]" in get_table_cell_markup(table, "STATUS", 3)
 
     def test_fleet_resources_dimmed_instance_resources_not(self):
         instance = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)

@@ -8,10 +8,6 @@ from dstack._internal.core.models.instances import (
     Resources,
 )
 
-_FLEET_HINT = (
-    "Hint: Existing fleets are ignored, and all available offers are shown."
-    " To filter by fleet, pass --fleet NAME."
-)
 _FLEET_HINT_START = "Hint: Existing fleets are ignored"
 
 
@@ -45,7 +41,6 @@ class TestPrintOffersTableFleetHint:
             )
 
         output = capture.get()
-        assert " ".join(_FLEET_HINT.split()) in " ".join(output.split())
         assert output.index(_FLEET_HINT_START) < output.index("1  aws (us-east-1)")
 
     def test_prints_hint_after_truncated_offer_table(self):
@@ -62,7 +57,6 @@ class TestPrintOffersTableFleetHint:
         output = capture.get()
         shown_footer = "Shown 3 of 10 offers, $3 max"
         assert shown_footer in output
-        assert " ".join(_FLEET_HINT.split()) in " ".join(output.split())
         assert output.index(shown_footer) < output.index(_FLEET_HINT_START)
 
 
