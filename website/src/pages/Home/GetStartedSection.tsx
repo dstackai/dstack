@@ -1,4 +1,4 @@
-import { Fragment, Ref, useId, useRef, useState } from 'react';
+import { Fragment, Ref, useEffect, useId, useRef, useState } from 'react';
 import CodeView from '@cloudscape-design/code-view/code-view';
 import shHighlight from '@cloudscape-design/code-view/highlight/sh';
 import Button, { ButtonProps } from '@cloudscape-design/components/button';
@@ -46,6 +46,7 @@ export function GetStartedSection() {
   // dstack Factory's "Whitepaper" button turns its box into a form; Cancel or Download turn it back.
   const [whitepaper, setWhitepaper] = useState(false);
   const whitepaperButton = useRef<ButtonProps.Ref>(null);
+  const detail = useRef<HTMLDivElement>(null);
   const id = useId();
   const footer = (
     <ProductFooter
@@ -61,6 +62,27 @@ export function GetStartedSection() {
     setWhitepaper(false);
     requestAnimationFrame(() => whitepaperButton.current?.focus());
   };
+
+  // "/#whitepaper" (the dstack Factory docs link to it) opens dstack Factory's whitepaper form.
+  const openedFromLink = useRef(false);
+  useEffect(() => {
+    const openFromHash = () => {
+      if (window.location.hash !== '#whitepaper') return;
+      openedFromLink.current = true;
+      setProduct('factory');
+      setWhitepaper(true);
+      track('whitepaper_form_open');
+    };
+    openFromHash();
+    window.addEventListener('hashchange', openFromHash);
+    return () => window.removeEventListener('hashchange', openFromHash);
+  }, []);
+  // Once the form is rendered, bring it into view.
+  useEffect(() => {
+    if (!whitepaper || !openedFromLink.current) return;
+    openedFromLink.current = false;
+    detail.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }, [whitepaper]);
 
   return (
     <section className="docs-section" id="resources">
@@ -95,7 +117,7 @@ export function GetStartedSection() {
           ))}
         </div>
 
-        <div className="gs-detail" id={`${id}-detail`} role="region" aria-labelledby={`${id}-${product}`}>
+        <div className="gs-detail" ref={detail} id={`${id}-detail`} role="region" aria-labelledby={`${id}-${product}`}>
           {product === 'dstack' && (
             <ContentTabs
               ariaLabel="Install method"

@@ -24,6 +24,7 @@ nav:
   - Docs:
       - Getting started:
           - Overview: index.md
+          - Installation: installation.md
   - Benchmarks: /blog/benchmarks/
   - Case studies: /blog/case-studies/
   - Blog: /blog/
