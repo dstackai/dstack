@@ -53,6 +53,7 @@ from dstack._internal.server.services.fleets import (
     is_fleet_in_use,
 )
 from dstack._internal.server.services.instances import (
+    get_instance_offer,
     instance_matches_constraints,
     is_placeholder_instance,
 )
@@ -660,9 +661,16 @@ def _can_terminate_spec_mismatched_instance(instance: InstanceModel) -> bool:
 def _instance_matches_fleet_spec(
     instance: InstanceModel, fleet_spec: FleetSpec, offer_matcher: OfferMatcher
 ) -> bool:
-    if instance.offer is None:
+    offer = get_instance_offer(instance)
+    if offer is None:
         # Not yet provisioned — will be provisioned using the current (updated) spec.
         return True
+    # Match the offer here rather than via `instance_matches_constraints()`, which matches
+    # the effective offer. The backend may provision more than the offer, e.g., Runpod may give
+    # the pod more vCPUs than the spec allows, yet the offer matched the spec, and the instance
+    # would be provisioned again.
+    if not offer_matcher.matches(offer):
+        return False
     profile = fleet_spec.merged_profile
     return instance_matches_constraints(
         instance,
@@ -670,7 +678,6 @@ def _instance_matches_fleet_spec(
         regions=profile.regions,
         instance_types=profile.instance_types,
         zones=profile.availability_zones,
-        offer_matcher=offer_matcher,
     )
 
 

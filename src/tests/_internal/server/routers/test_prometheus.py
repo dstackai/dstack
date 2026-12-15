@@ -222,7 +222,6 @@ class TestGetPrometheusMetrics:
             fleet=fleet,
             backend=BackendType.AWS,
             offer=offer,
-            price=14,
             created_at=FAKE_NOW - timedelta(hours=1),
             name="test-instance",
         )
@@ -237,7 +236,7 @@ class TestGetPrometheusMetrics:
             dstack_instance_duration_seconds_total{{dstack_project_name="project-1",dstack_fleet_name="test-fleet",dstack_fleet_id="{fleet.id}",dstack_instance_name="test-instance",dstack_instance_id="{instance.id}",dstack_instance_type="test-type",dstack_backend="aws",dstack_gpu="V4"}} 3600.0
             # HELP dstack_instance_price_dollars_per_hour Instance price, USD/hour
             # TYPE dstack_instance_price_dollars_per_hour gauge
-            dstack_instance_price_dollars_per_hour{{dstack_project_name="project-1",dstack_fleet_name="test-fleet",dstack_fleet_id="{fleet.id}",dstack_instance_name="test-instance",dstack_instance_id="{instance.id}",dstack_instance_type="test-type",dstack_backend="aws",dstack_gpu="V4"}} 14.0
+            dstack_instance_price_dollars_per_hour{{dstack_project_name="project-1",dstack_fleet_name="test-fleet",dstack_fleet_id="{fleet.id}",dstack_instance_name="test-instance",dstack_instance_id="{instance.id}",dstack_instance_type="test-type",dstack_backend="aws",dstack_gpu="V4"}} 12.0
             # HELP dstack_instance_gpu_count Instance GPU count
             # TYPE dstack_instance_gpu_count gauge
             dstack_instance_gpu_count{{dstack_project_name="project-1",dstack_fleet_name="test-fleet",dstack_fleet_id="{fleet.id}",dstack_instance_name="test-instance",dstack_instance_id="{instance.id}",dstack_instance_type="test-type",dstack_backend="aws",dstack_gpu="V4"}} 2.0

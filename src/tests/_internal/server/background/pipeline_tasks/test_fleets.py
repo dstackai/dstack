@@ -14,6 +14,7 @@ from dstack._internal.core.models.fleets import (
     InstanceGroupPlacement,
 )
 from dstack._internal.core.models.instances import InstanceStatus, InstanceTerminationReason
+from dstack._internal.core.models.resources import CPUSpec, ResourcesSpec
 from dstack._internal.core.models.runs import RunStatus
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
 from dstack._internal.server.background.pipeline_tasks import fleets as fleets_pipeline
@@ -42,6 +43,7 @@ from dstack._internal.server.testing.common import (
     create_user,
     get_fleet_configuration,
     get_fleet_spec,
+    get_instance_offer_with_availability,
     get_job_provisioning_data,
     get_ssh_fleet_configuration,
 )
@@ -1523,6 +1525,44 @@ class TestFleetWorker:
         await session.refresh(instance)
         assert instance.status == InstanceStatus.IDLE
         assert fleet.consolidation_attempt == 0
+
+    async def test_consolidation_matches_fleet_spec_against_instance_offer(
+        self, test_db, session: AsyncSession, worker: FleetWorker
+    ):
+        project = await create_project(session)
+        spec = get_fleet_spec()
+        spec.configuration.nodes = FleetNodesSpec(min=0, target=1, max=1)
+        spec.configuration.resources = ResourcesSpec(cpu=CPUSpec.parse("2..8"))
+        fleet = await create_fleet(
+            session=session,
+            project=project,
+            spec=spec,
+        )
+        offer = get_instance_offer_with_availability(
+            backend=BackendType.RUNPOD, cpu_count=8, memory_gib=32
+        )
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.PROVISIONING,
+            backend=BackendType.RUNPOD,
+            instance_num=0,
+            offer=offer,
+            # Runpod may give the pod more vCPUs and memory than the offer has
+            job_provisioning_data=get_job_provisioning_data(
+                backend=BackendType.RUNPOD, region=offer.region, cpu_count=28, memory_gib=128
+            ),
+        )
+
+        fleet.lock_token = uuid.uuid4()
+        fleet.lock_expires_at = datetime(2025, 1, 2, 3, 4, tzinfo=timezone.utc)
+        await session.commit()
+
+        await worker.process(_fleet_to_pipeline_item(fleet))
+
+        await session.refresh(instance)
+        assert instance.status == InstanceStatus.PROVISIONING
 
     async def test_consolidation_stops_at_max_attempts(
         self, test_db, session: AsyncSession, worker: FleetWorker

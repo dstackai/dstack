@@ -990,7 +990,12 @@ async def create_instance(
         instance_id = uuid.uuid4()
     if region is None:
         region = "" if backend == BackendType.KUBERNETES else "eu-west"
+    if offer == "auto":
+        offer = get_instance_offer_with_availability(
+            backend=backend, region=region, spot=spot, price=price
+        )
     if job_provisioning_data == "auto":
+        # Like most backends, provision what the offer has
         job_provisioning_data = get_job_provisioning_data(
             dockerized=True,
             backend=backend,
@@ -999,10 +1004,8 @@ async def create_instance(
             spot=spot,
             hostname="running_instance.ip",
             internal_ip=None,
-        )
-    if offer == "auto":
-        offer = get_instance_offer_with_availability(
-            backend=backend, region=region, spot=spot, price=price
+            instance_type=offer.instance if offer is not None else None,
+            price=offer.price if offer is not None else price,
         )
     if profile is None:
         profile = Profile(name="test_name")

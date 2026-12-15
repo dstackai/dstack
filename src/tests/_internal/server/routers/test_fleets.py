@@ -1270,6 +1270,9 @@ class TestApplyFleetPlan:
                 price=0.0,
             ),
             job_provisioning_data=get_job_provisioning_data(
+                backend=BackendType.REMOTE,
+                region="remote",
+                price=0.0,
                 instance_type=instance_type,
                 hostname="10.0.0.100",
             ),

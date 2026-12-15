@@ -98,7 +98,7 @@ from dstack._internal.server.services.fleets import (
 from dstack._internal.server.services.instances import (
     filter_non_placeholder_instances,
     format_instance_blocks_for_event,
-    get_instance_offer,
+    get_instance_effective_offer,
     get_instance_provisioning_data,
     is_placeholder_instance,
     switch_instance_status,
@@ -1443,7 +1443,7 @@ async def _apply_existing_instance_provisioning(
     job_runtime_data = get_job_runtime_data(context.job_model)
     if job_runtime_data is None:
         job_runtime_data = _prepare_job_runtime_data(
-            offer=get_or_error(get_instance_offer(instance_model)),
+            offer=get_or_error(get_instance_effective_offer(instance_model)),
             multinode=context.multinode,
         )
         context.job_model.job_runtime_data = job_runtime_data.model_dump_json()
