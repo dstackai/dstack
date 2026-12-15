@@ -30,6 +30,8 @@ On startup, the server logs the admin token and the server URL.
 
 For production-grade deployment of the server, see the open-source [Server deployment](/docs/guides/server-deployment/) guide, which applies to `dstack` Factory as well.
 
+> If you have an existing open-source `dstack` server that you'd like to migrate to `dstack` Factory and keep its state, see the [Migration](migration/dstack.md) guide.
+
 ??? info "Backends"
 
     To orchestrate compute across GPU clouds or Kubernetes clusters, you need to configure [backends](/docs/concepts/backends/).
@@ -110,4 +112,5 @@ We're actively improving Skills and would love your feedback in [GitHub issues](
 !!! info "What's next?"
     1. Explore quickstart, concepts, guides, and examples in the open-source [documentation](/docs/)
     2. Check the [Server deployment](/docs/guides/server-deployment/) guide for production-grade deployment of the server
-    3. Learn how to use [exports](/docs/concepts/exports/) to make fleets and models available across projects, with per-token prices and quotas for models
+    3. Check the [Migration](migration/dstack.md) guide for migrating an open-source `dstack` server to `dstack` Factory
+    4. Learn how to use [exports](/docs/concepts/exports/) to make fleets and models available across projects, with per-token prices and quotas for models

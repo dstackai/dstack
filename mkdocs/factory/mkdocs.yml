@@ -25,6 +25,8 @@ nav:
       - Getting started:
           - Overview: index.md
           - Installation: installation.md
+          - Migration:
+              - dstack: migration/dstack.md
   - Benchmarks: /blog/benchmarks/
   - Case studies: /blog/case-studies/
   - Blog: /blog/
