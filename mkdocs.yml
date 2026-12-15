@@ -287,6 +287,11 @@ extra:
       group: Self-hosted
       icon: products/dstack
       path: docs/
+    - name: dstack Factory
+      description: A multi-tenant orchestration stack for AI labs, data centers, and AI token factories.
+      group: Self-hosted
+      icon: products/factory
+      path: docs/factory/
   generator: false
   analytics:
     provider: google
