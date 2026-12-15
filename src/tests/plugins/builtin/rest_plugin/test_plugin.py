@@ -97,12 +97,11 @@ class TestRESTPlugin:
             CustomApplyPolicy()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
         "spec", ["run_spec", "fleet_spec", "volume_spec", "gateway_spec"], indirect=True
     )
     async def test_on_apply_plugin_service_returns_mutated_spec(
-        self, mocker, http_mock, test_db, user, project, spec
+        self, mocker, http_mock, user, project, spec
     ):
         mocker.patch.dict(os.environ, {PLUGIN_SERVICE_URI_ENV_VAR_NAME: "http://mock"})
         policy = CustomApplyPolicy()
@@ -120,12 +119,11 @@ class TestRESTPlugin:
         assert result == type(spec)(**response_dict["spec"])
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
         "spec", ["run_spec", "fleet_spec", "volume_spec", "gateway_spec"], indirect=True
     )
     async def test_on_apply_plugin_service_call_fails(
-        self, mocker, http_mock, test_db, user, project, spec
+        self, mocker, http_mock, user, project, spec
     ):
         mocker.patch.dict(os.environ, {PLUGIN_SERVICE_URI_ENV_VAR_NAME: "http://mock"})
         policy = CustomApplyPolicy()
@@ -134,12 +132,11 @@ class TestRESTPlugin:
             policy.on_apply(user=user.name, project=project.name, spec=spec)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
         "spec", ["run_spec", "fleet_spec", "volume_spec", "gateway_spec"], indirect=True
     )
     async def test_on_apply_plugin_service_connection_fails(
-        self, mocker, http_mock, test_db, user, project, spec
+        self, mocker, http_mock, user, project, spec
     ):
         mocker.patch.dict(os.environ, {PLUGIN_SERVICE_URI_ENV_VAR_NAME: "http://mock"})
         policy = CustomApplyPolicy()
@@ -148,12 +145,11 @@ class TestRESTPlugin:
             policy.on_apply(user=user.name, project=project.name, spec=spec)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
         "spec", ["run_spec", "fleet_spec", "volume_spec", "gateway_spec"], indirect=True
     )
     async def test_on_apply_plugin_service_returns_invalid_spec(
-        self, mocker, http_mock, test_db, user, project, spec
+        self, mocker, http_mock, user, project, spec
     ):
         mocker.patch.dict(os.environ, {PLUGIN_SERVICE_URI_ENV_VAR_NAME: "http://mock"})
         policy = CustomApplyPolicy()

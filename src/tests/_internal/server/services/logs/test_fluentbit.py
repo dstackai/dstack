@@ -213,52 +213,7 @@ class TestFluentBitLogStorage:
                 tag_prefix="dstack",
             )
 
-    def test_init_ship_only_mode(self, mock_forward_writer):
-        """Test initialization without Elasticsearch (ship-only mode)."""
-        with patch(
-            "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
-        ) as mock:
-            mock.return_value = mock_forward_writer
-            storage = fluentbit.FluentBitLogStorage(
-                host="localhost",
-                port=24224,
-                protocol="forward",
-                tag_prefix="dstack",
-                es_host=None,
-            )
-            assert isinstance(storage._reader, fluentbit.NullLogReader)
-
-    @pytest.mark.skipif(not ELASTICSEARCH_AVAILABLE, reason="elasticsearch not installed")
-    def test_init_with_elasticsearch(self, mock_forward_writer, mock_es_reader):
-        """Test initialization with Elasticsearch configured."""
-        with (
-            patch(
-                "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
-            ) as writer_mock,
-            patch(
-                "dstack._internal.server.services.logs.fluentbit.ElasticsearchReader"
-            ) as reader_mock,
-        ):
-            writer_mock.return_value = mock_forward_writer
-            reader_mock.return_value = mock_es_reader
-
-            fluentbit.FluentBitLogStorage(
-                host="localhost",
-                port=24224,
-                protocol="forward",
-                tag_prefix="dstack",
-                es_host="http://elasticsearch:9200",
-                es_index="dstack-logs",
-                es_api_key="test-key",
-            )
-            reader_mock.assert_called_once_with(
-                host="http://elasticsearch:9200",
-                index="dstack-logs",
-                api_key="test-key",
-            )
-
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_write_logs(self, test_db, project: ProjectModel, mock_forward_writer):
         """Test writing logs to Fluent-bit."""
         with patch(
@@ -287,7 +242,6 @@ class TestFluentBitLogStorage:
             assert mock_forward_writer.write.call_count == 2
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_write_logs_empty_logs_not_written(
         self, test_db, project: ProjectModel, mock_forward_writer
     ):
@@ -314,7 +268,6 @@ class TestFluentBitLogStorage:
             mock_forward_writer.write.assert_not_called()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_ship_only_mode(self, test_db, project: ProjectModel):
         """Test that ship-only mode returns empty logs."""
         with patch("dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"):

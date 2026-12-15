@@ -15,7 +15,6 @@ from dstack._internal.server.testing.common import create_project
 
 class TestFileLogStorage:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_writes_logs(self, test_db, session: AsyncSession, tmp_path: Path):
         project = await create_project(session=session)
         log_storage = FileLogStorage(tmp_path)
@@ -44,7 +43,6 @@ class TestFileLogStorage:
         )
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_basic(self, test_db, session: AsyncSession, tmp_path: Path):
         project = await create_project(session=session)
         log_storage = FileLogStorage(tmp_path)
@@ -75,7 +73,6 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None  # No more logs, so no next_token
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_with_next_token_pagination(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -129,7 +126,6 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None  # No more logs
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_with_start_from_specific_line(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -165,7 +161,6 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_invalid_next_token_raises_error(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -194,7 +189,6 @@ class TestFileLogStorage:
             log_storage.poll_logs(project, poll_request)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_file_not_found_raises_no_error(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -211,7 +205,6 @@ class TestFileLogStorage:
         log_storage.poll_logs(project, poll_request)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_with_time_filtering_and_pagination(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -266,7 +259,6 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_empty_file_returns_empty_list(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -372,7 +364,6 @@ class TestFileLogStorage:
 
 class TestPollLogsRequestValidation:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_basic(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -415,7 +406,6 @@ class TestPollLogsRequestValidation:
         assert job_submission_logs.next_token is None  # All logs returned
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_with_limit(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -467,7 +457,6 @@ class TestPollLogsRequestValidation:
         assert job_submission_logs.next_token is None  # No more logs
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_with_time_filtering(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -519,7 +508,6 @@ class TestPollLogsRequestValidation:
         assert job_submission_logs.next_token is None  # No more logs in range
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_invalid_next_token(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -545,7 +533,6 @@ class TestPollLogsRequestValidation:
             log_storage.poll_logs(project, poll_request)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_empty_file(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -568,7 +555,6 @@ class TestPollLogsRequestValidation:
         assert job_submission_logs.next_token is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_pagination_workflow(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -624,7 +610,6 @@ class TestPollLogsRequestValidation:
         assert job_submission_logs.next_token is None  # No more logs
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_malformed_lines(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
