@@ -76,7 +76,7 @@ export const getBenchmarkCharts = (results: IPresetResult[], contextLengthLabel:
                 return;
             }
 
-            addPoint(label, key, concurrency, value);
+            addPoint(label, key, concurrency, getMetricValue(key, value, benchmark?.metrics ?? {}));
         });
     });
 
@@ -94,5 +94,17 @@ export const getBenchmarkCharts = (results: IPresetResult[], contextLengthLabel:
 
 /** The tabs, in the order their first chart appears. */
 export const getChartGroups = (charts: BenchmarkChart[]): string[] => Array.from(new Set(charts.map(({ group }) => group)));
+
+/**
+ * We show tok/s/user as 1000 ÷ mean TPOT in ms, like AIPerf and the dstack CLI.
+ * We do not use the tok/s/user value stored in the preset. The stored value is
+ * tok/s ÷ concurrency, which also counts the gaps between a user's requests,
+ * so it is too low for agentic workloads, where sessions pause between requests.
+ */
+const getMetricValue = (key: string, value: unknown, metrics: HashMap): unknown => {
+    if (key !== 'per_user_tok_per_s') return value;
+    const tpotMean = metrics.tpot_ms?.mean;
+    return typeof tpotMean === 'number' && tpotMean > 0 ? 1000 / tpotMean : value;
+};
 
 const sortResults = (results: IPresetResult[]): IPresetResult[] => [...results].sort((a, b) => a.concurrency - b.concurrency);
