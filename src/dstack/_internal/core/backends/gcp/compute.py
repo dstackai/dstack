@@ -2,7 +2,7 @@ import concurrent.futures
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Dict, List, Literal, Optional, Tuple
@@ -192,7 +192,10 @@ class GCPCompute(
         regions = get_or_error(self.config.regions)
         zones_by_key: Dict[Tuple, List[str]] = {}
         catalog_item_filter = _make_catalog_item_filter(
-            regions, zones_by_key, allow_tpu=self.config.allow_tpu
+            regions,
+            zones_by_key,
+            allow_tpu=self.config.allow_tpu,
+            experimental_instance_types=set(self.config.experimental_instance_types or []),
         )
         offers = get_catalog_offers(
             backend=BackendType.GCP,
@@ -1734,6 +1737,7 @@ def _make_catalog_item_filter(
     zones_by_key: Dict[Tuple, List[str]],
     *,
     allow_tpu: bool,
+    experimental_instance_types: Container[str],
 ) -> Callable[[gpuhunt.CatalogItem], bool]:
     """
     Returns a filter that checks region, TPU opt-in, instance support, and deduplicates
@@ -1748,7 +1752,9 @@ def _make_catalog_item_filter(
             return False
         if not allow_tpu and item.gpu_vendor == gpuhunt.AcceleratorVendor.GOOGLE:
             return False
-        if not _is_supported_gcp_instance(item.instance_name, item.gpu_name):
+        if item.instance_name not in experimental_instance_types and not (
+            _is_supported_gcp_instance(item.instance_name, item.gpu_name)
+        ):
             return False
         key = _offer_dedup_key(item.instance_name, item.spot, item.gpu_name, region)
         zones_by_key.setdefault(key, []).append(item.location)

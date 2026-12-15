@@ -35,6 +35,20 @@ class TestGetBackendConfigExcludes:
 
         assert _request_body(config)["tpu"] is tpu
 
+    def test_excludes_unset_gcp_experimental_instance_types(self):
+        config = GCPBackendConfigWithCreds(project_id="test-project", creds=GCPDefaultCreds())
+
+        assert "experimental_instance_types" not in _request_body(config)
+
+    def test_keeps_set_gcp_experimental_instance_types(self):
+        config = GCPBackendConfigWithCreds(
+            project_id="test-project",
+            creds=GCPDefaultCreds(),
+            experimental_instance_types=["c3-standard-4"],
+        )
+
+        assert _request_body(config)["experimental_instance_types"] == ["c3-standard-4"]
+
     def test_excludes_unset_hotaisle_bare_metal(self):
         config = HotAisleBackendConfigWithCreds(
             team_handle="test-team", creds=HotAisleAPIKeyCreds(api_key="test-key")

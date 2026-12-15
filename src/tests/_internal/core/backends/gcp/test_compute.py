@@ -174,6 +174,46 @@ class TestGetAllOffersWithAvailability:
             expected_names.append("v5litepod-8")
         assert [offer.instance.name for offer in offers] == expected_names
 
+    @pytest.mark.parametrize(
+        ("experimental_instance_types", "tpu", "expected_names"),
+        [
+            pytest.param(None, False, ["n2-standard-4"], id="unset"),
+            pytest.param(
+                ["c3-standard-4"], False, ["n2-standard-4", "c3-standard-4"], id="listed"
+            ),
+            pytest.param(["v5litepod-8"], False, ["n2-standard-4"], id="listed-tpu-disabled"),
+            pytest.param(
+                ["v5litepod-8"], True, ["n2-standard-4", "v5litepod-8"], id="listed-tpu-enabled"
+            ),
+        ],
+    )
+    def test_returns_unsupported_instance_types_only_if_experimental(
+        self, mocker, experimental_instance_types, tpu, expected_names
+    ):
+        mocker.patch(
+            "dstack._internal.core.backends.gcp.auth.authenticate",
+            return_value=(AnonymousCredentials(), None),
+        )
+        compute = GCPCompute(
+            GCPConfig(
+                project_id="test-project",
+                regions=["us-central1"],
+                creds=GCPDefaultCreds(),
+                tpu=tpu,
+                experimental_instance_types=experimental_instance_types,
+            )
+        )
+        mocker.patch.object(compute.regions_client, "list", return_value=[])
+        mocker.patch("gpuhunt.default_catalog").return_value.query.return_value = [
+            _get_catalog_item("n2-standard-4"),
+            _get_catalog_item("c3-standard-4"),
+            _get_catalog_item("v5litepod-8", AcceleratorVendor.GOOGLE, "v5litepod-8"),
+        ]
+
+        offers = compute.get_all_offers_with_availability(unallocated_resources=False)
+
+        assert [offer.instance.name for offer in offers] == expected_names
+
 
 class TestGetOffersPostFilter:
     def test_removes_reserved_only_offers_without_reservation(self, mocker):
@@ -196,6 +236,27 @@ class TestGetOffersPostFilter:
         requirements = Requirements(resources=ResourcesSpec(), reservation="test-reservation")
 
         assert compute.get_offers_post_filter(requirements) is None
+
+
+def _get_catalog_item(
+    instance_name: str,
+    gpu_vendor: Optional[AcceleratorVendor] = None,
+    gpu_name: Optional[str] = None,
+) -> CatalogItem:
+    return CatalogItem(
+        provider="gcp",
+        instance_name=instance_name,
+        location="us-central1-a",
+        price=1.0,
+        cpu=4,
+        memory=16,
+        gpu_count=int(gpu_vendor is not None),
+        gpu_vendor=gpu_vendor,
+        gpu_name=gpu_name,
+        gpu_memory=16 if gpu_vendor is not None else None,
+        spot=False,
+        disk_size=None,
+    )
 
 
 def _get_vm(

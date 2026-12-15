@@ -44,6 +44,16 @@ class GCPBackendConfig(CoreModel):
             )
         ),
     ] = None
+    experimental_instance_types: Annotated[
+        Optional[List[str]],
+        Field(
+            description=(
+                "The list of instance type names to allow provisioning in addition to"
+                " the standard supported instance families. Only works for instance types"
+                " included in `dstack`'s pricing catalog (`gpuhunt`)"
+            )
+        ),
+    ] = None
     vpc_name: Annotated[
         Optional[str],
         Field(description="The name of a custom VPC. If not specified, the default VPC is used"),
