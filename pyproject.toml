@@ -213,7 +213,6 @@ gateway = [
     # Supervise long-lived SSH children without a waiting thread for each replica.
     "uvloop>=0.18.0; sys_platform != 'win32' and platform_python_implementation != 'PyPy'",
     "aiorwlock>=1.6.0",
-    "aiocache",
     "jinja2",
     # Always installed so that OpenTelemetry can be enabled without reinstalling the gateway.
     "opentelemetry-sdk>=1.39.0",
@@ -230,7 +229,6 @@ server = [
     # Required by FastAPI to parse `UploadFile` form data.
     "python-multipart>=0.0.31",
     "aiorwlock>=1.6.0",
-    "aiocache",
     "jinja2",
     "sqlalchemy[asyncio]>=2.0.0",
     "sqlalchemy_utils>=0.43.0",
