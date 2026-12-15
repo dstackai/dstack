@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock, patch
 
 import pytest
@@ -15,6 +16,29 @@ from dstack._internal.core.errors import (
 
 
 class TestGCPConfigurator:
+    def test_create_backend_stores_regions_with_gpus_by_default(self):
+        config = GCPBackendConfigWithCreds(
+            creds=GCPServiceAccountCreds(data="valid", filename="-"),
+            project_id="valid-project",
+        )
+
+        record = GCPConfigurator().create_backend(project_name="main", config=config)
+
+        regions = json.loads(record.config)["regions"]
+        assert "us-central1" in regions
+        assert not {"europe-southwest1", "southamerica-west1", "asia-northeast2"} & set(regions)
+
+    def test_create_backend_keeps_explicit_non_default_regions(self):
+        config = GCPBackendConfigWithCreds(
+            creds=GCPServiceAccountCreds(data="valid", filename="-"),
+            project_id="valid-project",
+            regions=["europe-southwest1"],
+        )
+
+        record = GCPConfigurator().create_backend(project_name="main", config=config)
+
+        assert json.loads(record.config)["regions"] == ["europe-southwest1"]
+
     def test_validate_config_valid(self):
         config = GCPBackendConfigWithCreds(
             creds=GCPServiceAccountCreds(data="valid", filename="-"),

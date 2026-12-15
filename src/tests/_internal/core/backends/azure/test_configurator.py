@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock, patch
 
 import pytest
@@ -15,6 +16,24 @@ from dstack._internal.core.errors import (
 
 
 class TestAzureConfigurator:
+    def test_create_backend_stores_locations_except_eastasia_by_default(self):
+        config = AzureBackendConfigWithCreds(
+            creds=AzureClientCreds(tenant_id="t", client_id="c", client_secret="s"),
+            tenant_id="ten1",
+            subscription_id="sub1",
+            resource_group="rg",
+        )
+        with (
+            patch("dstack._internal.core.backends.azure.auth.authenticate"),
+            patch.object(AzureConfigurator, "_create_network_resources") as create_network_mock,
+        ):
+            record = AzureConfigurator().create_backend(project_name="main", config=config)
+
+        regions = json.loads(record.config)["regions"]
+        assert "eastus" in regions
+        assert "eastasia" not in regions
+        assert create_network_mock.call_args.kwargs["locations"] == regions
+
     def test_validate_config_valid(self):
         config = AzureBackendConfigWithCreds(
             creds=AzureClientCreds(
