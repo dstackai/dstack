@@ -1704,16 +1704,12 @@ def _is_supported_gcp_instance(instance_name: str, gpu_name: Optional[str]) -> b
     if _is_tpu(instance_name) and not _is_single_host_tpu(instance_name):
         return False
     for family in [
-        "m4-",
-        "c4-",
-        "n4-",
-        "h3-",
-        "n2-",
-        "e2-medium",
         "e2-standard-",
         "e2-highmem-",
         "e2-highcpu-",
-        "m1-",
+        "n4-",
+        "c4-",
+        "m4-",
         "a2-",
         "a3-",
         "g2-",

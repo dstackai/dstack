@@ -160,7 +160,7 @@ class TestGetAllOffersWithAvailability:
                 disk_size=None,
             )
             for name, vendor, gpu_name in [
-                ("n2-standard-4", None, None),
+                ("n4-standard-4", None, None),
                 ("g2-standard-4", AcceleratorVendor.NVIDIA, "L4"),
                 ("v5litepod-8", AcceleratorVendor.GOOGLE, "v5litepod-8"),
             ]
@@ -169,7 +169,7 @@ class TestGetAllOffersWithAvailability:
 
         offers = compute.get_all_offers_with_availability(unallocated_resources=False)
 
-        expected_names = ["n2-standard-4", "g2-standard-4"]
+        expected_names = ["n4-standard-4", "g2-standard-4"]
         if tpu_config.get("tpu"):
             expected_names.append("v5litepod-8")
         assert [offer.instance.name for offer in offers] == expected_names
@@ -177,13 +177,13 @@ class TestGetAllOffersWithAvailability:
     @pytest.mark.parametrize(
         ("experimental_instance_types", "tpu", "expected_names"),
         [
-            pytest.param(None, False, ["n2-standard-4"], id="unset"),
+            pytest.param(None, False, ["n4-standard-4"], id="unset"),
             pytest.param(
-                ["c3-standard-4"], False, ["n2-standard-4", "c3-standard-4"], id="listed"
+                ["n2-standard-4"], False, ["n4-standard-4", "n2-standard-4"], id="listed"
             ),
-            pytest.param(["v5litepod-8"], False, ["n2-standard-4"], id="listed-tpu-disabled"),
+            pytest.param(["v5litepod-8"], False, ["n4-standard-4"], id="listed-tpu-disabled"),
             pytest.param(
-                ["v5litepod-8"], True, ["n2-standard-4", "v5litepod-8"], id="listed-tpu-enabled"
+                ["v5litepod-8"], True, ["n4-standard-4", "v5litepod-8"], id="listed-tpu-enabled"
             ),
         ],
     )
@@ -205,14 +205,50 @@ class TestGetAllOffersWithAvailability:
         )
         mocker.patch.object(compute.regions_client, "list", return_value=[])
         mocker.patch("gpuhunt.default_catalog").return_value.query.return_value = [
+            _get_catalog_item("n4-standard-4"),
             _get_catalog_item("n2-standard-4"),
-            _get_catalog_item("c3-standard-4"),
             _get_catalog_item("v5litepod-8", AcceleratorVendor.GOOGLE, "v5litepod-8"),
         ]
 
         offers = compute.get_all_offers_with_availability(unallocated_resources=False)
 
         assert [offer.instance.name for offer in offers] == expected_names
+
+    def test_returns_default_cpu_families_only(self, mocker):
+        mocker.patch(
+            "dstack._internal.core.backends.gcp.auth.authenticate",
+            return_value=(AnonymousCredentials(), None),
+        )
+        compute = GCPCompute(
+            GCPConfig(project_id="test-project", regions=["us-central1"], creds=GCPDefaultCreds())
+        )
+        mocker.patch.object(compute.regions_client, "list", return_value=[])
+        mocker.patch("gpuhunt.default_catalog").return_value.query.return_value = [
+            _get_catalog_item(name)
+            for name in [
+                "e2-standard-2",
+                "e2-highmem-2",
+                "e2-highcpu-2",
+                "n4-standard-4",
+                "c4-standard-4",
+                "m4-megamem-28",
+                "e2-medium",
+                "n2-standard-4",
+                "m1-ultramem-40",
+                "h3-standard-88",
+            ]
+        ]
+
+        offers = compute.get_all_offers_with_availability(unallocated_resources=False)
+
+        assert [offer.instance.name for offer in offers] == [
+            "e2-standard-2",
+            "e2-highmem-2",
+            "e2-highcpu-2",
+            "n4-standard-4",
+            "c4-standard-4",
+            "m4-megamem-28",
+        ]
 
 
 class TestGetOffersPostFilter:
