@@ -46,7 +46,7 @@ from dstack._internal.server.services.fleets import (
 )
 from dstack._internal.server.services.instances import (
     filter_instances,
-    get_instance_offer,
+    get_instance_effective_offer,
     get_pool_instances,
     get_shared_instances_with_offers,
     is_placeholder_instance,
@@ -616,7 +616,7 @@ def get_instance_offers_from_instances(
         volumes=volumes,
     )
     instances_with_offers.extend(shared_instances_with_offers)
-    instances_with_offers.sort(key=lambda o: o[0].price or 0)
+    instances_with_offers.sort(key=lambda o: o[1].price)
     if exclude_not_available:
         return _exclude_non_available_instance_offers(instances_with_offers)
     return instances_with_offers
@@ -1083,7 +1083,7 @@ def _get_offers_from_instances(
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     instances_with_offers = []
     for instance in instances:
-        offer = common_utils.get_or_error(get_instance_offer(instance))
+        offer = common_utils.get_or_error(get_instance_effective_offer(instance))
         offer.availability = InstanceAvailability.BUSY
         if instance.status == InstanceStatus.IDLE:
             offer.availability = InstanceAvailability.IDLE

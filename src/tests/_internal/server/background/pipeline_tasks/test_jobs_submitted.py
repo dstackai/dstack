@@ -1607,12 +1607,14 @@ class TestJobSubmittedWorker:
                 cpu_count=2,
                 memory_gib=4,
                 total_blocks=2,
+                price=1,
             ),
             job_provisioning_data=get_job_provisioning_data(
                 backend=BackendType.REMOTE,
                 region="remote",
                 cpu_count=2,
                 memory_gib=4,
+                price=1,
             ),
         )
         selected_worker = await create_instance(
@@ -1633,12 +1635,14 @@ class TestJobSubmittedWorker:
                 cpu_count=2,
                 memory_gib=4,
                 total_blocks=2,
+                price=2,
             ),
             job_provisioning_data=get_job_provisioning_data(
                 backend=BackendType.REMOTE,
                 region="remote",
                 cpu_count=2,
                 memory_gib=4,
+                price=2,
             ),
         )
         run_spec = get_run_spec(
@@ -1728,7 +1732,6 @@ class TestJobSubmittedWorker:
             backend=BackendType.AWS,
             region="eu-west-1",
             price=1,
-            job_provisioning_data=get_job_provisioning_data(region="eu-west-1"),
         )
         selected_worker = await create_instance(
             session=session,
@@ -1739,7 +1742,6 @@ class TestJobSubmittedWorker:
             backend=BackendType.AWS,
             region="eu-west-1",
             price=2,
-            job_provisioning_data=get_job_provisioning_data(region="eu-west-1"),
         )
         run_spec = get_run_spec(
             repo_id=repo.name,

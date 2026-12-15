@@ -14,7 +14,7 @@ from dstack._internal.core.models.configurations import (
     TaskConfiguration,
 )
 from dstack._internal.core.models.fleets import FleetNodesSpec, InstanceGroupPlacement
-from dstack._internal.core.models.instances import InstanceAvailability
+from dstack._internal.core.models.instances import InstanceAvailability, InstanceStatus
 from dstack._internal.core.models.profiles import (
     CreationPolicy,
     FleetInstanceSelector,
@@ -32,6 +32,7 @@ from dstack._internal.server.services.runs.plan import (
     _get_backend_offer_identity,
     _get_backend_offers_in_fleet,
     get_backend_offers_in_run_candidate_fleets,
+    get_instance_offers_from_instances,
     get_job_plans,
     get_targeted_instance_offers,
     select_run_candidate_fleet_models_with_filters,
@@ -443,6 +444,72 @@ class TestSelectRunCandidateFleetModelsWithFilters:
             assert fleet.instances == []
 
 
+class TestGetInstanceOffersFromInstances:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @pytest.mark.parametrize(
+        ("gpu", "expected_instance_types"),
+        [
+            pytest.param("H100", ["node-b"], id="provisioned-gpu"),
+            pytest.param("A100", [], id="offer-gpu"),
+        ],
+    )
+    async def test_returns_offers_of_instances_as_provisioned(
+        self,
+        test_db,
+        session: AsyncSession,
+        gpu: str,
+        expected_instance_types: list[str],
+    ) -> None:
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        repo = await create_repo(session=session, project_id=project.id)
+        offer = get_instance_offer_with_availability(
+            backend=BackendType.KUBERNETES,
+            instance_type="node-a",
+            gpu_count=1,
+            gpu_name="A100",
+            gpu_memory_gib=80,
+        )
+        # Kubernetes may run the pod on another node than the offer's
+        pod_node = get_instance_offer_with_availability(
+            backend=BackendType.KUBERNETES,
+            instance_type="node-b",
+            gpu_count=1,
+            gpu_name="H100",
+            gpu_memory_gib=80,
+        ).instance
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+            backend=BackendType.KUBERNETES,
+            offer=offer,
+            job_provisioning_data=get_job_provisioning_data(
+                backend=BackendType.KUBERNETES,
+                region=offer.region,
+                instance_type=pod_node,
+                price=offer.price,
+            ),
+        )
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            configuration=TaskConfiguration(
+                image="debian",
+                commands=["echo"],
+                resources=ResourcesSpec(gpu=GPUSpec.parse(gpu)),
+            ),
+        )
+        jobs = await get_jobs_from_run_spec(run_spec=run_spec, secrets={}, replica_num=0)
+
+        offers = get_instance_offers_from_instances(
+            instances=[instance], run_spec=run_spec, job=jobs[0]
+        )
+
+        assert [o.instance.name for _, o in offers] == expected_instance_types
+        assert all(o.availability == InstanceAvailability.BUSY for _, o in offers)
+
+
 class TestGetTargetedInstanceOffers:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
@@ -805,7 +872,7 @@ class TestGetTargetedInstanceOffers:
             fleet=fleet,
             name="worker-0",
             backend=BackendType.AWS,
-            job_provisioning_data=get_job_provisioning_data(region="eu-west-1"),
+            region="eu-west-1",
         )
         selected_2 = await create_instance(
             session=session,
@@ -813,7 +880,7 @@ class TestGetTargetedInstanceOffers:
             fleet=fleet,
             name="worker-1",
             backend=BackendType.AWS,
-            job_provisioning_data=get_job_provisioning_data(region="eu-west-1"),
+            region="eu-west-1",
         )
         run_spec = get_run_spec(
             repo_id=repo.name,

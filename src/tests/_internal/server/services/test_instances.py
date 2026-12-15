@@ -36,6 +36,7 @@ from dstack._internal.server.testing.common import (
     create_repo,
     create_run,
     create_user,
+    get_instance_offer_with_availability,
     get_job_provisioning_data,
     get_kubernetes_volume_configuration,
     get_remote_connection_info,
@@ -610,10 +611,61 @@ class TestInstanceModelToInstance:
             unreachable=False,
             health=HealthStatus.WARNING,
             project=project,
-            job_provisioning_data='{"ssh_proxy":null, "backend":"aws","hostname":"hostname_test","region":"eu-west","price":1.0,"username":"user1","ssh_port":12345,"dockerized":false,"instance_id":"test_instance","gpu_driver":{"vendor":"nvidia","version":"570.86.15"},"instance_type": {"name": "instance", "resources": {"cpus": 1, "memory_mib": 512, "gpus": [], "spot": false, "disk": {"size_mib": 102400}, "description":""}}}',
+            job_provisioning_data='{"ssh_proxy":null, "backend":"aws","hostname":"hostname_test","region":"eu-west-1","price":1.0,"username":"user1","ssh_port":12345,"dockerized":false,"instance_id":"test_instance","gpu_driver":{"vendor":"nvidia","version":"570.86.15"},"instance_type": {"name": "instance", "resources": {"cpus": 1, "memory_mib": 512, "gpus": [], "spot": false, "disk": {"size_mib": 102400}, "description":""}}}',
             offer='{"price":1.0, "backend":"aws", "region":"eu-west-1", "availability":"available","instance": {"name": "instance", "resources": {"cpus": 1, "memory_mib": 512, "gpus": [], "spot": false, "disk": {"size_mib": 102400}, "description":""}}}',
             total_blocks=1,
             busy_blocks=0,
         )
         instance = instances_services.instance_model_to_instance(im)
         assert instance == expected_instance
+
+
+class TestGetInstanceEffectiveOffer:
+    def test_returns_offer_updated_with_provisioning_data(self):
+        offer = get_instance_offer_with_availability(
+            region="eu-west",
+            availability_zones=["eu-west-1a", "eu-west-1b"],
+            cpu_count=8,
+            memory_gib=32,
+            gpu_count=1,
+            gpu_name="A100",
+            gpu_memory_gib=80,
+            price=1.0,
+        )
+        offer.backend_data = {"key": "value"}
+        jpd = get_job_provisioning_data(
+            region="eu-west",
+            availability_zone="eu-west-1b",
+            cpu_count=16,
+            memory_gib=64,
+            gpu_count=1,
+            gpu_name="H100",
+            gpu_memory_gib=80,
+            price=2.0,
+        )
+        instance = InstanceModel(
+            offer=offer.model_dump_json(), job_provisioning_data=jpd.model_dump_json()
+        )
+
+        effective_offer = instances_services.get_instance_effective_offer(instance)
+
+        assert effective_offer == offer.model_copy(
+            update={
+                "instance": jpd.instance_type,
+                "price": 2.0,
+                "availability_zones": ["eu-west-1b"],
+            }
+        )
+
+    def test_returns_offer_if_instance_has_no_provisioning_data(self):
+        offer = get_instance_offer_with_availability()
+        instance = InstanceModel(offer=offer.model_dump_json(), job_provisioning_data=None)
+
+        assert instances_services.get_instance_effective_offer(instance) == offer
+
+    def test_returns_none_if_instance_has_no_offer(self):
+        instance = InstanceModel(
+            offer=None, job_provisioning_data=get_job_provisioning_data().model_dump_json()
+        )
+
+        assert instances_services.get_instance_effective_offer(instance) is None
