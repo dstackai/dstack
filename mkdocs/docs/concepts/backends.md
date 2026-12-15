@@ -69,6 +69,11 @@ There are two ways to configure AWS: using an access key or using the default cr
     
     </div>
 
+Hyderabad (`ap-south-2`) and Jakarta (`ap-southeast-3`) are also supported. These are
+[opt-in AWS regions](https://docs.aws.amazon.com/accounts/latest/reference/manage-acct-regions.html):
+enable them in your AWS account, then add them to the backend's `regions` list.
+They are not included when `regions` is omitted.
+
 ??? info "Required permissions"
     The following AWS policy permissions are sufficient for `dstack` to work:
 
