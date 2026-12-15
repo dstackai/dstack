@@ -1703,6 +1703,10 @@ def _is_supported_gcp_instance(instance_name: str, gpu_name: Optional[str]) -> b
     """Check if the instance is supported by dstack."""
     if _is_tpu(instance_name) and not _is_single_host_tpu(instance_name):
         return False
+    # Local SSD and bare-metal variants duplicate regular machine types at a higher price,
+    # and dstack uses neither the bundled local SSDs nor bare metal.
+    if instance_name.endswith(("-lssd", "-metal")):
+        return False
     for family in [
         "e2-standard-",
         "e2-highmem-",
