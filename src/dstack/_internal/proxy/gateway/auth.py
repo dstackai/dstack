@@ -1,10 +1,11 @@
+import time
 import uuid
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 from urllib.parse import quote
 
 import httpx2
-from aiocache import cached
+from cachetools import TTLCache
 from fastapi import status
 from pydantic import BaseModel
 
@@ -18,6 +19,12 @@ and the answer that the project does not exist."""
 _USER_ID_CACHE_TTL_SECONDS = 3600
 """Seconds to cache the user ID of each token. Access is still rechecked
 every `_AUTH_CACHE_TTL_SECONDS`, so a revoked token stops working within that time."""
+_CACHE_MAX_SIZE = 10_000
+"""Entries in each cache of answers for tokens that the server accepts.
+Only real tokens reach these caches, so the limit only bounds memory."""
+_DENIED_ACCESS_CACHE_MAX_SIZE = 1000
+"""Entries in the cache of denied access and missing projects.
+Kept small because anyone can add entries by sending made-up tokens."""
 
 
 @dataclass(frozen=True)
@@ -36,8 +43,29 @@ class _ProjectAccess:
 
 
 class GatewayProxyAuthProvider(BaseProxyAuthProvider):
-    def __init__(self, server_client: httpx2.AsyncClient) -> None:
+    def __init__(
+        self,
+        server_client: httpx2.AsyncClient,
+        timer: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._server_client = server_client
+        # Denials are cached so that a client that keeps sending a wrong or revoked token,
+        # or keeps requesting a project that does not exist, costs one server request
+        # per TTL instead of one per request. They are cached apart from allowed access
+        # because anyone can create denials with made-up tokens: in a shared cache, a flood
+        # of them would evict access cached for valid tokens.
+        self._allowed_access_cache: TTLCache[tuple[str, str], _ProjectAccess, float] = TTLCache(
+            maxsize=_CACHE_MAX_SIZE, ttl=_AUTH_CACHE_TTL_SECONDS, timer=timer
+        )
+        self._denied_access_cache: TTLCache[tuple[str, str], _ProjectAccess, float] = TTLCache(
+            maxsize=_DENIED_ACCESS_CACHE_MAX_SIZE, ttl=_AUTH_CACHE_TTL_SECONDS, timer=timer
+        )
+        self._user_id_cache: TTLCache[str, uuid.UUID, float] = TTLCache(
+            maxsize=_CACHE_MAX_SIZE, ttl=_USER_ID_CACHE_TTL_SECONDS, timer=timer
+        )
+        self._global_admin_cache: TTLCache[str, bool, float] = TTLCache(
+            maxsize=_CACHE_MAX_SIZE, ttl=_AUTH_CACHE_TTL_SECONDS, timer=timer
+        )
 
     async def is_project_member(self, project_name: str, token: str) -> bool:
         access = await self._get_project_access(project_name, token)
@@ -56,8 +84,21 @@ class GatewayProxyAuthProvider(BaseProxyAuthProvider):
             return None
         return ProxyCaller(project_id=access.project_id, user_id=user_id, owner_id=access.owner_id)
 
-    @cached(ttl=_AUTH_CACHE_TTL_SECONDS, noself=True)
     async def _get_project_access(self, project_name: str, token: str) -> _ProjectAccess:
+        key = (project_name, token)
+        access = self._allowed_access_cache.get(key)
+        if access is None:
+            access = self._denied_access_cache.get(key)
+        if access is not None:
+            return access
+        access = await self._fetch_project_access(project_name, token)
+        if access.project_id is not None:
+            self._allowed_access_cache[key] = access
+        else:
+            self._denied_access_cache[key] = access
+        return access
+
+    async def _fetch_project_access(self, project_name: str, token: str) -> _ProjectAccess:
         # The project name comes from the URL of the user's request, so it is quoted.
         resp = await self._request(
             f"/api/projects/{quote(project_name, safe='')}/get", token, allow_not_found=True
@@ -73,15 +114,24 @@ class GatewayProxyAuthProvider(BaseProxyAuthProvider):
             member_ids=frozenset(member.user.id for member in project.members),
         )
 
-    @cached(ttl=_USER_ID_CACHE_TTL_SECONDS, noself=True, skip_cache_func=lambda r: r is None)
     async def _get_user_id(self, token: str) -> Optional[uuid.UUID]:
+        user_id = self._user_id_cache.get(token)
+        if user_id is not None:
+            return user_id
         user = await self._get_user(token)
-        return user.id if user is not None else None
+        if user is None:
+            return None
+        self._user_id_cache[token] = user.id
+        return user.id
 
-    @cached(ttl=_AUTH_CACHE_TTL_SECONDS, noself=True)
     async def _is_global_admin(self, token: str) -> bool:
+        is_admin = self._global_admin_cache.get(token)
+        if is_admin is not None:
+            return is_admin
         user = await self._get_user(token)
-        return user is not None and user.global_role == GlobalRole.ADMIN
+        is_admin = user is not None and user.global_role == GlobalRole.ADMIN
+        self._global_admin_cache[token] = is_admin
+        return is_admin
 
     async def _get_user(self, token: str) -> Optional["_User"]:
         resp = await self._request("/api/users/get_my_user", token)
