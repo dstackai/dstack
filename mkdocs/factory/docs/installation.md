@@ -30,7 +30,7 @@ On startup, the server logs the admin token and the server URL.
 
 For production-grade deployment of the server, see the open-source [Server deployment](/docs/guides/server-deployment/) guide, which applies to `dstack` Factory as well.
 
-> If you have an existing open-source `dstack` server that you'd like to migrate to `dstack` Factory and keep its state, see the [Migration](migration/dstack.md) guide.
+> If you have an existing open-source `dstack` or `dstack` Enterprise server that you'd like to migrate to `dstack` Factory and keep its state, see the [`dstack`](migration/dstack.md) or [`dstack` Enterprise](migration/dstack-enterprise.md) migration guide.
 
 ??? info "Backends"
 
@@ -112,5 +112,5 @@ We're actively improving Skills and would love your feedback in [GitHub issues](
 !!! info "What's next?"
     1. Explore quickstart, concepts, guides, and examples in the open-source [documentation](/docs/)
     2. Check the [Server deployment](/docs/guides/server-deployment/) guide for production-grade deployment of the server
-    3. Check the [Migration](migration/dstack.md) guide for migrating an open-source `dstack` server to `dstack` Factory
+    3. Check the [`dstack`](migration/dstack.md) or [`dstack` Enterprise](migration/dstack-enterprise.md) migration guide for migrating an existing server to `dstack` Factory
     4. Learn how to use [exports](/docs/concepts/exports/) to make fleets and models available across projects, with per-token prices and quotas for models

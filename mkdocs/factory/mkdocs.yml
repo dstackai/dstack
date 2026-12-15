@@ -27,6 +27,7 @@ nav:
           - Installation: installation.md
           - Migration:
               - dstack: migration/dstack.md
+              - dstack Enterprise: migration/dstack-enterprise.md
   - Benchmarks: /blog/benchmarks/
   - Case studies: /blog/case-studies/
   - Blog: /blog/
