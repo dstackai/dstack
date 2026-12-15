@@ -7,12 +7,13 @@ import boto3
 import pytest
 from botocore.stub import Stubber
 
-from dstack._internal.core.backends.aws.compute import AWSCompute
+from dstack._internal.core.backends.aws.compute import AWSCompute, _supported_instances
 from dstack._internal.core.backends.aws.models import AWSAccessKeyCreds, AWSConfig
 from dstack._internal.core.backends.aws.resources import allocate_and_associate_eip
 from dstack._internal.core.errors import ComputeError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
+from dstack._internal.core.models.instances import InstanceOffer, InstanceType, Resources
 
 REGION = "us-east-1"
 PROVIDER_REF = "abc123def456"
@@ -102,6 +103,32 @@ def _get_resource_group(eip_allocation_ids: list[str]) -> ListedResourceGroup:
         description="instance i-1",
         backend_data=json.dumps({"instance_id": "i-1", "eip_allocation_ids": eip_allocation_ids}),
     )
+
+
+class TestSupportedInstances:
+    @pytest.mark.parametrize(
+        ("name", "experimental_instance_types", "expected"),
+        [
+            pytest.param("m7i.large", set(), True, id="m7i"),
+            pytest.param("c7i.large", set(), True, id="c7i"),
+            pytest.param("m5.large", set(), False, id="m5"),
+            pytest.param("c5.large", set(), False, id="c5"),
+            pytest.param("m5.large", {"m5.large"}, True, id="m5-experimental"),
+        ],
+    )
+    def test_supports_current_cpu_families_unless_experimental(
+        self, name, experimental_instance_types, expected
+    ):
+        offer = InstanceOffer(
+            backend=BackendType.AWS,
+            instance=InstanceType(
+                name=name, resources=Resources(cpus=2, memory_mib=8192, gpus=[], spot=False)
+            ),
+            region="us-east-1",
+            price=0.1,
+        )
+
+        assert _supported_instances(offer, experimental_instance_types) is expected
 
 
 class TestListResourceGroups:

@@ -1471,8 +1471,6 @@ def _supported_instances(
         "r7i.",
         "t3.",
         "t2.small",
-        "c5.",
-        "m5.",
         "p6-b300.",
         "p6-b200.",
         "p5.",

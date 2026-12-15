@@ -10,6 +10,7 @@ from dstack._internal.core.backends.verda.compute import (
     _create_ssh_key,
     _create_startup_script,
     _get_vm_image_id,
+    _supported_instances,
 )
 from dstack._internal.core.errors import BackendError, NoCapacityError
 from dstack._internal.core.models.backends.base import BackendType
@@ -72,6 +73,25 @@ def _assert_terminate_call(action_mock: MagicMock):
     assert kwargs["action"] == "delete"
     if "delete_permanently" in kwargs:
         assert kwargs["delete_permanently"] is True
+
+
+class TestSupportedInstances:
+    @pytest.mark.parametrize(
+        ("name", "experimental_instance_types", "expected"),
+        [
+            pytest.param("CPU-TURIN.4V.16G", set(), True, id="turin"),
+            pytest.param("1H100.80S.30V", set(), True, id="gpu"),
+            pytest.param("CPU.4V.16G", set(), False, id="old-cpu"),
+            pytest.param("CPU.4V.16G.CC", set(), False, id="old-cpu-cc"),
+            pytest.param("CPU.4V.16G", {"CPU.4V.16G"}, True, id="old-cpu-experimental"),
+        ],
+    )
+    def test_excludes_old_cpu_types_unless_experimental(
+        self, name, experimental_instance_types, expected
+    ):
+        offer = _offer(spot=False, name=name)
+
+        assert _supported_instances(offer, experimental_instance_types) is expected
 
 
 class TestCreateSSHKey:
