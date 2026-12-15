@@ -33,7 +33,13 @@ class GCPBackendConfig(CoreModel):
     type: Annotated[Literal["gcp"], Field(description="The type of backend")] = "gcp"
     project_id: Annotated[str, Field(description="The project ID")]
     regions: Annotated[
-        Optional[List[str]], Field(description="The list of GCP regions. Omit to use all regions")
+        Optional[List[str]],
+        Field(
+            description=(
+                "The list of GCP regions. Omit to use all regions except those without GPUs:"
+                " `europe-southwest1`, `southamerica-west1`, and `asia-northeast2`"
+            )
+        ),
     ] = None
     tpu: Annotated[
         Optional[bool],

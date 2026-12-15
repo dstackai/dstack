@@ -68,7 +68,8 @@ LOCATIONS = [
     ("(South America) Brazil South", "brazilsouth"),
 ]
 LOCATION_VALUES = [loc[1] for loc in LOCATIONS]
-DEFAULT_LOCATIONS = LOCATION_VALUES
+NON_DEFAULT_LOCATIONS = {"eastasia"}
+DEFAULT_LOCATIONS = [loc for loc in LOCATION_VALUES if loc not in NON_DEFAULT_LOCATIONS]
 MAIN_LOCATION = "eastus"
 
 
