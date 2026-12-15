@@ -542,6 +542,10 @@ the trial. Set the service `model` name to the client-facing model name from
 `dstack`'s default readiness probe — an independent check that the model can
 serve requests. If the service never passes the probe, treat that as a real
 failure of the configuration, not something to work around by removing `model`.
+Make sure the service reports cached tokens in `usage`
+(`prompt_tokens_details.cached_tokens`), e.g. by passing
+`--enable-cache-report` to SGLang or `--enable-prompt-tokens-details` to vLLM,
+because `dstack` gateways meter them.
 
 Record every attempt in its own directory `service/<k>/`, where `<k>` is
 the attempt number: attempts are numbered from 1 in the order they are
@@ -581,6 +585,10 @@ verifying the service, use its `service.url` reported by
 `dstack run get --json`, along with
 `DSTACK_TOKEN` as the bearer token. If `service.url` is a relative path,
 prepend `DSTACK_SERVER_URL` to build the absolute URL.
+Also check that the service reports cached tokens: send the same prompt of at
+least 1,000 tokens twice and confirm that
+`usage.prompt_tokens_details.cached_tokens` of the second response is greater
+than 0. If it is missing or 0, fix the service and verify it again.
 
 Only then run the final benchmark (see `## Benchmark`). Unlike the
 verification above, do not run it through `service.url`: run it via SSH inside
