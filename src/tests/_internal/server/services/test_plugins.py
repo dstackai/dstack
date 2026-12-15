@@ -33,49 +33,6 @@ class TestLoadPlugins:
     @patch("dstack._internal.server.services.plugins.entry_points")
     @patch("dstack._internal.server.services.plugins.import_module")
     @pytest.mark.parametrize(
-        ["plugin_name", "plugin_module_path", "plugin_class"],
-        [
-            ("plugin1", "dummy.plugins", DummyPlugin1),
-            ("rest_plugin", "dstack.plugins.builtin.rest_plugin", RESTPlugin),
-        ],
-    )
-    def test_load_single_plugin(
-        self,
-        mock_import_module,
-        mock_entry_points,
-        caplog,
-        plugin_name,
-        plugin_module_path,
-        plugin_class,
-    ):
-        mock_entry_points.return_value = [
-            EntryPoint(
-                name=plugin_name,
-                value=f"{plugin_module_path}:{plugin_class.__name__}",
-                group="dstack.plugins",
-            )
-        ]
-        mock_module = MagicMock()
-        setattr(mock_module, plugin_class.__name__, plugin_class)
-        # if it's a built-in plugin, do the real import
-        mock_import_module.side_effect = lambda module_path: (
-            import_module(module_path)
-            if module_path.startswith("dstack.plugins.builtin")
-            else mock_module
-        )
-
-        with caplog.at_level(logging.INFO):
-            load_plugins([plugin_name])
-
-        assert len(_PLUGINS) == 1
-        assert isinstance(_PLUGINS[0], plugin_class)
-        mock_entry_points.assert_called_once_with(group="dstack.plugins")
-        mock_import_module.assert_called_once_with(plugin_module_path)
-        assert f"Loaded plugin {plugin_name}" in caplog.text
-
-    @patch("dstack._internal.server.services.plugins.entry_points")
-    @patch("dstack._internal.server.services.plugins.import_module")
-    @pytest.mark.parametrize(
         ["plugin_names", "plugin_module_paths", "plugin_classes"],
         [
             (

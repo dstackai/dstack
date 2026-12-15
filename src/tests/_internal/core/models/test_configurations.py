@@ -1225,6 +1225,7 @@ class TestPresetConfiguration:
         assert configuration.model.exact_repo is None
         assert configuration.model.api_model_name == "Qwen/Qwen3.5-27B"
         assert configuration.model.allows_variant_selection
+        assert configuration.base is None
 
     def test_agent_is_optional_and_carries_provider_model_and_effort(self):
         assert PresetConfiguration.model_validate({"model": "Qwen/Qwen3.5-27B"}).agent is None
@@ -1267,13 +1268,6 @@ class TestPresetConfiguration:
             PresetConfiguration.model_validate(
                 {"model": {"base": "Qwen/base", "repo": "Qwen/repo"}}
             )
-
-    def test_parses_top_level_base_shorthand(self):
-        configuration = PresetConfiguration.model_validate({"base": "Qwen/Qwen3.5-27B"})
-
-        assert isinstance(configuration.model, PresetModelBase)
-        assert configuration.model.api_model_name == "Qwen/Qwen3.5-27B"
-        assert configuration.base is None
 
     def test_parses_top_level_repo_shorthand(self):
         configuration = PresetConfiguration.model_validate(

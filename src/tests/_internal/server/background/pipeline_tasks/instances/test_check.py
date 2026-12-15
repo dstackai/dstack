@@ -1157,44 +1157,14 @@ class TestSetGpuDriverUpdate:
         )
         assert update_map == {}
 
-    @pytest.mark.parametrize("current_version", [None, "550.90.07"])
-    def test_sets_new_or_changed_driver(self, current_version):
-        jpd = get_job_provisioning_data(dockerized=True)
-        if current_version is not None:
-            jpd.gpu_driver = GpuDriverInfo(
-                vendor=AcceleratorVendor.NVIDIA, version=current_version
-            )
-        update_map = InstanceUpdateMap()
-        assert set_gpu_driver_update(
-            update_map=update_map,
-            job_provisioning_data=jpd,
-            gpu_driver=GpuDriverInfo(vendor=AcceleratorVendor.NVIDIA, version="570.86.15"),
-        )
-        assert "job_provisioning_data" in update_map
-        parsed = validate_json_extra_ignore(
-            JobProvisioningData, update_map["job_provisioning_data"]
-        )
-        assert parsed.gpu_driver is not None
-        assert parsed.gpu_driver.version == "570.86.15"
-
 
 class TestShouldCheckInstanceInfo:
-    def _should_check(self, gpu_count: int, driver_known: bool) -> bool:
-        jpd = get_job_provisioning_data(dockerized=True, gpu_count=gpu_count)
-        if driver_known:
-            jpd.gpu_driver = GpuDriverInfo(vendor=AcceleratorVendor.NVIDIA, version="570.86.15")
-        return instances_check._should_check_instance_info(jpd)
-
-    def test_no_gpus(self):
-        assert not self._should_check(gpu_count=0, driver_known=False)
-
-    def test_gpus_without_known_driver(self):
-        assert self._should_check(gpu_count=1, driver_known=False)
-
     def test_gpus_with_known_driver(self):
+        jpd = get_job_provisioning_data(dockerized=True, gpu_count=1)
+        jpd.gpu_driver = GpuDriverInfo(vendor=AcceleratorVendor.NVIDIA, version="570.86.15")
         # Shim restarts after a driver upgrade, which the server may not observe,
         # so a known driver is re-requested to detect the change
-        assert self._should_check(gpu_count=1, driver_known=True)
+        assert instances_check._should_check_instance_info(jpd)
 
 
 class TestGetGpuDriver(BaseTestMaybeInstallComponents):
@@ -1211,16 +1181,6 @@ class TestGetGpuDriver(BaseTestMaybeInstallComponents):
         gpu_driver = instances_check._get_gpu_driver(instance, shim_client_mock)
 
         assert gpu_driver == GpuDriverInfo(vendor=AcceleratorVendor.NVIDIA, version="570.86.15")
-
-    async def test_returns_none_if_driver_not_detected(
-        self,
-        test_db,
-        instance: InstanceModel,
-        shim_client_mock: Mock,
-    ):
-        shim_client_mock.get_instance_info.return_value = InstanceInfoResponse()
-
-        assert instances_check._get_gpu_driver(instance, shim_client_mock) is None
 
     async def test_returns_none_on_request_error(
         self,

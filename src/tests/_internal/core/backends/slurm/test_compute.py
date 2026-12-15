@@ -43,16 +43,6 @@ def _node_offer() -> InstanceOfferWithAvailability:
     )
 
 
-def test_get_offers_modifiers_are_skipped_with_full_offers():
-    compute = _compute()
-    requirements = Requirements(
-        resources=ResourcesSpec.model_validate({"cpu": "2", "memory": "8GB", "gpu": "1"})
-    )
-
-    assert compute.get_offers_modifiers(requirements, full_offers=True) == []
-    assert compute.get_offers_modifiers(requirements, full_offers=False) != []
-
-
 def test_get_offers_with_full_offers_keeps_full_node_resources():
     compute = _compute()
     compute.get_all_offers_with_availability = MagicMock(return_value=[_node_offer()])

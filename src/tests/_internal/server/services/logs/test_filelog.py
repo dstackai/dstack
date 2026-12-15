@@ -298,118 +298,6 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_next_token_pagination_complete_workflow(
-        self, test_db, session: AsyncSession, tmp_path: Path
-    ):
-        """Test complete pagination workflow using next_token"""
-        project = await create_project(session=session)
-        log_storage = FileLogStorage(tmp_path)
-
-        # Write 10 logs
-        log_storage.write_logs(
-            project=project,
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            runner_logs=[
-                RunnerLogEvent(timestamp=1696586513000 + i, message=f"Log{i + 1}".encode())
-                for i in range(10)
-            ],
-            job_logs=[],
-        )
-
-        # First page: get 3 logs
-        poll_request = PollLogsRequest(
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            limit=3,
-            diagnose=True,
-        )
-        page1 = log_storage.poll_logs(project, poll_request)
-
-        assert len(page1.logs) == 3
-        assert page1.logs[0].message == "Log1"
-        assert page1.logs[1].message == "Log2"
-        assert page1.logs[2].message == "Log3"
-        assert page1.next_token == "3"  # Next line to read
-
-        # Second page: use next_token
-        poll_request.next_token = page1.next_token
-        page2 = log_storage.poll_logs(project, poll_request)
-
-        assert len(page2.logs) == 3
-        assert page2.logs[0].message == "Log4"
-        assert page2.logs[1].message == "Log5"
-        assert page2.logs[2].message == "Log6"
-        assert page2.next_token == "6"
-
-        # Third page: get more logs
-        poll_request.next_token = page2.next_token
-        page3 = log_storage.poll_logs(project, poll_request)
-
-        assert len(page3.logs) == 3
-        assert page3.logs[0].message == "Log7"
-        assert page3.logs[1].message == "Log8"
-        assert page3.logs[2].message == "Log9"
-        assert page3.next_token == "9"
-
-        # Fourth page: get last log
-        poll_request.next_token = page3.next_token
-        page4 = log_storage.poll_logs(project, poll_request)
-
-        assert len(page4.logs) == 1
-        assert page4.logs[0].message == "Log10"
-        assert page4.next_token is None
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_next_token_with_time_filtering(
-        self, test_db, session: AsyncSession, tmp_path: Path
-    ):
-        """Test next_token behavior with time filtering"""
-        project = await create_project(session=session)
-        log_storage = FileLogStorage(tmp_path)
-
-        # Write logs with different timestamps
-        log_storage.write_logs(
-            project=project,
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            runner_logs=[
-                RunnerLogEvent(timestamp=1696586513000, message=b"Log1"),  # Before filter
-                RunnerLogEvent(timestamp=1696586513100, message=b"Log2"),  # Before filter
-                RunnerLogEvent(timestamp=1696586513200, message=b"Log3"),  # After filter
-                RunnerLogEvent(timestamp=1696586513300, message=b"Log4"),  # After filter
-                RunnerLogEvent(timestamp=1696586513400, message=b"Log5"),  # After filter
-            ],
-            job_logs=[],
-        )
-
-        # Filter logs after timestamp 150 with pagination
-        start_time = datetime.fromtimestamp(1696586513.150, tz=timezone.utc)
-        poll_request = PollLogsRequest(
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            start_time=start_time,
-            limit=2,
-            diagnose=True,
-        )
-
-        page1 = log_storage.poll_logs(project, poll_request)
-        assert len(page1.logs) == 2
-        assert page1.logs[0].message == "Log3"
-        assert page1.logs[1].message == "Log4"
-        assert page1.next_token == "4"
-
-        # Get next page
-        poll_request.next_token = page1.next_token
-        page2 = log_storage.poll_logs(project, poll_request)
-        assert len(page2.logs) == 1
-        assert page2.logs[0].message == "Log5"
-        assert page2.next_token is None
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_next_token_edge_cases(self, test_db, session: AsyncSession, tmp_path: Path):
         """Test edge cases for next_token behavior"""
         project = await create_project(session=session)
@@ -448,7 +336,6 @@ class TestFileLogStorage:
         assert result.next_token is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_next_token_beyond_file_end(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):

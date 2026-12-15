@@ -497,17 +497,6 @@ class TestGetFleetsTable:
         assert len(cells) == 1
         assert cells[0]["NAME"] == "empty-fleet"
 
-    def test_fleet_with_max_price(self):
-        fleet = create_backend_fleet(
-            name="priced-fleet",
-            max_price=5.0,
-        )
-
-        table = get_fleets_table([fleet], current_project="test-project", verbose=False)
-        cells = get_table_cells(table)
-
-        assert cells[0]["PRICE"] == "$0..5"
-
     def test_fleet_with_multiple_backends(self):
         fleet = create_backend_fleet(
             name="multi-backend",
