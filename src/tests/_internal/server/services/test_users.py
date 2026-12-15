@@ -13,7 +13,7 @@ class TestIsValidUsername:
             "a" * 61,
         ],
     )
-    def test_valid(self, username: str):
+    def test_invalid(self, username: str):
         assert not is_valid_username(username)
 
     @pytest.mark.parametrize(
@@ -25,5 +25,5 @@ class TestIsValidUsername:
             "a" * 60,
         ],
     )
-    def test_invalid(self, username: str):
+    def test_valid(self, username: str):
         assert is_valid_username(username)
