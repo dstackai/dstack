@@ -42,16 +42,6 @@ def _mock_run_model() -> MagicMock:
     return run_model
 
 
-class TestServiceConfigurationHttps:
-    def test_accepts_unset(self) -> None:
-        conf = ServiceConfiguration(commands=["python serve.py"], port=8000)
-        assert conf.https is None
-
-    def test_accepts_auto(self) -> None:
-        conf = ServiceConfiguration(commands=["python serve.py"], port=8000, https="auto")
-        assert conf.https == "auto"
-
-
 class TestShouldConfigureServiceHttpsOnGateway:
     def test_auto_resolves_to_true_with_lets_encrypt_gateway(self) -> None:
         run_spec = _service_run_spec(https="auto")

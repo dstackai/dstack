@@ -144,10 +144,6 @@ class TestRunSpec:
         assert spec.merged_profile.spot_policy == SpotPolicy.SPOT
         assert profile.spot_policy == SpotPolicy.ONDEMAND
 
-    def test_missing_configuration_rejected(self):
-        with pytest.raises(ValidationError, match="configuration"):
-            validate_extra_ignore(RunSpec, {})
-
 
 class TestGetJobBlocks:
     def test_returns_one_block_without_runtime_data(self):

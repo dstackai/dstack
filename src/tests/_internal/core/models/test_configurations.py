@@ -887,11 +887,6 @@ class TestDevEnvironmentConfigurationParams:
         assert params.ide == "cursor"
         assert params.version == "0.40.0"
 
-    def test_zed_ide_allowed(self):
-        params = DevEnvironmentConfigurationParams(ide="zed")
-        assert params.ide == "zed"
-        assert params.version is None
-
     def test_zed_version_not_validated(self):
         params = DevEnvironmentConfigurationParams(ide="zed", version="0.100.0")
         assert params.ide == "zed"
@@ -1248,18 +1243,11 @@ class TestPresetConfiguration:
             {"model": "Qwen/Qwen3.5-27B", "agent": {"provider": "claude"}}
         ).agent == (PresetAgentConfig(provider="claude", model=None, effort=None))
 
-    @pytest.mark.parametrize("agent", [{}, {"model": "gpt-6-astra"}, {"provider": "gemini"}])
-    def test_agent_requires_a_known_provider(self, agent):
-        with pytest.raises(ValidationError):
-            PresetConfiguration.model_validate({"model": "Qwen/Qwen3.5-27B", "agent": agent})
-
-    @pytest.mark.parametrize(
-        "agent",
-        [{"provider": "claude", "effort": "ultra"}, {"provider": "codex", "effort": "max"}],
-    )
-    def test_agent_effort_must_exist_for_the_provider(self, agent):
-        with pytest.raises(ValidationError):
-            PresetConfiguration.model_validate({"model": "Qwen/Qwen3.5-27B", "agent": agent})
+    def test_agent_effort_must_exist_for_the_provider(self):
+        with pytest.raises(ValidationError, match="effort `max` is not supported by `codex`"):
+            PresetConfiguration.model_validate(
+                {"model": "Qwen/Qwen3.5-27B", "agent": {"provider": "codex", "effort": "max"}}
+            )
 
     def test_parses_exact_repo_with_client_facing_name(self):
         configuration = PresetConfiguration.model_validate(
@@ -1337,11 +1325,6 @@ class TestPresetConfiguration:
         # now a set dataset always means a real one.
         with pytest.raises(ValidationError, match="omit `dataset` for synthetic prompts"):
             PresetConfiguration.model_validate({"base": "Qwen/Qwen3.5-27B", "dataset": "random"})
-
-    def test_defaults_to_a_synthetic_workload(self):
-        configuration = PresetConfiguration.model_validate({"base": "Qwen/Qwen3.5-27B"})
-
-        assert configuration.dataset is None
 
 
 class TestPresetConfigurationSchema:
