@@ -124,7 +124,7 @@ def test_create_gpu_vm_posts_to_regional_vm_endpoint(http_mock):
     machine_id = JarvisLabsAPIClient("token").create_gpu_vm(
         gpu_type="A100-80GB",
         num_gpus=1,
-        is_spot=False,
+        is_spot=True,
         storage=250,
         region="india-noida-01",
         name="dstack-test",
@@ -138,7 +138,7 @@ def test_create_gpu_vm_posts_to_regional_vm_endpoint(http_mock):
         "hdd": 250,
         "region": "india-noida-01",
         "name": "dstack-test",
-        "is_spot": False,
+        "is_spot": True,
         "duration": "hour",
         "disk_type": "ssd",
         "http_ports": "",

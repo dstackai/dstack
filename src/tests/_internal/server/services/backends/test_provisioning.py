@@ -144,12 +144,8 @@ class TestResolveProvisioningImageName:
             f"{settings.DSTACK_DOCKER_BASE_IMAGE}:{settings.DSTACK_DOCKER_BASE_IMAGE_VERSION}",
         ],
     )
-    def test_no_patch_other_images(self, instance_type: str, image_name: str) -> None:
-        result = self._call_resolve_provisioning_image(
-            image_name,
-            BackendType.AWS,
-            instance_type,
-        )
+    def test_no_patch_other_images(self, image_name: str) -> None:
+        result = self._call_resolve_provisioning_image(image_name, BackendType.AWS, "p5.48xlarge")
         assert result == image_name
 
     @pytest.mark.parametrize("suffix", ["-base", "-devel"])

@@ -193,7 +193,9 @@ def test_create_gpu_instance_creates_ssh_key_and_gpu_vm():
         return_value="dstack-test",
     ):
         provisioning_data = compute.create_instance(
-            _gpu_offer(backend_data={"gpu_type": "A100-80GB"}), _instance_config(), None
+            _gpu_offer(spot=True, backend_data={"gpu_type": "A100-80GB"}),
+            _instance_config(),
+            None,
         )
 
     api_client.create_ssh_key.assert_called_once_with(
@@ -203,7 +205,7 @@ def test_create_gpu_instance_creates_ssh_key_and_gpu_vm():
     api_client.create_gpu_vm.assert_called_once_with(
         gpu_type="A100-80GB",
         num_gpus=1,
-        is_spot=False,
+        is_spot=True,
         storage=250,
         region="india-noida-01",
         name="dstack-test",
