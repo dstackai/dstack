@@ -29,6 +29,9 @@ const METRIC_LABELS: Record<string, string> = {
     tpot_ms: 'TPOT',
 };
 
+/** The statistic listed first, and so the one a tab opens on. */
+const FIRST_STATISTIC = 'p50';
+
 /** The tab a metric is shown under. A metric not listed here gets a tab of its own. */
 const METRIC_GROUPS: Record<string, string> = {
     output_tok_per_s: 'tok/s',
@@ -65,9 +68,11 @@ export const getBenchmarkCharts = (results: IPresetResult[], contextLengthLabel:
             const label = METRIC_LABELS[key] ?? key;
 
             if (value && typeof value === 'object') {
-                Object.entries(value as HashMap).forEach(([statistic, statisticValue]) =>
-                    addPoint(`${label} ${statistic}`, key, concurrency, statisticValue),
-                );
+                Object.entries(value as HashMap)
+                    .sort(([a], [b]) => Number(b === FIRST_STATISTIC) - Number(a === FIRST_STATISTIC))
+                    .forEach(([statistic, statisticValue]) =>
+                        addPoint(`${label} ${statistic}`, key, concurrency, statisticValue),
+                    );
                 return;
             }
 
