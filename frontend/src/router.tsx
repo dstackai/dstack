@@ -86,11 +86,14 @@ export const router = createBrowserRouter([
                           element: <PresetList />,
                       },
                       {
+                          path: ROUTES.PRESETS.DETAILS.DEPLOY.TEMPLATE,
+                          element: <PresetDeploy />,
+                      },
+                      {
                           path: ROUTES.PRESETS.DETAILS.TEMPLATE,
                           element: <PresetDetails />,
                           children: [
                               { index: true, element: <PresetDetailsOverview /> },
-                              { path: ROUTES.PRESETS.DETAILS.DEPLOY.TEMPLATE, element: <PresetDeploy /> },
                               { path: 'verified-on', element: <Navigate to=".." replace /> },
                               { path: ROUTES.PRESETS.DETAILS.INSPECT.TEMPLATE, element: <PresetInspect /> },
                           ],

@@ -73,8 +73,30 @@ describe('Preset viewer isolation', () => {
         expect(requests).toHaveLength(2);
         expect(requests[0].headers.get('Authorization')).toBe('Bearer viewer-a');
         expect(requests[1].headers.get('Authorization')).toBeNull();
-        expect(await requests[0].json()).toEqual({});
-        expect(await requests[1].json()).toEqual({});
+        for (const request of requests) {
+            expect(await request.json()).toEqual({ limit: expect.any(Number) });
+        }
+    });
+
+    it('continues the catalog from the last creation time and ID, including tied timestamps', async () => {
+        const created_at = '2026-01-01T00:00:00Z';
+        fetchMock.mockImplementation(async (input: Request) => {
+            requests.push(input);
+            const { limit } = await input.clone().json();
+            const presets =
+                requests.length === 1
+                    ? Array.from({ length: limit }, (_, i) => ({ created_at, id: String(i) }))
+                    : [{ created_at, id: 'last' }];
+            return jsonResponse({ presets });
+        });
+
+        const items = await store.dispatch(presetApi.endpoints.getAllPresets.initiate({ authToken: 'viewer-a' })).unwrap();
+        const { limit } = await requests[0].json();
+        expect(requests).toHaveLength(2);
+        expect(await requests[1].json()).toEqual({ limit, prev_created_at: created_at, prev_id: String(limit - 1) });
+        expect(requests[1].headers.get('Authorization')).toBe('Bearer viewer-a');
+        expect(items).toHaveLength(limit + 1);
+        expect(items[limit].id).toBe('last');
     });
 
     it('never renders a cached private detail after switching accounts or signing out', async () => {
