@@ -154,25 +154,34 @@ class TestGetImageIdAndUsername:
         assert "image 'dstack-0.0' not found" in caplog.text
 
     @pytest.mark.parametrize(
-        ["cuda", "expected_owner"],
+        ["cuda", "expected_name", "expected_owner"],
         [
-            [False, DSTACK_ACCOUNT_ID],
-            [True, DLAMI_OWNER],
+            [False, "dstack-0.0", DSTACK_ACCOUNT_ID],
+            [
+                True,
+                "Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) *",
+                DLAMI_OWNER,
+            ],
         ],
     )
-    def test_uses_default_image_owner_if_image_config_not_provided(
+    def test_uses_default_image_if_image_config_not_provided(
         self,
+        monkeypatch: pytest.MonkeyPatch,
         ec2_client_mock: Mock,
         cuda: bool,
+        expected_name: str,
         expected_owner: str,
     ):
+        monkeypatch.setattr("dstack._internal.settings.DSTACK_VM_BASE_IMAGE_VERSION", "0.0")
         _, username = get_image_id_and_username(
             ec2_client_mock,
             gpu_name="A10G" if cuda else None,
             instance_type="some",
         )
         assert username == "ubuntu"
-        assert ec2_client_mock.describe_images.call_args.kwargs["Owners"] == [expected_owner]
+        ec2_client_mock.describe_images.assert_called_once_with(
+            Filters=[{"Name": "name", "Values": [expected_name]}], Owners=[expected_owner]
+        )
 
     @pytest.mark.parametrize(
         ["cuda", "expected_name", "expected_owner", "expected_username"],

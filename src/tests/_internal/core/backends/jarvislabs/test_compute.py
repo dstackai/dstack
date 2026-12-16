@@ -183,9 +183,7 @@ def test_create_gpu_instance_creates_ssh_key_and_gpu_vm():
         return_value="dstack-test",
     ):
         provisioning_data = compute.create_instance(
-            _gpu_offer(spot=True, backend_data={"gpu_type": "A100-80GB"}),
-            _instance_config(),
-            None,
+            _gpu_offer(backend_data={"gpu_type": "A100-80GB"}), _instance_config(), None
         )
 
     api_client.create_ssh_key.assert_called_once_with(
@@ -195,7 +193,7 @@ def test_create_gpu_instance_creates_ssh_key_and_gpu_vm():
     api_client.create_gpu_vm.assert_called_once_with(
         gpu_type="A100-80GB",
         num_gpus=1,
-        is_spot=True,
+        is_spot=False,
         storage=250,
         region="india-noida-01",
         name="dstack-test",
@@ -206,6 +204,30 @@ def test_create_gpu_instance_creates_ssh_key_and_gpu_vm():
     backend_data = JarvisLabsInstanceBackendData.load(provisioning_data.backend_data)
     assert backend_data.ssh_key_ids == ["ssh-key-id"]
     api_client.get_instance_status.assert_not_called()
+
+
+def test_create_gpu_instance_passes_spot_flag():
+    compute, api_client = _compute_with_mocked_api_client()
+    api_client.create_gpu_vm.return_value = "123"
+
+    with patch(
+        "dstack._internal.core.backends.jarvislabs.compute.generate_unique_instance_name",
+        return_value="dstack-test",
+    ):
+        compute.create_instance(
+            _gpu_offer(spot=True, backend_data={"gpu_type": "A100-80GB"}),
+            _instance_config(),
+            None,
+        )
+
+    api_client.create_gpu_vm.assert_called_once_with(
+        gpu_type="A100-80GB",
+        num_gpus=1,
+        is_spot=True,
+        storage=250,
+        region="india-noida-01",
+        name="dstack-test",
+    )
 
 
 def test_create_cpu_instance_creates_ssh_key_and_cpu_vm():

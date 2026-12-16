@@ -90,6 +90,11 @@ class TestHTTPFluentBitWriter:
         with pytest.raises(LogStorageError, match="Fluent-bit HTTP error"):
             writer.write(tag="test-tag", records=[{"message": "test"}])
 
+    def test_close_closes_client(self, mock_httpx_client):
+        writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
+        writer.close()
+        mock_httpx_client.close.assert_called_once()
+
     def test_write_applies_tag_prefix(self, mock_httpx_client):
         """Test that tag prefix is applied to tags in HTTP requests."""
         writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
@@ -169,6 +174,17 @@ class TestForwardFluentBitWriter:
                 writer.write(tag="test-tag", records=[{"message": "test"}])
 
             mock_fluent_sender.clear_last_error.assert_called_once()
+
+    def test_close_closes_sender(self, mock_fluent_sender):
+        with patch(
+            "dstack._internal.server.services.logs.fluentbit.fluent_sender.FluentSender"
+        ) as mock:
+            mock.return_value = mock_fluent_sender
+            writer = fluentbit.ForwardFluentBitWriter(
+                host="localhost", port=24224, tag_prefix="dstack"
+            )
+            writer.close()
+            mock_fluent_sender.close.assert_called_once()
 
 
 class TestFluentBitLogStorage:
@@ -584,3 +600,13 @@ class TestElasticsearchReader:
                 reader.read("test-stream", request)
 
             mock_es_client.search.assert_not_called()
+
+    def test_close_closes_client(self, mock_es_client):
+        with patch("dstack._internal.server.services.logs.fluentbit.Elasticsearch") as mock:
+            mock.return_value = mock_es_client
+            reader = fluentbit.ElasticsearchReader(
+                host="http://localhost:9200",
+                index="dstack-logs",
+            )
+            reader.close()
+            mock_es_client.close.assert_called_once()

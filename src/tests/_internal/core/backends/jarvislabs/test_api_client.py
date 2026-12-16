@@ -76,6 +76,14 @@ def test_create_ssh_key_raises_if_created_key_id_is_missing(http_mock):
         )
 
 
+def test_delete_ssh_key_deletes_key(http_mock):
+    http_mock.delete(f"{API_URL}/ssh/key-id", json={"success": True})
+
+    JarvisLabsAPIClient("token").delete_ssh_key("key-id")
+
+    assert http_mock.last_request.method == "DELETE"
+
+
 def test_delete_ssh_key_ignores_missing_key(http_mock):
     http_mock.delete(f"{API_URL}/ssh/key-id", status_code=404, json={"detail": "not found"})
 
@@ -91,7 +99,7 @@ def test_create_gpu_vm_posts_to_regional_vm_endpoint(http_mock):
     machine_id = JarvisLabsAPIClient("token").create_gpu_vm(
         gpu_type="A100-80GB",
         num_gpus=1,
-        is_spot=True,
+        is_spot=False,
         storage=250,
         region="india-noida-01",
         name="dstack-test",
@@ -105,7 +113,7 @@ def test_create_gpu_vm_posts_to_regional_vm_endpoint(http_mock):
         "hdd": 250,
         "region": "india-noida-01",
         "name": "dstack-test",
-        "is_spot": True,
+        "is_spot": False,
         "duration": "hour",
         "disk_type": "ssd",
         "http_ports": "",
@@ -131,7 +139,8 @@ def test_create_gpu_vm_posts_chennai_region_to_chennai_endpoint(http_mock):
         name="dstack-test",
     )
 
-    assert http_mock.last_request.url.host == "backendc.jarvislabs.net"
+    assert http_mock.last_request.json()["gpu_type"] == "RTX-PRO6000"
+    assert http_mock.last_request.json()["region"] == "india-chennai-01"
 
 
 def test_create_gpu_vm_rejects_unsupported_region(http_mock):
@@ -146,6 +155,24 @@ def test_create_gpu_vm_rejects_unsupported_region(http_mock):
         )
 
     assert http_mock.call_count == 0
+
+
+def test_create_gpu_vm_sets_spot_flag(http_mock):
+    http_mock.post(
+        "https://backendn.jarvislabs.net/templates/vm/create",
+        json={"machine_id": 123},
+    )
+
+    JarvisLabsAPIClient("token").create_gpu_vm(
+        gpu_type="L4",
+        num_gpus=1,
+        is_spot=True,
+        storage=100,
+        region="india-noida-01",
+        name="dstack-spot",
+    )
+
+    assert http_mock.last_request.json()["is_spot"] is True
 
 
 def test_create_cpu_vm_posts_to_regional_cpu_vm_endpoint(http_mock):

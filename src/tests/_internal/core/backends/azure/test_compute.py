@@ -77,6 +77,26 @@ class TestVMImageVariant:
     ):
         assert VMImageVariant.from_instance_type(instance_type) == expected_variant
 
+    @pytest.mark.parametrize(
+        ["variant", "expected_name"],
+        [
+            [
+                VMImageVariant.GRID,
+                f"{settings.DSTACK_VM_BASE_IMAGE_PREFIX}dstack-grid-{settings.DSTACK_VM_BASE_IMAGE_VERSION}",
+            ],
+            [
+                VMImageVariant.CUDA,
+                f"{settings.DSTACK_VM_BASE_IMAGE_PREFIX}dstack-cuda-{settings.DSTACK_VM_BASE_IMAGE_VERSION}",
+            ],
+            [
+                VMImageVariant.STANDARD,
+                f"{settings.DSTACK_VM_BASE_IMAGE_PREFIX}dstack-{settings.DSTACK_VM_BASE_IMAGE_VERSION}",
+            ],
+        ],
+    )
+    def test_get_image_name(self, variant: VMImageVariant, expected_name: str):
+        assert variant.get_image_name() == expected_name
+
 
 class TestGetImageRef:
     def test_community_gallery_image(self, monkeypatch: pytest.MonkeyPatch):
