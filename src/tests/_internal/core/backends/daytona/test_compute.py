@@ -742,6 +742,12 @@ class TestGetOffersByRequirements:
         compute.api_client.get_current_api_key.assert_called_once_with()
         assert compute.api_client.get_organization_usage.call_count == 2
 
+    def test_skips_quota_calls_without_catalog_offers(self, compute):
+        assert _offers(compute) == []
+
+        compute.api_client.get_current_api_key.assert_not_called()
+        compute.api_client.get_organization_usage.assert_not_called()
+
     def test_filters_configured_regions(self, compute):
         compute.config.regions = ["earth"]
 
