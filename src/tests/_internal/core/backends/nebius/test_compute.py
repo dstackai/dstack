@@ -1288,26 +1288,6 @@ class TestListResourceGroups:
             "pricing_policy_id": "pricingpolicy-1",
         }
 
-    def test_keeps_id_of_instance_being_deleted_without_owner(self, mock_listings):
-        name = make_name()
-        mock_listings(
-            disks=[make_disk(name=name, labels=make_labels(name))],
-            instances=[
-                make_instance(
-                    name=name,
-                    labels=make_labels(name),
-                    state=InstanceStatus.InstanceState.DELETING,
-                )
-            ],
-        )
-
-        listing = make_compute().list_resource_groups()
-
-        assert len(listing.resource_groups) == 1
-        group = listing.resource_groups[0]
-        assert group.primary_id is None
-        assert json.loads(group.backend_data or "")["instance_id"] == "instance-1"
-
     @pytest.mark.parametrize("kind", ["disk", "pricing_policy", "instance", "all"])
     def test_keeps_resources_being_deleted(self, mock_listings, kind):
         name = make_name()

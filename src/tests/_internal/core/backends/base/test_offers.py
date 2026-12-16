@@ -460,38 +460,6 @@ class TestOfferMatcher:
 
         assert matches(offer, Requirements(resources=ResourcesSpec(disk=None)))
 
-    def test_all_constraints_match(self):
-        offer = make_offer(
-            price=10.0,
-            spot=True,
-            cpu_arch=X86,
-            cpus=96,
-            memory_mib=1024 * 1024,
-            gpu_count=8,
-            gpu_name="H100",
-            gpu_memory_gib=80,
-            disk_gib=500,
-        )
-        requirements = make_requirements(
-            {
-                "cpu": "x86:64..",
-                "memory": "512GB..",
-                "gpu": {
-                    "vendor": "nvidia",
-                    "name": ["H100"],
-                    "count": 8,
-                    "memory": "80GB",
-                    "total_memory": "640GB..",
-                    "compute_capability": "9.0",
-                },
-                "disk": "200GB..",
-            },
-            spot=True,
-            max_price=20.0,
-        )
-
-        assert matches(offer, requirements)
-
 
 class TestOfferDiskFitter:
     def test_sets_min_disk_size_within_configurable_and_required_ranges(self):

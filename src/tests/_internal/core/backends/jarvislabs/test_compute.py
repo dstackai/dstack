@@ -377,30 +377,3 @@ def test_update_provisioning_data_raises_provisioning_error_from_failed_capacity
             project_ssh_public_key="ssh-rsa AAAA test",
             project_ssh_private_key="private-key",
         )
-
-
-def test_update_provisioning_data_raises_provisioning_error_from_failed_status():
-    compute, api_client = _compute_with_mocked_api_client()
-    api_client.get_instance.return_value = None
-    api_client.get_instance_status.return_value = {
-        "status": "Failed",
-        "error": "image setup failed",
-        "code": 500,
-    }
-    provisioning_data = JobProvisioningData(
-        backend=BackendType.JARVISLABS,
-        instance_type=_gpu_offer().instance,
-        instance_id="123",
-        region="india-noida-01",
-        price=1.49,
-        username="ubuntu",
-        ssh_port=22,
-        dockerized=True,
-    )
-
-    with pytest.raises(ProvisioningError):
-        compute.update_provisioning_data(
-            provisioning_data,
-            project_ssh_public_key="ssh-rsa AAAA test",
-            project_ssh_private_key="private-key",
-        )

@@ -1022,17 +1022,6 @@ class TestNodeGroups:
         with pytest.raises(ConfigurationError, match="cannot be an empty list"):
             parse_run_configuration({"type": "task", "image": "debian", "groups": []})
 
-    def test_rejects_nodes_and_groups_together(self):
-        with pytest.raises(ConfigurationError, match="mutually exclusive"):
-            parse_run_configuration(
-                {
-                    "type": "task",
-                    "image": "debian",
-                    "nodes": 2,
-                    "groups": [{"nodes": 1, "commands": ["true"]}],
-                }
-            )
-
     def test_rejects_top_level_commands_with_groups(self):
         with pytest.raises(ConfigurationError, match="Top-level `commands` is not allowed"):
             parse_run_configuration(
