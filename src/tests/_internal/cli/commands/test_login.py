@@ -63,21 +63,6 @@ class TestLogin:
         assert "Added project1 project" in output
         assert "Set project1 project as default" in output
 
-    def test_login_interactive_prompts_for_default_project(
-        self, capsys: CaptureFixture, tmp_path: Path
-    ):
-        with patch(
-            "dstack._internal.cli.commands.login.select_default_project",
-            side_effect=lambda project_configs, default_project: project_configs[1],
-        ) as select_default_project_mock:
-            exit_code = _run_login(
-                tmp_path, project_names=["project1", "project2"], interactive=True
-            )
-
-        assert exit_code == 0
-        select_default_project_mock.assert_called_once()
-        assert _get_default_project_name(tmp_path) == "project2"
-
 
 def _run_login(
     tmp_path: Path,

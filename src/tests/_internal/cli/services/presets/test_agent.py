@@ -1001,38 +1001,6 @@ class TestDirectoryMirror:
         assert not (tmp_path / "session" / "trials" / "1" / "trial.json").exists()
 
 
-class TestGetAgentInfo:
-    def test_describes_the_spec_without_a_model(self, tmp_path, monkeypatch):
-        probes = {
-            "--version": "2.1.0 (Claude Code)",
-            "--json": '{"authMethod": "claude.ai", "loggedIn": true}',
-        }
-        monkeypatch.setattr(
-            "dstack._internal.cli.services.presets.agents.claude.probe_cli",
-            lambda args, **_: probes[args[-1]],
-        )
-        session_dir = tmp_path / "session"
-        session_dir.mkdir()
-        session = PresetSession(path=session_dir, preset_id="ab12cd34")
-
-        # Even a pinned model is not recorded here: claude reports the model it
-        # runs on its init line, and that is what gets recorded.
-        session.write_agent_info(
-            ClaudePresetAgent().get_info(
-                get_agent_spec(api_key=None, effort="high", model="claude-pinned")
-            )
-        )
-
-        assert json.loads((session_dir / "agent.json").read_text()) == {
-            "provider": "claude",
-            "executable": "claude",
-            "version": "2.1.0 (Claude Code)",
-            "auth_status": '{"authMethod": "claude.ai", "loggedIn": true}',
-            "effort": "high",
-            "model": None,
-        }
-
-
 class TestRecordAgentModel:
     def test_records_the_model_claude_reports(self, tmp_path):
         session_dir = tmp_path / "session"

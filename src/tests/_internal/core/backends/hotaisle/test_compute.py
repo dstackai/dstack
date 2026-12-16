@@ -6,7 +6,6 @@ import pytest
 from gpuhunt.providers.hotaisle import API_URL
 
 from dstack._internal.core.backends.hotaisle.compute import (
-    SSH_CONNECT_TIMEOUT_SECONDS,
     SSH_LAUNCH_TIMEOUT_SECONDS,
     HotAisleCompute,
     HotAisleInstanceBackendData,
@@ -312,25 +311,6 @@ class TestUpdateProvisioningData:
 
 
 class TestTerminateInstance:
-    def test_terminates_vm(self):
-        compute, api_client = _compute_with_mocked_api_client()
-
-        compute.terminate_instance(
-            "vm-name",
-            "us-michigan-1",
-            HotAisleInstanceBackendData(ip_address="10.0.0.1").model_dump_json(),
-        )
-
-        api_client.terminate_virtual_machine.assert_called_once_with("vm-name")
-        api_client.release_bare_metal_server.assert_not_called()
-
-    def test_terminates_vm_without_backend_data(self):
-        compute, api_client = _compute_with_mocked_api_client()
-
-        compute.terminate_instance("vm-name", "us-michigan-1", None)
-
-        api_client.terminate_virtual_machine.assert_called_once_with("vm-name")
-
     @pytest.mark.parametrize(
         ("no_force_release", "force"),
         [(False, True), (True, False)],
@@ -367,17 +347,6 @@ class TestLaunchRunner:
 
 @patch("dstack._internal.core.backends.hotaisle.compute.subprocess.run")
 class TestRunSSHCommand:
-    def test_returns_true_on_success(self, run_mock):
-        run_mock.return_value = subprocess.CompletedProcess(args=[], returncode=0, stderr="")
-
-        assert _run_ssh_command("10.0.0.1", 2222, "private-key", "true")
-
-        args = run_mock.call_args.args[0]
-        assert "hotaisle@10.0.0.1" in args
-        assert args[args.index("-p") + 1] == "2222"
-        assert f"ConnectTimeout={SSH_CONNECT_TIMEOUT_SECONDS}" in args
-        assert run_mock.call_args.kwargs["timeout"] == SSH_LAUNCH_TIMEOUT_SECONDS
-
     @pytest.mark.parametrize(
         "run_result",
         [

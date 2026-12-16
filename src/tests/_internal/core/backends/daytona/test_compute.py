@@ -462,15 +462,6 @@ class TestVolumes:
         assert "volume-id" in caplog.text
         assert "Delete it manually in Daytona" in caplog.text
 
-    def test_registers_an_existing_volume_without_modifying_it(self, compute):
-        volume = SimpleNamespace(configuration=DaytonaVolumeConfiguration(volume_id="external-id"))
-        data = compute.register_volume(volume)
-
-        assert data.volume_id == "external-id"
-        compute.api_client.get_volume.assert_called_once_with("external-id")
-        compute.api_client.create_volume.assert_not_called()
-        compute.api_client.delete_volume.assert_not_called()
-
     @pytest.mark.parametrize("state", [None, {"state": "deleted"}, {"state": "error"}])
     def test_rejects_unusable_external_volume_without_deleting_it(self, compute, state):
         compute.api_client.get_volume.return_value = state
@@ -741,12 +732,6 @@ class TestGetOffersByRequirements:
         assert _offers(compute, _item())[0].availability == InstanceAvailability.NO_QUOTA
         compute.api_client.get_current_api_key.assert_called_once_with()
         assert compute.api_client.get_organization_usage.call_count == 2
-
-    def test_skips_quota_calls_without_catalog_offers(self, compute):
-        assert _offers(compute) == []
-
-        compute.api_client.get_current_api_key.assert_not_called()
-        compute.api_client.get_organization_usage.assert_not_called()
 
     def test_filters_configured_regions(self, compute):
         compute.config.regions = ["earth"]

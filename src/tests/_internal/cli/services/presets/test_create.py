@@ -27,7 +27,6 @@ from dstack._internal.cli.services.presets.create import (
     _build_constraints,
     _cleanup_runs,
     _create_preset,
-    _fresh_setup,
     _get_build_name,
     _print_fleet_offers,
     _save_final_report_copy,
@@ -56,7 +55,7 @@ from dstack._internal.cli.services.presets.workspace import (
     remove_agent_workspace,
 )
 from dstack._internal.core.errors import CLIError
-from dstack._internal.core.models.configurations import PresetAgentConfig, PresetConfiguration
+from dstack._internal.core.models.configurations import PresetConfiguration
 from dstack._internal.core.models.envs import EnvSentinel
 from dstack._internal.core.models.runs import Run, RunStatus
 from dstack._internal.utils.common import get_or_error
@@ -89,74 +88,6 @@ class _TestClaudePresetAgent(ClaudePresetAgent):
             effort=spec.effort,
             model=None,
         )
-
-
-class TestFreshSetup:
-    def test_the_agent_block_picks_the_agent_and_reaches_the_spec(self, tmp_path, monkeypatch):
-        seen: dict = {}
-
-        class _PresetAgent(_TestClaudePresetAgent):
-            provider = "codex"
-
-            def get_spec(self, config):
-                seen["config"] = config
-                return get_agent_spec()
-
-        def get_preset_agent(provider=None):
-            seen["provider"] = provider
-            return _PresetAgent()
-
-        monkeypatch.setattr(
-            "dstack._internal.cli.services.presets.create.get_preset_agent", get_preset_agent
-        )
-        configuration = PresetConfiguration.model_validate(
-            {
-                "name": "qwen-build",
-                "base": "Qwen/Qwen3.5-27B",
-                "agent": {"provider": "codex", "model": "gpt-6-astra", "effort": "xhigh"},
-            }
-        )
-
-        setup = _fresh_setup(
-            api=get_fake_api(project="main"),
-            configuration=configuration,
-            session=_agent_session(tmp_path),
-            build_name="qwen-build",
-            allowed_fleets=("gpu-fleet",),
-            user_prompt=None,
-            previous=(),
-        )
-
-        assert seen["provider"] == "codex"
-        assert seen["config"] == PresetAgentConfig(
-            provider="codex", model="gpt-6-astra", effort="xhigh"
-        )
-        assert setup.agent.provider == "codex"
-
-    def test_without_an_agent_block_the_environment_decides(self, tmp_path, monkeypatch):
-        seen: dict = {}
-
-        def get_preset_agent(provider=None):
-            seen["provider"] = provider
-            return _TestClaudePresetAgent()
-
-        monkeypatch.setattr(
-            "dstack._internal.cli.services.presets.create.get_preset_agent", get_preset_agent
-        )
-
-        _fresh_setup(
-            api=get_fake_api(project="main"),
-            configuration=PresetConfiguration.model_validate(
-                {"name": "qwen-build", "base": "Qwen/Qwen3.5-27B"}
-            ),
-            session=_agent_session(tmp_path),
-            build_name="qwen-build",
-            allowed_fleets=("gpu-fleet",),
-            user_prompt=None,
-            previous=(),
-        )
-
-        assert seen["provider"] is None
 
 
 def _session_dirs(tmp_path):

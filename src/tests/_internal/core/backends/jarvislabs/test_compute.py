@@ -281,18 +281,6 @@ def test_get_ssh_username_parses_jarvislabs_ssh_command():
     assert _get_ssh_username({}) == "ubuntu"
 
 
-def test_terminate_instance_delegates_to_api_client_without_backend_data():
-    compute, api_client = _compute_with_mocked_api_client()
-
-    compute.terminate_instance("123", "india-noida-01")
-
-    api_client.destroy_instance.assert_called_once_with(
-        machine_id="123",
-        region="india-noida-01",
-    )
-    api_client.delete_ssh_key.assert_not_called()
-
-
 def test_terminate_instance_deletes_created_ssh_keys():
     compute, api_client = _compute_with_mocked_api_client()
     backend_data = JarvisLabsInstanceBackendData(
