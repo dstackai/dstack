@@ -17,6 +17,9 @@ import { MINIMAL_AMOUNT } from '../PayForm';
 
 import { FormValues, IProps } from './types';
 
+// Matches the server's limit: what can be charged off-session without the user present.
+const MAXIMAL_AMOUNT = 5000;
+
 export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAmount }) => {
     const { t } = useTranslation();
     const [pushNotification] = useNotifications();
@@ -109,6 +112,7 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                         control={control}
                         name="enabled"
                         disabled={isLoading}
+                        rules={{ deps: ['amount'] }}
                     />
 
                     <SpaceBetween direction="horizontal" size="l">
@@ -127,12 +131,17 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                                     value: 0.01,
                                     message: t('billing.min_amount_error_message', { value: 0 }),
                                 },
+
+                                deps: ['amount'],
                             }}
                         />
 
                         <AmountField
                             label={t('billing.payment_amount')}
-                            description={t('billing.amount_description', { value: MINIMAL_AMOUNT.toFixed(2) })}
+                            description={t('billing.auto_top_up_amount_description', {
+                                min: MINIMAL_AMOUNT.toFixed(2),
+                                max: MAXIMAL_AMOUNT.toFixed(2),
+                            })}
                             control={control}
                             name="amount"
                             inputMode="numeric"
@@ -144,6 +153,24 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                                 min: {
                                     value: MINIMAL_AMOUNT,
                                     message: t('billing.min_amount_error_message', { value: MINIMAL_AMOUNT }),
+                                },
+
+                                // Checked only when enabling, so that settings saved before these limits
+                                // can still be turned off as they are.
+                                validate: (amount, { enabled, threshold }) => {
+                                    if (!enabled) {
+                                        return true;
+                                    }
+
+                                    if (Number(amount) > MAXIMAL_AMOUNT) {
+                                        return t('billing.max_amount_error_message', { value: MAXIMAL_AMOUNT });
+                                    }
+
+                                    if (Number(amount) < Number(threshold)) {
+                                        return t('billing.auto_top_up_amount_below_threshold_error_message');
+                                    }
+
+                                    return true;
                                 },
                             }}
                         />
