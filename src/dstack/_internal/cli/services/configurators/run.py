@@ -35,6 +35,7 @@ from dstack._internal.cli.utils.run import (
     get_runs_table,
     print_run_plan,
 )
+from dstack._internal.cli.utils.ssh import resolve_private_ssh_key
 from dstack._internal.core.errors import (
     CLIError,
     ConfigurationError,
@@ -75,7 +76,6 @@ from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.nested_list import NestedList, NestedListItem
 from dstack._internal.utils.nodes_interpolator import is_valid_groups_ip_ref
 from dstack._internal.utils.path import is_absolute_posix_path
-from dstack._internal.utils.ssh import resolve_ssh_key
 from dstack.api._public.runs import Run
 
 _BIND_ADDRESS_ARG = "bind_address"
@@ -560,15 +560,8 @@ class BaseRunConfigurator(
         ssh_identity_file: Optional[Path] = configurator_args.ssh_identity_file
         if ssh_identity_file is None:
             return None, None
-        try:
-            public_key, _, _, private_key_path = resolve_ssh_key(ssh_identity_file)
-        except OSError as e:
-            raise CLIError(f"Unable to read the SSH key at {ssh_identity_file}") from e
-        except ValueError as e:
-            raise CLIError(f"Unsupported or invalid SSH key at {ssh_identity_file}") from e
-        if private_key_path is None:
-            raise CLIError(f"Expected a private key at {ssh_identity_file}, got a public key")
-        return public_key, private_key_path
+        key = resolve_private_ssh_key(ssh_identity_file)
+        return key.public, key.private_path
 
 
 class RunWithPortsConfiguratorMixin:

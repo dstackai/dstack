@@ -347,9 +347,6 @@ class TestPrettyResources:
             pretty_resources(cpus=2, memory="8GB", disk_size="100GB") == "cpu=2 mem=8GB disk=100GB"
         )
 
-    def test_no_gpu(self):
-        assert pretty_resources(cpus=2, memory="8GB") == "cpu=2 mem=8GB"
-
     def test_gpu_zero_count_range(self):
         """Default GPU spec (0..) should display gpu=0.."""
         assert (

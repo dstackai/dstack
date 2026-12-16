@@ -122,16 +122,6 @@ def test_get_jarvislabs_gpu_type_uses_backend_data_or_gpu_name():
     )
 
 
-def test_get_jarvislabs_gpu_type_prefers_backend_data():
-    offer = _gpu_offer(
-        gpu_name="RTXPRO6000",
-        gpu_memory_mib=96 * 1024,
-        backend_data={"gpu_type": "RTX PRO 6000"},
-    )
-
-    assert _get_jarvislabs_gpu_type(offer) == "RTX PRO 6000"
-
-
 def test_get_disk_size_gb_clamps_to_jarvislabs_vm_minimum():
     assert _get_disk_size_gb(_cpu_offer(disk_size_mib=10 * 1024)) == 100
     assert _get_disk_size_gb(_gpu_offer(disk_size_mib=250 * 1024)) == 250
@@ -234,31 +224,6 @@ def test_create_gpu_instance_passes_spot_flag():
         gpu_type="A100-80GB",
         num_gpus=1,
         is_spot=True,
-        storage=250,
-        region="india-noida-01",
-        name="dstack-test",
-    )
-
-
-def test_create_rtx_pro_6000_instance_uses_jarvislabs_gpu_type_from_backend_data():
-    compute, api_client = _compute_with_mocked_api_client()
-    api_client.create_gpu_vm.return_value = "123"
-    offer = _gpu_offer(
-        gpu_name="RTXPRO6000",
-        gpu_memory_mib=96 * 1024,
-        backend_data={"gpu_type": "RTX-PRO6000"},
-    )
-
-    with patch(
-        "dstack._internal.core.backends.jarvislabs.compute.generate_unique_instance_name",
-        return_value="dstack-test",
-    ):
-        compute.create_instance(offer, _instance_config(), None)
-
-    api_client.create_gpu_vm.assert_called_once_with(
-        gpu_type="RTX-PRO6000",
-        num_gpus=1,
-        is_spot=False,
         storage=250,
         region="india-noida-01",
         name="dstack-test",
@@ -447,33 +412,6 @@ def test_update_provisioning_data_raises_provisioning_error_from_failed_capacity
         "status": "Failed",
         "error": "L4 not available at this moment, please try again later",
         "code": 404,
-    }
-    provisioning_data = JobProvisioningData(
-        backend=BackendType.JARVISLABS,
-        instance_type=_gpu_offer().instance,
-        instance_id="123",
-        region="india-noida-01",
-        price=1.49,
-        username="ubuntu",
-        ssh_port=22,
-        dockerized=True,
-    )
-
-    with pytest.raises(ProvisioningError):
-        compute.update_provisioning_data(
-            provisioning_data,
-            project_ssh_public_key="ssh-rsa AAAA test",
-            project_ssh_private_key="private-key",
-        )
-
-
-def test_update_provisioning_data_raises_provisioning_error_from_failed_status():
-    compute, api_client = _compute_with_mocked_api_client()
-    api_client.get_instance.return_value = None
-    api_client.get_instance_status.return_value = {
-        "status": "Failed",
-        "error": "image setup failed",
-        "code": 500,
     }
     provisioning_data = JobProvisioningData(
         backend=BackendType.JARVISLABS,

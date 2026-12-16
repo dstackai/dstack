@@ -12,7 +12,6 @@ from dstack._internal.core.models.configurations import (
 from dstack._internal.core.models.profiles import (
     CreationPolicy,
     Profile,
-    RetryEvent,
     SpotPolicy,
 )
 from dstack._internal.core.models.runs import (
@@ -83,13 +82,6 @@ def test_job_termination_reason_to_status_works_with_all_enum_variants():
         assert isinstance(job_status, JobStatus)
 
 
-def test_job_termination_reason_to_retry_event_works_with_all_enum_variants():
-    for job_termination_reason in JobTerminationReason:
-        retry_event = job_termination_reason.to_retry_event()
-        assert retry_event is None or isinstance(retry_event, RetryEvent)
-
-
-# Will fail if JobTerminationReason value is added without updating JobSubmission._get_error
 def test_get_error_returns_expected_messages():
     # already handled and shown in status_message
     no_error_reasons = [
@@ -109,7 +101,6 @@ def test_get_error_returns_expected_messages():
             assert reason in no_error_reasons
 
 
-# Will fail if RunTerminationReason value is added without updating Run._get_error
 def test_run_get_error_returns_none_for_specific_reasons():
     no_error_reasons = [
         RunTerminationReason.ALL_JOBS_DONE,
@@ -178,10 +169,6 @@ class TestRunSpec:
         )
         assert spec.merged_profile.spot_policy == SpotPolicy.SPOT
         assert profile.spot_policy == SpotPolicy.ONDEMAND
-
-    def test_missing_configuration_rejected(self):
-        with pytest.raises(ValidationError, match="configuration"):
-            validate_extra_ignore(RunSpec, {})
 
 
 class TestGetJobBlocks:

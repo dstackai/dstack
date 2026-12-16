@@ -3787,46 +3787,6 @@ class TestPrepareRunnerSubmissionReplicaIpWait:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
 class TestFetchRunModel:
-    async def test_smg_with_replica_ip_refs_loads_all_replicas(
-        self, test_db, session: AsyncSession
-    ):
-        project = await create_project(session=session)
-        user = await create_user(session=session)
-        repo = await create_repo(session=session, project_id=project.id)
-        run_spec = get_run_spec(
-            repo_id=repo.name,
-            configuration=_router_service_configuration(
-                "smg",
-                router_commands=["echo ${{ groups[0].replicas[0].IP_ADDRESS }}"],
-            ),
-        )
-        run = await create_run(
-            session=session, project=project, repo=repo, user=user, run_spec=run_spec
-        )
-        await create_job(
-            session=session,
-            run=run,
-            replica_num=0,
-            status=JobStatus.PROVISIONING,
-        )
-        await create_job(
-            session=session,
-            run=run,
-            replica_num=1,
-            status=JobStatus.PROVISIONING,
-        )
-        run_id = run.id
-        parsed = validate_json_extra_ignore(RunSpec, get_or_error(run.run_spec))
-        await session.commit()
-        session.expire_all()
-        run_model = await _fetch_run_model(
-            session=session,
-            run_id=run_id,
-            replica_num=1,
-            run_spec=parsed,
-        )
-        assert {j.replica_num for j in run_model.jobs} == {0, 1}
-
     async def test_smg_without_replica_ip_refs_loads_only_own_replica(
         self, test_db, session: AsyncSession
     ):

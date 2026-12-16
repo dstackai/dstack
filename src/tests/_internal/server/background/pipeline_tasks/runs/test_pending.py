@@ -23,6 +23,10 @@ from dstack._internal.core.models.runs import (
     RunTerminationReason,
 )
 from dstack._internal.server.background.pipeline_tasks.runs import RunWorker
+from dstack._internal.server.background.pipeline_tasks.runs.pending import (
+    PendingResult,
+    PendingRunUpdateMap,
+)
 from dstack._internal.server.models import JobModel, RunModel, ServiceRegistrationModel
 from dstack._internal.server.testing.common import (
     create_backend,
@@ -392,11 +396,6 @@ class TestRunPendingWorker:
         await session.commit()
         item = run_to_pipeline_item(run)
         new_lock_token = uuid.uuid4()
-
-        from dstack._internal.server.background.pipeline_tasks.runs.pending import (
-            PendingResult,
-            PendingRunUpdateMap,
-        )
 
         async def intercept_process(context):
             # Change the lock token to simulate concurrent modification

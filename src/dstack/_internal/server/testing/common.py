@@ -790,7 +790,7 @@ async def create_gateway_replica(
     session: AsyncSession,
     backend: BackendModel,
     gateway_id: Optional[UUID] = None,
-    ip_address: Optional[str] = "1.1.1.1",
+    ip_address: Optional[str] = "192.0.2.1",
     region: Optional[str] = "us",
     instance_id: Optional[str] = "i-1234567890",
     ssh_private_key: str = "",

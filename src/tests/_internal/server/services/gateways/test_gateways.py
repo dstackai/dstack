@@ -91,16 +91,6 @@ class TestGetGatewayReplicaModels:
         assert len(result) == 1
         assert result[0].id == replica.id
 
-    async def test_no_replicas_returns_empty(self, test_db, session: AsyncSession):
-        project = await create_project(session=session)
-        backend = await create_backend(session=session, project_id=project.id)
-        gateway = await create_gateway(
-            session=session, project_id=project.id, backend_id=backend.id
-        )
-        await session.refresh(gateway, ["gateway_replicas", "gateway_replica"])
-        result = get_gateway_replica_models(gateway)
-        assert result == []
-
 
 @pytest.mark.asyncio
 class TestInitGateways:

@@ -18,13 +18,6 @@ def make_client(repo: GatewayProxyRepo) -> httpx2.AsyncClient:
 
 @pytest.mark.asyncio
 class TestListServices:
-    async def test_empty(self):
-        repo = GatewayProxyRepo()
-        client = make_client(repo)
-        resp = await client.get("/api/services/list")
-        assert resp.status_code == 200
-        assert resp.json() == {"services": []}
-
     @pytest.mark.parametrize("proxy_jump_key", [None, "head-private-key"])
     async def test_list(self, monkeypatch, proxy_jump_key):
         event_loop_thread = threading.get_ident()

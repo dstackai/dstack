@@ -637,9 +637,6 @@ env:
 
 
 class TestPresetRegistryCommands:
-    """`push` and `pull` are the only commands that touch the network; the
-    command layer's whole job is handing the refs to the registry service."""
-
     def test_push_passes_the_local_and_registry_refs_through(self, tmp_path):
         with patch("dstack._internal.cli.commands.preset.push_preset_to_registry") as push:
             exit_code = run_dstack_cli(

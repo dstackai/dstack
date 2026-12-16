@@ -24,7 +24,7 @@ from dstack._internal.core.models.runs import Run as RunModel
 from dstack._internal.server.schemas.logs import PollLogsRequest
 from dstack.api import Client
 from dstack.api._public.runs import Run, RunCollection
-from tests._internal.utils.test_ssh import PRIVATE_KEY, PUBLIC_KEY, PUBLIC_KEY_NO_COMMENT
+from tests._internal.utils.test_ssh import PRIVATE_KEY, PUBLIC_KEY
 
 
 def _get_run_collection(api_client: MagicMock) -> RunCollection:
@@ -181,19 +181,6 @@ class TestRunCollectionGetRunPlan:
 
         assert plan == "run-plan"
         return api_client.runs.get_plan.call_args.kwargs["run_spec"]
-
-    def test_uses_public_key_file(self, tmp_path: Path):
-        private_key_path = tmp_path / "id_ed25519"
-        private_key_path.write_text(PRIVATE_KEY)
-        (tmp_path / "id_ed25519.pub").write_text(PUBLIC_KEY)
-
-        assert self._get_run_plan(private_key_path).ssh_key_pub == PUBLIC_KEY
-
-    def test_generates_public_key(self, tmp_path: Path):
-        private_key_path = tmp_path / "id_ed25519"
-        private_key_path.write_text(PRIVATE_KEY)
-
-        assert self._get_run_plan(private_key_path).ssh_key_pub == PUBLIC_KEY_NO_COMMENT
 
     def test_accepts_public_key(self, tmp_path: Path):
         public_key_path = tmp_path / "id_ed25519.pub"

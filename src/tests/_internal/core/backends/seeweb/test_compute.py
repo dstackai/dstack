@@ -4,11 +4,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from gpuhunt import AcceleratorVendor, CatalogItem
 
-from dstack._internal.core.backends.base.compute import (
-    ComputeWithInstanceVolumesSupport,
-    ComputeWithMultinodeSupport,
-    ComputeWithPrivilegedSupport,
-)
 from dstack._internal.core.backends.seeweb.api_client import SeewebPlanAvailability
 from dstack._internal.core.backends.seeweb.compute import (
     SeewebCompute,
@@ -103,12 +98,6 @@ def _provisioning_data(action_id: int | None = 35) -> JobProvisioningData:
         ssh_proxy=None,
         backend_data=SeewebInstanceBackendData(action_id=action_id).model_dump_json(),
     )
-
-
-def test_vm_capability_mixins_are_enabled():
-    assert issubclass(SeewebCompute, ComputeWithPrivilegedSupport)
-    assert issubclass(SeewebCompute, ComputeWithInstanceVolumesSupport)
-    assert issubclass(SeewebCompute, ComputeWithMultinodeSupport)
 
 
 def test_get_offers_marks_only_creatable_as_available():

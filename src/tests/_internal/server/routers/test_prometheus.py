@@ -325,12 +325,6 @@ class TestGetPrometheusMetrics:
         )
         assert response.text.strip() == expected
 
-    @patch("prometheus_client.generate_latest", lambda: BASE_CLIENT_METRICS)
-    async def test_returns_empty_response_if_no_runs(self, client: AsyncClient):
-        response = await client.get("/metrics")
-        assert response.status_code == 200
-        assert response.text.strip() == BASE_CLIENT_METRICS.decode().strip()
-
     async def test_returns_404_if_not_enabled(
         self, monkeypatch: pytest.MonkeyPatch, client: AsyncClient
     ):

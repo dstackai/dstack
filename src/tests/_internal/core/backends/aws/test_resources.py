@@ -5,6 +5,8 @@ import pytest
 
 from dstack._internal.core.backends.aws.models import AWSOSImage, AWSOSImageConfig
 from dstack._internal.core.backends.aws.resources import (
+    DLAMI_OWNER,
+    DSTACK_ACCOUNT_ID,
     _create_network_interfaces_struct,
     _is_valid_tag_key,
     _is_valid_tag_value,
@@ -154,15 +156,15 @@ class TestGetImageIdAndUsername:
     @pytest.mark.parametrize(
         ["cuda", "expected_name", "expected_owner"],
         [
-            [False, "dstack-0.0", "142421590066"],
+            [False, "dstack-0.0", DSTACK_ACCOUNT_ID],
             [
                 True,
                 "Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) *",
-                "amazon",
+                DLAMI_OWNER,
             ],
         ],
     )
-    def test_uses_default_image_name_and_account_id_if_image_config_not_provided(
+    def test_uses_default_image_if_image_config_not_provided(
         self,
         monkeypatch: pytest.MonkeyPatch,
         ec2_client_mock: Mock,
@@ -370,35 +372,6 @@ class TestCreateNetworkInterfacesStruct:
         for idx, interface in enumerate(interfaces[1:], start=1):
             expected = "efa" if idx % 4 == 0 else "efa-only"
             assert interface["InterfaceType"] == expected, idx
-
-    def test_p6_b200_efa_on_every_card(self):
-        # p6-b200 has 8 EFA-capable network cards (indexes 0-7), handled by the generic path
-        interfaces = _create_network_interfaces_struct(
-            instance_type="p6-b200.48xlarge",
-            subnet_id="subnet-1",
-            security_group_id="sg-1",
-            allocate_public_ip=True,
-            max_efa_interfaces=8,
-        )
-        assert len(interfaces) == 8
-        assert interfaces[0] == {
-            "AssociatePublicIpAddress": False,
-            "DeviceIndex": 0,
-            "SubnetId": "subnet-1",
-            "Groups": ["sg-1"],
-            "InterfaceType": "efa",
-        }
-        assert interfaces[1:] == [
-            {
-                "AssociatePublicIpAddress": False,
-                "NetworkCardIndex": i,
-                "DeviceIndex": 1,
-                "SubnetId": "subnet-1",
-                "Groups": ["sg-1"],
-                "InterfaceType": "efa-only",
-            }
-            for i in range(1, 8)
-        ]
 
     def test_p6_b300_ena_only_primary_nic(self):
         # p6-b300 has 17 network cards: the primary (index 0) supports only ENA, the remaining

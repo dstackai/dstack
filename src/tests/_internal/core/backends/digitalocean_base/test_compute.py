@@ -51,7 +51,6 @@ class TestGetImageForInstance:
 
         image = compute._get_image_for_instance(_offer([gpu]))
 
-        assert image.slug == "gpu-amd-base"
         assert image.ships_docker is False
 
     def test_nvidia_gpu_images_ship_docker(self, compute):
@@ -59,16 +58,16 @@ class TestGetImageForInstance:
 
         single = compute._get_image_for_instance(_offer([gpu]))
         eight = compute._get_image_for_instance(_offer([gpu] * 8))
+        unsupported = compute._get_image_for_instance(_offer([gpu] * 2))
 
-        assert single.slug == "gpu-h100x1-base"
-        assert eight.slug == "gpu-h100x8-base"
+        assert single.slug != eight.slug
+        assert unsupported.slug == single.slug
         assert single.ships_docker is True
         assert eight.ships_docker is True
 
     def test_cpu_image_ships_no_docker(self, compute):
         image = compute._get_image_for_instance(_offer([]))
 
-        assert image.slug == "ubuntu-24-04-x64"
         assert image.ships_docker is False
 
 

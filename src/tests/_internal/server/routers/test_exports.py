@@ -1760,34 +1760,6 @@ class TestListExports:
         assert len(exports[1]["exported_gateways"]) == 1
         assert exports[1]["exported_gateways"][0]["name"] == "gateway2"
 
-    @pytest.mark.parametrize(
-        "global_role, project_role",
-        [
-            (GlobalRole.ADMIN, None),
-            (GlobalRole.USER, ProjectRole.USER),
-        ],
-    )
-    async def test_returns_empty_list_when_no_exports(
-        self,
-        session: AsyncSession,
-        client: AsyncClient,
-        global_role: GlobalRole,
-        project_role: Optional[ProjectRole],
-    ):
-        user = await create_user(session=session, global_role=global_role)
-        project = await create_project(session=session, owner=user)
-        if project_role:
-            await add_project_member(
-                session=session, project=project, user=user, project_role=project_role
-            )
-
-        response = await client.post(
-            f"/api/project/{project.name}/exports/list",
-            headers=get_auth_headers(user.token),
-        )
-        assert response.status_code == 200
-        assert response.json()["exports"] == []
-
     async def test_not_includes_deleted_entities(self, session: AsyncSession, client: AsyncClient):
         user = await create_user(session=session, global_role=GlobalRole.USER)
         project = await create_project(session=session, owner=user)

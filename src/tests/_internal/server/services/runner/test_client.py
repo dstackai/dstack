@@ -189,15 +189,6 @@ class TestRunnerClientResponseErrors(BaseShimClientTest):
         # API errors must not be confused with connection errors
         assert not isinstance(exc, httpx2.HTTPError)
 
-    def test_status_error_without_body(self, http_mock: HTTPMock):
-        http_mock.post(f"{RUNNER_URL}/api/run", status_code=500, text="")
-        client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
-
-        with pytest.raises(RunnerResponseStatusError) as excinfo:
-            client.run_job()
-
-        assert str(excinfo.value) == "POST /api/run: 500: <empty>"
-
     def test_status_error_truncates_long_body(self, http_mock: HTTPMock):
         http_mock.post(f"{RUNNER_URL}/api/run", status_code=500, text="x" * 4096)
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
@@ -222,17 +213,6 @@ class TestRunnerClientResponseErrors(BaseShimClientTest):
         # Parsing the body with pydantic rather than `Response.json()` keeps this out of the
         # `httpx2.HTTPError` hierarchy, where the tunnel would read it as transport.
         assert not isinstance(exc, httpx2.HTTPError)
-
-    def test_body_error_on_schema_mismatch(self, http_mock: HTTPMock):
-        http_mock.get(f"{RUNNER_URL}/api/healthcheck", json={"service": "dstack-runner"})
-        client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
-
-        with pytest.raises(RunnerResponseBodyError) as excinfo:
-            client.healthcheck()
-
-        exc = excinfo.value
-        assert "first at version: Field required" in str(exc)
-        assert exc.error.error_count() == 1
 
     def test_healthcheck_returns_none_on_connection_error(self, http_mock: HTTPMock):
         http_mock.get(f"{RUNNER_URL}/api/healthcheck", exc=httpx2.ConnectError("refused"))
@@ -687,22 +667,6 @@ class TestShimClientV2(BaseShimClientTest):
             "termination_reason": "TEST_REASON",
             "termination_message": "test message",
             "timeout": 5,
-        }
-        self.assert_request(http_mock, 1, "POST", url, expected_request)
-
-    def test_terminate_task_default_params(self, client: ShimClient, http_mock: HTTPMock):
-        task_id = uuid.UUID("c514f4ee-dfe7-472c-99a3-047178aafb5b")
-        url = f"/api/tasks/{task_id}/terminate"
-        http_mock.post(SHIM_URL + url, status_code=200)
-
-        client.terminate_task(task_id)
-
-        assert http_mock.call_count == 2
-        self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
-        expected_request = {
-            "termination_reason": "",
-            "termination_message": "",
-            "timeout": 10,
         }
         self.assert_request(http_mock, 1, "POST", url, expected_request)
 

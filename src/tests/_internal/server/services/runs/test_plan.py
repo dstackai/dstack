@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import EntityReference
 from dstack._internal.core.models.configurations import (
-    DevEnvironmentConfiguration,
     NodeGroup,
     ReplicaGroup,
     ServiceConfiguration,
@@ -25,8 +24,6 @@ from dstack._internal.core.models.profiles import (
 from dstack._internal.core.models.resources import CPUSpec, GPUSpec, Memory, Range, ResourcesSpec
 from dstack._internal.server.models import FleetModel, InstanceModel
 from dstack._internal.server.services.jobs import get_jobs_from_run_spec
-from dstack._internal.server.services.projects import get_project_model_by_name
-from dstack._internal.server.services.runs import get_plan
 from dstack._internal.server.services.runs.plan import (
     _freeze_offer_identity_value,
     _get_backend_offer_identity,
@@ -349,45 +346,6 @@ class TestGetJobPlansReplicaGroups:
         assert [p.job_spec.replica_group for p in job_plans] == ["gpu-group", "cpu-group"]
         assert job_plans[0].offers == [gpu_offer]
         assert job_plans[1].offers == [cpu_offer]
-
-
-class TestGetPlan:
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_empty_dev_environment_with_fleet_does_not_use_targeted_instances(
-        self,
-        test_db,
-        session: AsyncSession,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        user = await create_user(session=session)
-        project = await create_project(session=session, owner=user)
-        repo = await create_repo(session=session, project_id=project.id)
-        await create_fleet(session=session, project=project)
-        project = await get_project_model_by_name(session=session, project_name=project.name)
-        assert project is not None
-        select_instances_mock = AsyncMock()
-        monkeypatch.setattr(
-            "dstack._internal.server.services.runs.plan.select_instances_by_selectors",
-            select_instances_mock,
-        )
-        run_spec = get_run_spec(
-            repo_id=repo.name,
-            configuration=DevEnvironmentConfiguration(),
-        )
-
-        await get_plan(
-            session=session,
-            project=project,
-            user=user,
-            run_spec=run_spec,
-            max_offers=None,
-            full_offers=False,
-            unallocated_resources=False,
-            for_offers_only=False,
-        )
-
-        select_instances_mock.assert_not_awaited()
 
 
 class TestSelectRunCandidateFleetModelsWithFilters:

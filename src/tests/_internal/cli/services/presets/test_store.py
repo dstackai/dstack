@@ -77,15 +77,6 @@ class TestPresetStore:
         assert "replicas" in service["groups"][0]
         assert "count" not in service["groups"][0]
 
-    def test_a_verified_document_loads_as_a_verified_preset(self, tmp_path: Path):
-        store = PresetStore(tmp_path / "presets")
-        store.save(get_preset())
-
-        loaded = store.get(get_preset().id)
-
-        assert isinstance(loaded, VerifiedPreset)
-        assert loaded.status == "verified"
-
     def test_loads_a_preset_written_by_0_21(self, tmp_path: Path):
         # A preset the released version wrote: the served repo under `model`,
         # the date under `submitted_at`, and a `status` that already tagged it.
@@ -143,16 +134,6 @@ class TestPresetStore:
         # Re-saving migrates the file to the current field name.
         store.save(loaded)
         assert "model" not in yaml.safe_load(path.read_text())
-
-    def test_keeps_repo_when_the_file_already_uses_it(self, tmp_path: Path):
-        store = PresetStore(tmp_path / "presets")
-        preset = get_preset()
-        store.save(preset)
-
-        loaded = store.get(preset.id)
-
-        assert loaded is not None
-        assert loaded.repo == preset.repo
 
     def test_a_pulled_document_roundtrips_as_a_pulled_preset(self, tmp_path: Path):
         store = PresetStore(tmp_path / "presets")

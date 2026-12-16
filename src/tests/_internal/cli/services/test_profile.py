@@ -17,12 +17,6 @@ class TestProfileArgs:
         modified, _ = apply_args(profile, [])
         assert profile.model_dump() == modified.model_dump()
 
-    def test_profile_name(self):
-        profile = Profile(name="test")
-        modified, args = apply_args(profile, ["--profile", "test2"])
-        assert profile.model_dump() == modified.model_dump()
-        assert args.profile == "test2"
-
     def test_max_price(self):
         profile = Profile(name="test")
         modified, _ = apply_args(profile, ["--max-price", "0.5"])

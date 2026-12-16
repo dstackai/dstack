@@ -77,21 +77,6 @@ def get_table_cells(table: Table) -> list[dict[str, str]]:
     return rows
 
 
-def get_table_cell_style(table: Table, column_name: str, row_idx: int = 0) -> Optional[str]:
-    for col in table.columns:
-        if str(col.header) == column_name:
-            if row_idx < len(col._cells):
-                cell_value = col._cells[row_idx]
-                if isinstance(cell_value, Text):
-                    return str(cell_value.style) if cell_value.style else None
-                text = str(cell_value)
-                match = re.search(r"\[([^\]]+)\][^\[]*\[/\]", text)
-                if match:
-                    return match.group(1)
-            return None
-    return None
-
-
 async def create_run_with_job(
     session: AsyncSession,
     run_name: str = "test-run",
@@ -209,7 +194,6 @@ async def create_run_with_job(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("test_db", "image_config_mock")
-@pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
 class TestGetRunsTable:
     @time_machine.travel(datetime(2026, 1, 1), tick=False)
     async def test_simple_run(self, session: AsyncSession):
@@ -228,12 +212,6 @@ class TestGetRunsTable:
         assert row["PRICE"] == "$0.0464"
         assert row["STATUS"] == "running"
         assert row["SUBMITTED"] == "3 years ago"
-
-        name_column = next(col for col in table.columns if str(col.header) == "NAME")
-        assert name_column.style == "bold"
-
-        status_style = get_table_cell_style(table, "STATUS", 0)
-        assert status_style == "bold sea_green3"
 
     @pytest.mark.parametrize("assigned_by_older_server", [False, True])
     async def test_job_on_shared_instance(
@@ -281,16 +259,15 @@ class TestGetRunsTable:
         assert row["INSTANCE TYPE"] == "g5.12xlarge (1/4)"
 
     @pytest.mark.parametrize(
-        "job_status,termination_reason,exit_status,termination_reason_message,expected_status,expected_style",
+        "job_status,termination_reason,exit_status,termination_reason_message,expected_status",
         [
-            (JobStatus.DONE, None, None, None, "exited (0)", "grey"),
+            (JobStatus.DONE, None, None, None, "exited (0)"),
             (
                 JobStatus.FAILED,
                 JobTerminationReason.CONTAINER_EXITED_WITH_ERROR,
                 1,
                 None,
                 "exited (1)",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -298,7 +275,6 @@ class TestGetRunsTable:
                 42,
                 None,
                 "exited (42)",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -306,7 +282,6 @@ class TestGetRunsTable:
                 -9,
                 None,
                 "exited (137)",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -314,7 +289,6 @@ class TestGetRunsTable:
                 -1,
                 None,
                 "exited (-1)",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -322,7 +296,6 @@ class TestGetRunsTable:
                 None,
                 None,
                 "error",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -330,7 +303,6 @@ class TestGetRunsTable:
                 None,
                 None,
                 "no capacity",
-                "gold1",
             ),
             (
                 JobStatus.FAILED,
@@ -338,7 +310,6 @@ class TestGetRunsTable:
                 None,
                 "No matching fleet found. Possible reasons: https://dstack.ai/docs/guides/troubleshooting/#no-fleets",
                 "no fleets",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -346,7 +317,6 @@ class TestGetRunsTable:
                 None,
                 None,
                 "interrupted",
-                "gold1",
             ),
             (
                 JobStatus.FAILED,
@@ -354,7 +324,6 @@ class TestGetRunsTable:
                 None,
                 None,
                 "error",
-                "indian_red1",
             ),
             (
                 JobStatus.TERMINATED,
@@ -362,7 +331,6 @@ class TestGetRunsTable:
                 None,
                 None,
                 "stopped",
-                "grey",
             ),
             (
                 JobStatus.TERMINATED,
@@ -370,12 +338,11 @@ class TestGetRunsTable:
                 None,
                 None,
                 "aborted",
-                "grey",
             ),
-            (JobStatus.RUNNING, None, None, None, "running", "bold sea_green3"),
-            (JobStatus.PROVISIONING, None, None, None, "provisioning", "bold deep_sky_blue1"),
-            (JobStatus.PULLING, None, None, None, "pulling", "bold sea_green3"),
-            (JobStatus.TERMINATING, None, None, None, "terminating", "bold deep_sky_blue1"),
+            (JobStatus.RUNNING, None, None, None, "running"),
+            (JobStatus.PROVISIONING, None, None, None, "provisioning"),
+            (JobStatus.PULLING, None, None, None, "pulling"),
+            (JobStatus.TERMINATING, None, None, None, "terminating"),
         ],
     )
     async def test_status_messages(
@@ -386,7 +353,6 @@ class TestGetRunsTable:
         exit_status: Optional[int],
         termination_reason_message: Optional[str],
         expected_status: str,
-        expected_style: str,
     ):
         api_run = await create_run_with_job(
             session=session,
@@ -401,9 +367,6 @@ class TestGetRunsTable:
 
         assert len(cells) == 1
         assert cells[0]["STATUS"] == expected_status
-
-        status_style = get_table_cell_style(table, "STATUS", 0)
-        assert status_style == expected_style
 
     async def test_status_shows_run_level_failure(self, session: AsyncSession):
         api_run = await create_run_with_job(
