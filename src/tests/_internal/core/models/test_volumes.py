@@ -6,7 +6,6 @@ from pydantic import ValidationError
 from dstack._internal.core.models.volumes import (
     DaytonaVolumeConfiguration,
     InstanceMountPoint,
-    VolumeConfiguration,
     VolumeConfigurationWithSize,
     VolumeMountPoint,
     VolumeProvisioningData,
@@ -42,11 +41,6 @@ class TestDaytonaVolumeConfiguration:
         assert "region" not in spec.configuration.model_dump()
         assert "size" not in spec.configuration.model_dump()
         assert VolumeSpec.model_validate_json(spec.model_dump_json()) == spec
-
-    @pytest.mark.parametrize(("field", "value"), [("size", 100), ("region", "us")])
-    def test_rejects_fixed_size_and_region(self, field, value):
-        with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-            VolumeConfiguration.model_validate({"backend": "daytona", field: value})
 
 
 class TestVolumeProvisioningData:

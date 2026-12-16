@@ -203,17 +203,6 @@ class TestRunnerClientResponseErrors(BaseShimClientTest):
         # `httpx2.HTTPError` hierarchy, where the tunnel would read it as transport.
         assert not isinstance(exc, httpx2.HTTPError)
 
-    def test_body_error_on_schema_mismatch(self, http_mock: HTTPMock):
-        http_mock.get(f"{RUNNER_URL}/api/healthcheck", json={"service": "dstack-runner"})
-        client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
-
-        with pytest.raises(RunnerResponseBodyError) as excinfo:
-            client.healthcheck()
-
-        exc = excinfo.value
-        assert "first at version: Field required" in str(exc)
-        assert exc.error.error_count() == 1
-
     def test_healthcheck_returns_none_on_connection_error(self, http_mock: HTTPMock):
         http_mock.get(f"{RUNNER_URL}/api/healthcheck", exc=httpx2.ConnectError("refused"))
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)

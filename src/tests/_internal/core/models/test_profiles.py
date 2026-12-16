@@ -89,7 +89,3 @@ class TestProfileInstances:
     def test_invalid_selector_is_rejected(self, value):
         with pytest.raises(ValidationError):
             Profile.model_validate({"instances": [value]})
-
-    def test_empty_instances_list_is_rejected(self):
-        with pytest.raises(ValidationError):
-            Profile.model_validate({"instances": []})

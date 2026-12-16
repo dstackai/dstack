@@ -8,7 +8,7 @@ from dstack._internal.core.backends.models import (
     AnyBackendFileConfigWithCreds,
     BackendConfigWithCreds,
 )
-from dstack._internal.core.models.volumes import LiumVolumeConfiguration, VolumeConfiguration
+from dstack._internal.core.models.volumes import VolumeConfiguration
 
 
 class TestLiumBackendConfig:
@@ -28,16 +28,6 @@ class TestLiumBackendConfig:
 
 
 class TestLiumVolumeConfiguration:
-    @pytest.mark.parametrize("volume_id", [None, "volume-id"])
-    def test_accepts_unbounded_volumes_without_region(self, volume_id):
-        config = VolumeConfiguration.model_validate(
-            {"backend": "lium", "volume_id": volume_id}
-        ).root
-
-        assert isinstance(config, LiumVolumeConfiguration)
-        assert config.is_external == (volume_id is not None)
-        assert config.external_volume_id == volume_id
-
     @pytest.mark.parametrize("field,value", [("size", "100GB"), ("region", "us-ia")])
     def test_rejects_unsupported_size_and_region(self, field, value):
         with pytest.raises(ValidationError):

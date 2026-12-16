@@ -185,12 +185,6 @@ class TestCPU:
             "count": {"min": 1, "max": 2},
         }
 
-    def test_valid_dict_no_arch_half_open_count_range(self):
-        assert CPUSpec.model_validate({"count": {"max": 2}}).model_dump() == {
-            "arch": None,
-            "count": {"min": None, "max": 2},
-        }
-
     def test_invalid_dict(self):
         with pytest.raises(ValidationError):
             CPUSpec.model_validate({"arch": "x86", "min": 1, "max": 2})

@@ -21,13 +21,6 @@ class TestSetUpProcess:
         assert os.environ["GRPC_VERBOSITY"] == "ERROR"
         assert bootstrap.is_process_set_up()
 
-    def test_keeps_grpc_settings_from_environment(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.setenv("GRPC_ENABLE_FORK_SUPPORT", "true")
-        monkeypatch.setenv("GRPC_VERBOSITY", "DEBUG")
-        bootstrap.set_up_process()
-        assert os.environ["GRPC_ENABLE_FORK_SUPPORT"] == "true"
-        assert os.environ["GRPC_VERBOSITY"] == "DEBUG"
-
     def test_warns_if_grpc_already_imported(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ):

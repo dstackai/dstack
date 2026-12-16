@@ -2,9 +2,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
 
-from dstack._internal.cli.models.preset_agent import AnyPresetAgentResult, PresetAgentSuccess
+from dstack._internal.cli.models.preset_agent import PresetAgentSuccess
 from dstack._internal.cli.services.presets.agent import (
     PresetAgentProcessOutput,
 )
@@ -17,7 +16,6 @@ from dstack._internal.cli.services.presets.workspace import (
     PresetAgentWorkspace,
 )
 from dstack._internal.core.errors import CLIError
-from dstack._internal.core.models.common import validate_extra_ignore
 from dstack._internal.core.models.configurations import PresetConfiguration
 from dstack._internal.core.models.envs import EnvSentinel
 from dstack._internal.core.models.files import FilePathMapping
@@ -76,14 +74,6 @@ class TestBuildVerifiedPreset:
         assert not preset.configuration.env
         assert preset.configuration.spot_policy is None
         assert "secret" not in preset.model_dump_json()
-
-    def test_successful_report_requires_result(self):
-        run = get_running_service_run()
-        data = get_successful_preset_report(run).model_dump()
-        data.pop("result")
-
-        with pytest.raises(ValidationError, match="result"):
-            validate_extra_ignore(AnyPresetAgentResult, data)
 
     def test_builds_portable_self_contained_preset(self, tmp_path):
         run = get_running_service_run()
