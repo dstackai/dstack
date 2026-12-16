@@ -3945,6 +3945,40 @@ class TestGetClusterInfo:
         assert info.gpus_per_job == 8
         assert info.gpus_per_node == [8, 4]
 
+    def test_raises_when_sibling_missing_provisioning_data(self):
+        provisioned = _node_group_job(
+            job_num=0,
+            node_group_index=0,
+            node_group_job_index=0,
+            internal_ip="10.0.0.1",
+            gpu_count=1,
+        )
+        unprovisioned = Job.model_construct(
+            job_spec=JobSpec.model_construct(
+                replica_num=0,
+                job_num=1,
+                node_group_index=1,
+                node_group_job_index=0,
+                commands=[],
+            ),
+            job_submissions=[
+                JobSubmission.model_construct(
+                    id=uuid.uuid4(),
+                    submitted_at=datetime.now(timezone.utc),
+                    job_provisioning_data=None,
+                    job_runtime_data=None,
+                )
+            ],
+        )
+        this_jpd = get_job_provisioning_data(internal_ip="10.0.0.1", gpu_count=1)
+        with pytest.raises(ValueError, match="Optional value is None"):
+            _get_cluster_info(
+                jobs=[provisioned, unprovisioned],
+                replica_num=0,
+                job_provisioning_data=this_jpd,
+                job_runtime_data=None,
+            )
+
 
 class TestNodesIpView:
     def test_builds_group_view(self):
