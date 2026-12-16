@@ -28,4 +28,4 @@ class TestVerdaConfigurator:
             pytest.raises(BackendInvalidCredentialsError) as exc_info,
         ):
             VerdaConfigurator().validate_config(config, default_creds_enabled=True)
-        assert exc_info.value.fields == [["creds", "api_key"]]
+        assert exc_info.value.fields == [["creds", "client_id"], ["creds", "client_secret"]]

@@ -73,5 +73,7 @@ class VerdaConfigurator(
             )
         except APIException as e:
             if e.code == "unauthorized_request":
-                raise_invalid_credentials_error(fields=[["creds", "api_key"]])
+                raise_invalid_credentials_error(
+                    fields=[["creds", "client_id"], ["creds", "client_secret"]]
+                )
             raise
