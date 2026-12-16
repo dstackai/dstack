@@ -764,7 +764,7 @@ class TestGetFleet:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
-        "by_id", [pytest.param(False, id="by-name"), pytest.param(False, id="by-id")]
+        "by_id", [pytest.param(False, id="by-name"), pytest.param(True, id="by-id")]
     )
     async def test_returns_imported_fleet(
         self, test_db, session: AsyncSession, client: AsyncClient, by_id: bool
@@ -817,7 +817,7 @@ class TestGetFleet:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
-        "by_id", [pytest.param(False, id="by-name"), pytest.param(False, id="by-id")]
+        "by_id", [pytest.param(False, id="by-name"), pytest.param(True, id="by-id")]
     )
     async def test_returns_403_on_foreign_fleet_if_not_imported(
         self, test_db, session: AsyncSession, client: AsyncClient, by_id: bool
