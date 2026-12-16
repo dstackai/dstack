@@ -1,5 +1,3 @@
-from collections.abc import Container
-from functools import partial
 from typing import Dict, List, Optional
 
 from verda import VerdaClient
@@ -67,10 +65,6 @@ class VerdaCompute(
         offers = get_catalog_offers(
             backend=self.backend_type,
             locations=self.config.regions,
-            extra_filter=partial(
-                _supported_instances,
-                experimental_instance_types=set(self.config.experimental_instance_types or []),
-            ),
         )
         offers_with_availability = self._get_offers_with_availability(offers)
         return offers_with_availability
@@ -236,15 +230,6 @@ class VerdaCompute(
             raise ProvisioningError(f"Unexpected Verda instance status: {instance.status!r}")
         if instance.status == "running":
             provisioning_data.hostname = instance.ip
-
-
-def _supported_instances(
-    offer: InstanceOffer, experimental_instance_types: Container[str]
-) -> bool:
-    if offer.instance.name in experimental_instance_types:
-        return True
-    # `CPU.*` types have the same shapes and prices as the newer `CPU-TURIN.*` types
-    return not offer.instance.name.startswith("CPU.")
 
 
 def _get_vm_image_id(instance_offer: InstanceOfferWithAvailability) -> str:
