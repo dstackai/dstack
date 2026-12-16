@@ -1,10 +1,11 @@
 const shellQuote = (value: string) => (/^[\w.,:/-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
 
-export const getApplyCommand = (params: URLSearchParams) => {
-    const args = ['dstack apply -f .dstack.yml'];
+export const getApplyCommand = (params: URLSearchParams, file = '.dstack.yml', project?: string) => {
+    const args = ['dstack apply -f', shellQuote(file)];
     const add = (flag: string, value?: string | null) => {
         if (value) args.push(flag, shellQuote(value));
     };
+    add('--project', project);
     const gpu =
         params.get('gpu_count') === '0'
             ? '0'

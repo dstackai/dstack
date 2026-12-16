@@ -60,3 +60,19 @@
         right: 6px;
     }
 }
+
+// Preset commands can contain long repository names and multiple filters.
+.standalone .codeWrapper {
+    container-type: inline-size;
+
+    .code {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    @container (max-width: 360px) {
+        .codeWithActions {
+            padding: 44px 12px 12px;
+        }
+    }
+}
