@@ -189,6 +189,17 @@ class TestRunnerClientResponseErrors(BaseShimClientTest):
         # API errors must not be confused with connection errors
         assert not isinstance(exc, httpx2.HTTPError)
 
+    def test_status_error_truncates_long_body(self, http_mock: HTTPMock):
+        http_mock.post(f"{RUNNER_URL}/api/run", status_code=500, text="x" * 4096)
+        client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
+
+        with pytest.raises(RunnerResponseStatusError) as excinfo:
+            client.run_job()
+
+        message = str(excinfo.value)
+        assert message.endswith("x" * 512 + "...")
+        assert len(message) < 600
+
     def test_body_error_on_malformed_json(self, http_mock: HTTPMock):
         http_mock.get(f"{RUNNER_URL}/api/healthcheck", text="<html>not json")
         client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)

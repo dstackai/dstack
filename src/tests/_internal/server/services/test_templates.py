@@ -245,6 +245,43 @@ class TestListTemplatesSync:
             assert len(result2) == 1
             assert result2[0].name == "cached"
 
+    def test_refreshes_after_cache_ttl_expiration(self, tmp_path: Path):
+        templates_dir = _create_templates_repo(tmp_path)
+        _create_template_file(
+            templates_dir,
+            "test.yml",
+            {
+                "type": "template",
+                "name": "original",
+                "title": "Original",
+                "configuration": {"type": "task"},
+            },
+        )
+
+        with patch.object(templates_service, "_fetch_templates_repo", return_value=tmp_path):
+            result1 = templates_service._list_templates_sync("project-key", "https://example.com")
+            assert result1[0].name == "original"
+
+            _create_template_file(
+                templates_dir,
+                "test.yml",
+                {
+                    "type": "template",
+                    "name": "updated-after-expire",
+                    "title": "Updated",
+                    "configuration": {"type": "task"},
+                },
+            )
+
+            templates_service._templates_cache.expire(
+                time=templates_service._templates_cache.timer()
+                + templates_service.CACHE_TTL_SECONDS
+                + 1
+            )
+
+            result2 = templates_service._list_templates_sync("project-key", "https://example.com")
+            assert result2[0].name == "updated-after-expire"
+
 
 class TestInvalidateTemplatesCache:
     def test_removes_cache_entries_for_project_repo_keys(self):

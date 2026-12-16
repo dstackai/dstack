@@ -130,6 +130,18 @@ async def test_proxy_method_head(mock_replica_client_httpbin) -> None:
 
 
 @pytest.mark.asyncio
+async def test_proxy_method_options(mock_replica_client_httpbin) -> None:
+    repo = ProxyTestRepo()
+    await repo.set_project(make_project("test-proj"))
+    await repo.set_service(make_service("test-proj", "httpbin"))
+    _, client = make_app_client(repo)
+    resp = await client.options("http://test-host/proxy/services/test-proj/httpbin/get")
+    assert resp.status_code == 200
+    assert set(resp.headers["Allow"].split(", ")) == {"HEAD", "GET", "OPTIONS"}
+    assert resp.content == b""
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("code", [204, 304, 418, 503])
 async def test_proxy_status_codes(mock_replica_client_httpbin, code: int) -> None:
     repo = ProxyTestRepo()
