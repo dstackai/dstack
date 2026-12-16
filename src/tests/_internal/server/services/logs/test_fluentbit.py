@@ -128,6 +128,31 @@ class TestForwardFluentBitWriter:
             mock.return_value = mock_instance
             yield mock_instance
 
+    def test_init_creates_sender(self, mock_fluent_sender):
+        with patch(
+            "dstack._internal.server.services.logs.fluentbit.fluent_sender.FluentSender"
+        ) as mock:
+            mock.return_value = mock_fluent_sender
+            fluentbit.ForwardFluentBitWriter(host="localhost", port=24224, tag_prefix="dstack")
+            mock.assert_called_once_with("dstack", host="localhost", port=24224)
+
+    def test_write_emits_records(self, mock_fluent_sender):
+        with patch(
+            "dstack._internal.server.services.logs.fluentbit.fluent_sender.FluentSender"
+        ) as mock:
+            mock.return_value = mock_fluent_sender
+            writer = fluentbit.ForwardFluentBitWriter(
+                host="localhost", port=24224, tag_prefix="dstack"
+            )
+
+            records = [
+                {"message": "Hello"},
+                {"message": "World"},
+            ]
+            writer.write(tag="test-tag", records=records)
+
+            assert mock_fluent_sender.emit.call_count == 2
+
     def test_write_raises_on_emit_failure(self, mock_fluent_sender):
         mock_fluent_sender.emit.return_value = False
         mock_fluent_sender.last_error = Exception("Connection refused")
@@ -163,6 +188,45 @@ class TestFluentBitLogStorage:
             mock.return_value = mock_instance
             yield mock_instance
 
+    @pytest.fixture
+    def mock_http_writer(self):
+        with patch("dstack._internal.server.services.logs.fluentbit.HTTPFluentBitWriter") as mock:
+            mock_instance = Mock()
+            mock.return_value = mock_instance
+            yield mock_instance
+
+    @pytest.fixture
+    def mock_es_reader(self):
+        with patch("dstack._internal.server.services.logs.fluentbit.ElasticsearchReader") as mock:
+            mock_instance = Mock()
+            mock.return_value = mock_instance
+            yield mock_instance
+
+    def test_init_with_forward_protocol(self, mock_forward_writer):
+        with patch(
+            "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
+        ) as mock:
+            mock.return_value = mock_forward_writer
+            storage = fluentbit.FluentBitLogStorage(
+                host="localhost",
+                port=24224,
+                protocol="forward",
+                tag_prefix="dstack",
+            )
+            mock.assert_called_once_with(host="localhost", port=24224, tag_prefix="dstack")
+            assert isinstance(storage._reader, fluentbit.NullLogReader)
+
+    def test_init_with_http_protocol(self, mock_http_writer):
+        with patch("dstack._internal.server.services.logs.fluentbit.HTTPFluentBitWriter") as mock:
+            mock.return_value = mock_http_writer
+            fluentbit.FluentBitLogStorage(
+                host="localhost",
+                port=8080,
+                protocol="http",
+                tag_prefix="dstack",
+            )
+            mock.assert_called_once_with(host="localhost", port=8080, tag_prefix="dstack")
+
     def test_init_with_unsupported_protocol_raises(self):
         with pytest.raises(LogStorageError, match="Unsupported Fluent-bit protocol"):
             fluentbit.FluentBitLogStorage(
@@ -170,6 +234,35 @@ class TestFluentBitLogStorage:
                 port=24224,
                 protocol="grpc",
                 tag_prefix="dstack",
+            )
+
+    @pytest.mark.skipif(not ELASTICSEARCH_AVAILABLE, reason="elasticsearch not installed")
+    def test_init_with_elasticsearch(self, mock_forward_writer, mock_es_reader):
+        """Test initialization with Elasticsearch configured."""
+        with (
+            patch(
+                "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
+            ) as writer_mock,
+            patch(
+                "dstack._internal.server.services.logs.fluentbit.ElasticsearchReader"
+            ) as reader_mock,
+        ):
+            writer_mock.return_value = mock_forward_writer
+            reader_mock.return_value = mock_es_reader
+
+            fluentbit.FluentBitLogStorage(
+                host="localhost",
+                port=24224,
+                protocol="forward",
+                tag_prefix="dstack",
+                es_host="http://elasticsearch:9200",
+                es_index="dstack-logs",
+                es_api_key="test-key",
+            )
+            reader_mock.assert_called_once_with(
+                host="http://elasticsearch:9200",
+                index="dstack-logs",
+                api_key="test-key",
             )
 
     @pytest.mark.asyncio
@@ -329,6 +422,16 @@ class TestElasticsearchReader:
             mock_instance.search.return_value = {"hits": {"hits": []}}
             mock.return_value = mock_instance
             yield mock_instance
+
+    def test_init_with_api_key(self, mock_es_client):
+        with patch("dstack._internal.server.services.logs.fluentbit.Elasticsearch") as mock:
+            mock.return_value = mock_es_client
+            fluentbit.ElasticsearchReader(
+                host="http://localhost:9200",
+                index="dstack-logs",
+                api_key="test-api-key",
+            )
+            mock.assert_called_once_with(hosts=["http://localhost:9200"], api_key="test-api-key")
 
     def test_init_connection_error_raises(self):
         from elasticsearch.exceptions import ConnectionError as ESConnectionError

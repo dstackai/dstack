@@ -259,6 +259,37 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None
 
     @pytest.mark.asyncio
+    async def test_poll_logs_empty_file_returns_empty_list(
+        self, test_db, session: AsyncSession, tmp_path: Path
+    ):
+        project = await create_project(session=session)
+        log_storage = FileLogStorage(tmp_path)
+
+        # Create empty log file
+        log_file_path = (
+            tmp_path
+            / "projects"
+            / project.name
+            / "logs"
+            / "test_run"
+            / "1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"
+            / "runner.log"
+        )
+        log_file_path.parent.mkdir(parents=True, exist_ok=True)
+        log_file_path.write_text("")
+
+        poll_request = PollLogsRequest(
+            run_name="test_run",
+            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
+            limit=10,
+            diagnose=True,
+        )
+        job_submission_logs = log_storage.poll_logs(project, poll_request)
+
+        assert len(job_submission_logs.logs) == 0
+        assert job_submission_logs.next_token is None
+
+    @pytest.mark.asyncio
     async def test_next_token_edge_cases(self, test_db, session: AsyncSession, tmp_path: Path):
         """Test edge cases for next_token behavior"""
         project = await create_project(session=session)
