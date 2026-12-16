@@ -68,12 +68,11 @@ def test_set_service_groups_are_not_excluded():
     configuration = ServiceConfiguration.model_validate(
         {"port": 8000, "groups": [{"replicas": 1, "commands": ["true"]}]}
     )
+    run_spec = RunSpec(configuration=configuration)
 
-    configuration_excludes = get_run_spec_excludes(RunSpec(configuration=configuration)).get(
-        "configuration"
-    )
+    body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
 
-    assert not isinstance(configuration_excludes, dict) or "groups" not in configuration_excludes
+    assert body["configuration"]["groups"][0]["commands"] == ["true"]
 
 
 def test_job_termination_reason_to_status_works_with_all_enum_variants():

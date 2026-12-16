@@ -1108,6 +1108,81 @@ class TestServiceGroupsPhase1:
         assert conf["replicas"][0]["count"] == 1
 
 
+class TestServiceWorkerReplicaGroups:
+    @staticmethod
+    def _router(router_type: str = "smg", **fields: Any) -> dict:
+        return {
+            "name": "router",
+            "replicas": 1,
+            "commands": ["router"],
+            "router": {"type": router_type},
+            **fields,
+        }
+
+    @staticmethod
+    def _group(name: str, **fields: Any) -> dict:
+        return {"name": name, "replicas": 1, "commands": [name], **fields}
+
+    def _parse(self, groups: list[dict]) -> ServiceConfiguration:
+        return _parse_run_configuration_as(
+            {"type": "service", "port": 8000, "groups": groups}, ServiceConfiguration
+        )
+
+    @pytest.mark.parametrize(
+        ("groups", "expected_worker_group_names"),
+        [
+            pytest.param([_group("a"), _group("b")], [], id="no-router"),
+            pytest.param([_router(), _group("a"), _group("b")], ["a", "b"], id="none-marked"),
+            pytest.param(
+                [_router(), _group("a", worker=True), _group("b")], ["a"], id="some-marked"
+            ),
+            pytest.param([_router("dynamo"), _group("a")], ["a"], id="dynamo"),
+        ],
+    )
+    def test_worker_replica_groups(
+        self, groups: list[dict], expected_worker_group_names: list[str]
+    ):
+        configuration = self._parse(groups)
+        assert [g.name for g in configuration.worker_replica_groups] == (
+            expected_worker_group_names
+        )
+
+    def test_worker_replica_groups_without_groups(self):
+        configuration = _parse_run_configuration_as(
+            {"type": "service", "port": 8000, "commands": ["x"]}, ServiceConfiguration
+        )
+        assert configuration.worker_replica_groups == []
+
+    @pytest.mark.parametrize(
+        ("groups", "error"),
+        [
+            pytest.param(
+                [_group("a", worker=True), _group("b")],
+                r"Replica groups \['a'\] set `worker`, but no replica group specifies `router`",
+                id="no-router",
+            ),
+            pytest.param(
+                [_router(worker=True), _group("a")],
+                "Replica group 'router' specifies `router`, so it cannot set `worker`",
+                id="router-group",
+            ),
+            pytest.param(
+                [_router("dynamo"), _group("a", worker=True)],
+                "`worker` is not supported with the `dynamo` router",
+                id="dynamo",
+            ),
+            pytest.param(
+                [_router(), _group("a", worker=False)],
+                "worker",
+                id="false",
+            ),
+        ],
+    )
+    def test_rejects_invalid_worker(self, groups: list[dict], error: str):
+        with pytest.raises(ConfigurationError, match=error):
+            self._parse(groups)
+
+
 class TestPresetConfiguration:
     def test_schema_documents_supported_input(self):
         assert all(field.description for field in PresetConfiguration.model_fields.values())

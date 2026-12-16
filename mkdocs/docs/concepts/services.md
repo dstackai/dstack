@@ -339,6 +339,29 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
     port: 8000
     ```
 
+??? info "SMG workers"
+    With the SMG router, `dstack` registers replicas of the other groups with every router replica as workers, and unregisters them once they stop.
+    A worker replica is ready only once every router replica routes requests to it, so a [rolling deployment](#rolling-deployment) stops an old worker only after the router routes requests to its replacement.
+
+    If some groups don't run workers, for example a cache, set `worker: true` on the groups that do. `dstack` then registers only these groups:
+
+    ```yaml
+    groups:
+      - name: router
+        router:
+          type: smg
+        # ...
+
+      - name: worker
+        worker: true
+        # ...
+
+      - name: cache
+        # ...
+    ```
+
+    A rolling deployment cannot change whether an existing group is a worker. Note that setting `worker` on any group, including a new one, makes the groups that don't set it non-workers.
+
 [`groups`](../reference/dstack.yml/service.md#groups) and top-level [`replicas`](../reference/dstack.yml/service.md#replicas) are mutually exclusive. If `groups` is set, top-level `resources` is ignored. Set `resources` in each group.
 
 > Properties such as `regions`, `port`, `env` and some other cannot be configured per replica group. This support is coming soon.
@@ -1585,7 +1608,7 @@ Update the run? [y/n]:
 
 </div>
 
-If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. This process is repeated for each replica, one at a time.
+If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. For a worker behind an [SMG router](#router), `dstack` also waits until every router replica routes requests to the new replica. This process is repeated for each replica, one at a time.
 
 You can track the progress of rolling deployment in both `dstack apply` and `dstack ps`.
 Older replicas have lower `deployment` numbers; newer ones have higher.

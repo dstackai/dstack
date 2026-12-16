@@ -16,16 +16,22 @@ from dstack._internal.server.background.pipeline_tasks.service_router_worker_syn
     ServiceRouterWorkerSyncPipelineItem,
     ServiceRouterWorkerSyncWorker,
 )
-from dstack._internal.server.models import RunModel, ServiceRouterWorkerSyncModel
+from dstack._internal.server.models import (
+    JobModel,
+    RunModel,
+    ServiceRouterWorkerSyncModel,
+)
 from dstack._internal.server.services.runs import router_worker_sync
 from dstack._internal.server.testing.common import (
     create_instance,
     create_job,
     create_project,
+    create_readiness_gate,
     create_repo,
     create_run,
     create_user,
     get_run_spec,
+    list_events,
 )
 from dstack._internal.server.testing.common import (
     get_job_provisioning_data as make_job_provisioning_data,
@@ -592,6 +598,142 @@ class TestServiceRouterWorkerSyncWorker:
         await session.refresh(sync_row)
         assert sync_row.deleted is False
         assert sync_row.lock_token is None
+
+    async def test_process_opens_routable_gates_of_routable_workers(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: ServiceRouterWorkerSyncWorker,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            status=RunStatus.RUNNING,
+            run_spec=_router_service_run_spec(repo.name),
+        )
+        instance = await create_instance(session=session, project=project)
+        await create_job(
+            session=session,
+            run=run,
+            instance=instance,
+            status=JobStatus.RUNNING,
+            replica_group_name="router",
+            job_provisioning_data=make_job_provisioning_data(),
+        )
+        worker_jobs: list[JobModel] = []
+        for replica_num in range(1, 4):
+            worker_jobs.append(
+                await create_job(
+                    session=session,
+                    run=run,
+                    instance=instance,
+                    status=JobStatus.RUNNING,
+                    replica_num=replica_num,
+                    replica_group_name="worker",
+                    job_provisioning_data=make_job_provisioning_data(),
+                )
+            )
+        routable_job, not_routable_job, already_opened_job = worker_jobs
+        routable_gate = await create_readiness_gate(session=session, job=routable_job)
+        not_routable_gate = await create_readiness_gate(session=session, job=not_routable_job)
+        already_opened_gate = await create_readiness_gate(
+            session=session, job=already_opened_job, opened=True
+        )
+        sync_row = await _add_service_router_worker_sync_row(session, run.id)
+        sync_row.lock_token = uuid.uuid4()
+        sync_row.lock_expires_at = get_current_datetime() + timedelta(seconds=30)
+        sync_row.lock_owner = ServiceRouterWorkerSyncPipeline.__name__
+        await session.commit()
+        item = _sync_row_to_pipeline_item(sync_row)
+
+        with patch(
+            "dstack._internal.server.background.pipeline_tasks.service_router_worker_sync"
+            ".sync_router_workers_for_run_model",
+            new_callable=AsyncMock,
+            return_value={routable_job.id, already_opened_job.id},
+        ):
+            await worker.process(item)
+
+        for model in [routable_gate, not_routable_gate, already_opened_gate, *worker_jobs]:
+            await session.refresh(model)
+        assert routable_gate.opened
+        assert not not_routable_gate.opened
+        assert already_opened_gate.opened
+        # Processed by `JobRunningPipeline` right away to update `ready`
+        assert routable_job.skip_min_processing_interval
+        assert not not_routable_job.skip_min_processing_interval
+        assert not already_opened_job.skip_min_processing_interval
+        assert isinstance(worker._pipeline_hinter, Mock)
+        worker._pipeline_hinter.hint_fetch.assert_called_once_with(JobModel.__name__)
+        events = await list_events(session)
+        assert [(e.message, [t.entity_id for t in e.targets]) for e in events] == [
+            ("Worker ready on all router replicas", [routable_job.id])
+        ]
+        await session.refresh(sync_row)
+        assert sync_row.lock_token is None
+
+    async def test_process_does_not_open_gates_when_lock_token_changes_after_sync(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: ServiceRouterWorkerSyncWorker,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            status=RunStatus.RUNNING,
+            run_spec=_router_service_run_spec(repo.name),
+        )
+        instance = await create_instance(session=session, project=project)
+        worker_job = await create_job(
+            session=session,
+            run=run,
+            instance=instance,
+            status=JobStatus.RUNNING,
+            replica_num=1,
+            replica_group_name="worker",
+            job_provisioning_data=make_job_provisioning_data(),
+        )
+        gate = await create_readiness_gate(session=session, job=worker_job)
+        sync_row = await _add_service_router_worker_sync_row(session, run.id)
+        sync_row.lock_token = uuid.uuid4()
+        sync_row.lock_expires_at = get_current_datetime() + timedelta(seconds=30)
+        sync_row.lock_owner = ServiceRouterWorkerSyncPipeline.__name__
+        await session.commit()
+        item = _sync_row_to_pipeline_item(sync_row)
+        new_token = uuid.uuid4()
+
+        async def sync(run_model: RunModel) -> set[uuid.UUID]:
+            # Another server replica took over the sync row meanwhile
+            sync_row.lock_token = new_token
+            await session.commit()
+            return {worker_job.id}
+
+        with patch(
+            "dstack._internal.server.background.pipeline_tasks.service_router_worker_sync"
+            ".sync_router_workers_for_run_model",
+            new_callable=AsyncMock,
+            side_effect=sync,
+        ):
+            await worker.process(item)
+
+        await session.refresh(gate)
+        assert not gate.opened
+        assert isinstance(worker._pipeline_hinter, Mock)
+        worker._pipeline_hinter.hint_fetch.assert_not_called()
+        assert await list_events(session) == []
+        await session.refresh(sync_row)
+        assert sync_row.lock_token == new_token
 
     async def test_process_unlocks_when_sync_fails_unexpectedly(
         self,
