@@ -61,6 +61,18 @@ class TestCloudWatchLogStorage:
             limit=100,
         )
 
+    def test_init_error_client_instantiation_exception(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(
+            "boto3.Session.client", Mock(side_effect=botocore.exceptions.NoRegionError)
+        )
+        with pytest.raises(LogStorageError, match="NoRegionError"):
+            CloudWatchLogStorage(group="test-group")
+
+    def test_init_error_client_request_error(self, mock_client: Mock):
+        mock_client.describe_log_streams.side_effect = botocore.exceptions.ClientError({}, "name")
+        with pytest.raises(LogStorageError, match="ClientError"):
+            CloudWatchLogStorage(group="test-group")
+
     def test_init_error_group_not_found(self, mock_client: Mock):
         mock_client.describe_log_streams.side_effect = botocore.exceptions.ClientError(
             {"Error": {"Code": "ResourceNotFoundException"}}, "op_name"
