@@ -503,6 +503,18 @@ class TestRegisterService:
         assert "location / {" in conf
         assert "limit_req zone=0.test-run.gtw.test burst=1 nodelay;" in conf
 
+    async def test_register_without_rate_limits(self, tmp_path: Path, system_mocks: Mocks) -> None:
+        client = make_client(tmp_path)
+        resp = await client.post(
+            "/api/registry/test-proj/services/register",
+            json=register_service_payload(domain="test-run.gtw.test", rate_limits=[]),
+        )
+        assert resp.status_code == 200
+        conf = (tmp_path / "sites-enabled" / "443-test-run.gtw.test.conf").read_text()
+        assert "limit_req_zone" not in conf
+        assert "limit_req zone=" not in conf
+        assert "location / {" in conf
+
 
 @pytest.mark.asyncio
 class TestRegisterReplica:
