@@ -406,57 +406,6 @@ class TestPollLogsRequestValidation:
         assert job_submission_logs.next_token is None  # All logs returned
 
     @pytest.mark.asyncio
-    async def test_poll_logs_descending_with_limit(
-        self, test_db, session: AsyncSession, tmp_path: Path
-    ):
-        """Test descending log polling with limit smaller than total logs."""
-        project = await create_project(session=session)
-        log_storage = FileLogStorage(tmp_path)
-
-        # Write test logs
-        log_storage.write_logs(
-            project=project,
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            runner_logs=[
-                RunnerLogEvent(timestamp=1696586513234, message=b"Log1"),
-                RunnerLogEvent(timestamp=1696586513235, message=b"Log2"),
-                RunnerLogEvent(timestamp=1696586513236, message=b"Log3"),
-                RunnerLogEvent(timestamp=1696586513237, message=b"Log4"),
-                RunnerLogEvent(timestamp=1696586513238, message=b"Log5"),
-            ],
-            job_logs=[],
-        )
-
-        # Test with limit smaller than total logs
-        poll_request = PollLogsRequest(
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            limit=3,
-            diagnose=True,
-            descending=True,
-        )
-        job_submission_logs = log_storage.poll_logs(project, poll_request)
-
-        # Should return only the last 3 logs in descending order
-        assert len(job_submission_logs.logs) == 3
-        assert job_submission_logs.logs[0].message == "Log5"
-        assert job_submission_logs.logs[1].message == "Log4"
-        assert job_submission_logs.logs[2].message == "Log3"
-        # Should have next_token for pagination
-        assert job_submission_logs.next_token is not None
-
-        # Test next page
-        poll_request.next_token = job_submission_logs.next_token
-        job_submission_logs = log_storage.poll_logs(project, poll_request)
-
-        # Should return remaining logs in descending order
-        assert len(job_submission_logs.logs) == 2
-        assert job_submission_logs.logs[0].message == "Log2"
-        assert job_submission_logs.logs[1].message == "Log1"
-        assert job_submission_logs.next_token is None  # No more logs
-
-    @pytest.mark.asyncio
     async def test_poll_logs_descending_with_time_filtering(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):

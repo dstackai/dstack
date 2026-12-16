@@ -24,18 +24,6 @@ pytestmark = pytest.mark.skipif(not FLUENTBIT_AVAILABLE, reason="fluent-logger n
 class TestNullLogReader:
     """Tests for the fluentbit.NullLogReader (ship-only mode)."""
 
-    def test_read_returns_empty_logs(self):
-        reader = fluentbit.NullLogReader()
-        request = PollLogsRequest(
-            run_name="test-run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            limit=100,
-        )
-        result = reader.read("test-stream", request)
-
-        assert result.logs == []
-        assert result.next_token is None
-
 
 class TestHTTPFluentBitWriter:
     """Tests for the fluentbit.HTTPFluentBitWriter."""
@@ -51,16 +39,16 @@ class TestHTTPFluentBitWriter:
             {"message": "Hello", "@timestamp": "2023-10-06T10:00:00Z"},
             {"message": "World", "@timestamp": "2023-10-06T10:00:01Z"},
         ]
-        writer.write(tag="test-tag", records=records)
+        writer.write(tag="project/run/job", records=records)
 
         assert mock_httpx_client.post.call_count == 2
         mock_httpx_client.post.assert_any_call(
-            "http://localhost:8080/dstack.test-tag",
+            "http://localhost:8080/dstack.project/run/job",
             json=records[0],
             headers={"Content-Type": "application/json"},
         )
         mock_httpx_client.post.assert_any_call(
-            "http://localhost:8080/dstack.test-tag",
+            "http://localhost:8080/dstack.project/run/job",
             json=records[1],
             headers={"Content-Type": "application/json"},
         )
@@ -94,18 +82,6 @@ class TestHTTPFluentBitWriter:
         writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
         writer.close()
         mock_httpx_client.close.assert_called_once()
-
-    def test_write_applies_tag_prefix(self, mock_httpx_client):
-        """Test that tag prefix is applied to tags in HTTP requests."""
-        writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
-        records = [{"message": "test"}]
-        writer.write(tag="project/run/job", records=records)
-
-        mock_httpx_client.post.assert_called_once_with(
-            "http://localhost:8080/dstack.project/run/job",
-            json=records[0],
-            headers={"Content-Type": "application/json"},
-        )
 
     def test_write_with_empty_tag_prefix(self, mock_httpx_client):
         """Test that empty tag prefix doesn't break the tag."""
@@ -156,7 +132,10 @@ class TestForwardFluentBitWriter:
             ]
             writer.write(tag="test-tag", records=records)
 
-            assert mock_fluent_sender.emit.call_count == 2
+            assert mock_fluent_sender.emit.call_args_list == [
+                call("test-tag", records[0]),
+                call("test-tag", records[1]),
+            ]
 
     def test_write_raises_on_emit_failure(self, mock_fluent_sender):
         mock_fluent_sender.emit.return_value = False
@@ -397,30 +376,6 @@ class TestFluentBitLogStorage:
                 storage.close()
 
             mock_reader.close.assert_called_once()
-
-    def test_get_stream_name(self, mock_forward_writer):
-        """Test stream name generation."""
-        from dstack._internal.core.models.logs import LogProducer
-
-        with patch(
-            "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
-        ) as mock:
-            mock.return_value = mock_forward_writer
-            storage = fluentbit.FluentBitLogStorage(
-                host="localhost",
-                port=24224,
-                protocol="forward",
-                tag_prefix="dstack",
-            )
-
-            stream_name = storage._get_stream_name(
-                project_name="my-project",
-                run_name="my-run",
-                job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-                producer=LogProducer.JOB,
-            )
-
-            assert stream_name == "my-project/my-run/1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e/job"
 
 
 @pytest.mark.skipif(

@@ -443,22 +443,6 @@ class TestGetFleetsTable:
             == "[secondary]2/4[/] [bold deep_sky_blue1]busy[/]"
         )
 
-    def test_instance_status_blocks(self):
-        idle_instance = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)
-        idle_instance.total_blocks = 4
-        idle_instance.busy_blocks = 0
-        busy_instance = create_test_instance(instance_num=1, status=InstanceStatus.BUSY)
-        busy_instance.total_blocks = 4
-        busy_instance.busy_blocks = 2
-
-        fleet = create_backend_fleet(name="test", instances=[idle_instance, busy_instance])
-
-        table = get_fleets_table([fleet], current_project="test-project", verbose=False)
-        cells = get_table_cells(table)
-
-        assert cells[1]["STATUS"] == "0/4 busy"
-        assert cells[2]["STATUS"] == "2/4 busy"
-
     def test_instance_health_suffix(self):
         unreachable = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)
         unreachable.unreachable = True

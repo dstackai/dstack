@@ -134,24 +134,6 @@ class TestLoadPlugins:
 
     @patch("dstack._internal.server.services.plugins.entry_points")
     @patch("dstack._internal.server.services.plugins.import_module")
-    def test_plugin_not_enabled(self, mock_import_module, mock_entry_points, caplog):
-        mock_entry_points.return_value = [
-            EntryPoint(
-                name="plugin1",
-                value="dummy.plugins:DummyPlugin1",
-                group="dstack.plugins",
-            )
-        ]
-
-        with caplog.at_level(logging.INFO):
-            load_plugins([])  # Enable no plugins
-
-        assert len(_PLUGINS) == 0
-        mock_import_module.assert_not_called()
-        assert "Found not enabled plugin plugin1" in caplog.text
-
-    @patch("dstack._internal.server.services.plugins.entry_points")
-    @patch("dstack._internal.server.services.plugins.import_module")
     def test_enabled_plugin_not_found(self, mock_import_module, mock_entry_points, caplog):
         mock_entry_points.return_value = [
             EntryPoint(

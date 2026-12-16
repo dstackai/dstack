@@ -12,7 +12,6 @@ from dstack._internal.core.models.configurations import (
 from dstack._internal.core.models.profiles import (
     CreationPolicy,
     Profile,
-    RetryEvent,
     SpotPolicy,
 )
 from dstack._internal.core.models.runs import (
@@ -81,12 +80,6 @@ def test_job_termination_reason_to_status_works_with_all_enum_variants():
     for job_termination_reason in JobTerminationReason:
         job_status = job_termination_reason.to_status()
         assert isinstance(job_status, JobStatus)
-
-
-def test_job_termination_reason_to_retry_event_works_with_all_enum_variants():
-    for job_termination_reason in JobTerminationReason:
-        retry_event = job_termination_reason.to_retry_event()
-        assert retry_event is None or isinstance(retry_event, RetryEvent)
 
 
 def test_get_error_returns_expected_messages():

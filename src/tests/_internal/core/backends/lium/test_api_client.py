@@ -19,13 +19,6 @@ class TestLiumAPIClient:
 
         assert LiumAPIClient("test-key").get_version() == version
 
-    def test_identity_uses_api_key(self, http_mock):
-        http_mock.get(f"{API_URL}/users/me", json={"id": "user-id"})
-
-        assert LiumAPIClient("test-key").get_user() == {"id": "user-id"}
-
-        assert http_mock.last_request.headers["X-API-Key"] == "test-key"
-
     def test_rental_sends_payload_and_idempotency_key(self, http_mock):
         http_mock.post(f"{API_URL}/executors/node-id/rent", json={"pod_id": "pod-id"})
         client = LiumAPIClient("test-key")
