@@ -31,6 +31,7 @@ from dstack._internal.core.models.placement import PlacementGroup
 from dstack._internal.core.models.profiles import (
     CreationPolicy,
     FleetInstanceSelector,
+    InstanceHostnameSelector,
     InstanceNameSelector,
     InstanceSelector,
     Profile,
@@ -89,6 +90,7 @@ from dstack._internal.server.testing.common import (
     get_instance_offer_with_availability,
     get_job_provisioning_data,
     get_placement_group_provisioning_data,
+    get_remote_connection_info,
     get_run_spec,
     get_ssh_fleet_configuration,
     get_volume_provisioning_data,
@@ -1266,6 +1268,49 @@ class TestJobSubmittedWorker:
         run_spec = get_run_spec(
             repo_id=repo.name,
             profile=Profile(instances=[InstanceNameSelector(name="my-fleet-1")]),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            fleet=fleet,
+            run_spec=run_spec,
+        )
+        job = await create_job(session=session, run=run)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        assert job.status == JobStatus.SUBMITTED
+        assert job.instance_assigned
+        assert job.instance is not None and job.instance.id == selected.id
+        assert job.fleet_id == fleet.id
+
+    async def test_assigns_job_to_specific_hostname(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project, name="my-fleet")
+        await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.IDLE,
+            remote_connection_info=get_remote_connection_info(host="192.168.1.10"),
+        )
+        selected = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.IDLE,
+            remote_connection_info=get_remote_connection_info(host="192.168.1.11"),
+        )
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            profile=Profile(instances=[InstanceHostnameSelector(hostname="192.168.1.11")]),
         )
         run = await create_run(
             session=session,
@@ -2679,6 +2724,24 @@ class TestJobSubmittedWorker:
         repo = await create_repo(session=session, project_id=project.id)
         run = await create_run(session=session, project=project, repo=repo, user=user)
         job = await create_job(session=session, run=run)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        await session.refresh(job)
+        assert job.status == JobStatus.TERMINATING
+        assert job.termination_reason == JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY
+        assert job.termination_reason_message is not None
+        assert "No matching fleet found" in job.termination_reason_message
+
+    async def test_terminates_legacy_autocreated_job_with_no_fleet(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        # Simulate legacy in-flight state: instance_assigned=True but no fleet
+        job = await create_job(session=session, run=run, instance_assigned=True)
 
         await _process_job(session=session, worker=worker, job_model=job)
 

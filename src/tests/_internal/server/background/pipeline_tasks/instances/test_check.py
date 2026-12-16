@@ -624,6 +624,29 @@ class TestProcessIdleTimeout:
         assert instance.status == InstanceStatus.TERMINATING
         assert instance.termination_reason == InstanceTerminationReason.IDLE_TIMEOUT
 
+    async def test_terminate_by_idle_timeout(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: InstanceWorker,
+    ):
+        project = await create_project(session=session)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.IDLE,
+        )
+        instance.termination_idle_time = 300
+        instance.termination_policy = TerminationPolicy.DESTROY_AFTER_IDLE
+        instance.last_job_processed_at = get_current_datetime() + dt.timedelta(minutes=-19)
+        await session.commit()
+
+        await process_instance(session, worker, instance)
+        await session.refresh(instance)
+
+        assert instance.status == InstanceStatus.TERMINATING
+        assert instance.termination_reason == InstanceTerminationReason.IDLE_TIMEOUT
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
@@ -745,6 +768,25 @@ class BaseTestMaybeInstallComponent(BaseTestMaybeInstallComponents):
         instances_check._maybe_install_components(instance, shim_client_mock)
 
         shim_client_mock.get_components.assert_called_once()
+        install_mock.assert_not_called()
+
+    async def test_cannot_parse_expected_version(
+        self,
+        test_db,
+        instance: InstanceModel,
+        debug_task_log: pytest.LogCaptureFixture,
+        shim_client_mock: Mock,
+        install_mock: Mock,
+        version_mock: Mock,
+    ):
+        version_mock.return_value = "latest"
+
+        instances_check._maybe_install_components(instance, shim_client_mock)
+
+        assert (
+            f"{self.COMPONENT_NAME.value}: failed to parse expected_version: 'latest'"
+            in debug_task_log.text
+        )
         install_mock.assert_not_called()
 
     @pytest.mark.parametrize("installed_version", ["0.20.1", "0.20.1.0"])
@@ -1115,14 +1157,44 @@ class TestSetGpuDriverUpdate:
         )
         assert update_map == {}
 
+    @pytest.mark.parametrize("current_version", [None, "550.90.07"])
+    def test_sets_new_or_changed_driver(self, current_version):
+        jpd = get_job_provisioning_data(dockerized=True)
+        if current_version is not None:
+            jpd.gpu_driver = GpuDriverInfo(
+                vendor=AcceleratorVendor.NVIDIA, version=current_version
+            )
+        update_map = InstanceUpdateMap()
+        assert set_gpu_driver_update(
+            update_map=update_map,
+            job_provisioning_data=jpd,
+            gpu_driver=GpuDriverInfo(vendor=AcceleratorVendor.NVIDIA, version="570.86.15"),
+        )
+        assert "job_provisioning_data" in update_map
+        parsed = validate_json_extra_ignore(
+            JobProvisioningData, update_map["job_provisioning_data"]
+        )
+        assert parsed.gpu_driver is not None
+        assert parsed.gpu_driver.version == "570.86.15"
+
 
 class TestShouldCheckInstanceInfo:
+    def _should_check(self, gpu_count: int, driver_known: bool) -> bool:
+        jpd = get_job_provisioning_data(dockerized=True, gpu_count=gpu_count)
+        if driver_known:
+            jpd.gpu_driver = GpuDriverInfo(vendor=AcceleratorVendor.NVIDIA, version="570.86.15")
+        return instances_check._should_check_instance_info(jpd)
+
+    def test_no_gpus(self):
+        assert not self._should_check(gpu_count=0, driver_known=False)
+
+    def test_gpus_without_known_driver(self):
+        assert self._should_check(gpu_count=1, driver_known=False)
+
     def test_gpus_with_known_driver(self):
-        jpd = get_job_provisioning_data(dockerized=True, gpu_count=1)
-        jpd.gpu_driver = GpuDriverInfo(vendor=AcceleratorVendor.NVIDIA, version="570.86.15")
         # Shim restarts after a driver upgrade, which the server may not observe,
         # so a known driver is re-requested to detect the change
-        assert instances_check._should_check_instance_info(jpd)
+        assert self._should_check(gpu_count=1, driver_known=True)
 
 
 class TestGetGpuDriver(BaseTestMaybeInstallComponents):

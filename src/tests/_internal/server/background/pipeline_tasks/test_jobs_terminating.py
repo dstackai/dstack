@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from dstack._internal.core.models.backends.base import BackendType
+from dstack._internal.core.models.configurations import TaskConfiguration
 from dstack._internal.core.models.events import EventTargetType
 from dstack._internal.core.models.gateways import GatewayReplicaStatus, GatewayStatus
 from dstack._internal.core.models.instances import InstanceStatus
@@ -56,6 +57,7 @@ from dstack._internal.server.testing.common import (
     get_instance_offer_with_availability,
     get_job_provisioning_data,
     get_job_runtime_data,
+    get_run_spec,
     get_runner_job_submission_mismatch_error,
     get_volume_configuration,
     get_volume_provisioning_data,
@@ -362,6 +364,44 @@ class TestJobTerminatingFetcher:
 @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
 @pytest.mark.usefixtures("image_config_mock")
 class TestJobTerminatingWorker:
+    async def test_closes_requested_server_access(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                repo_id=repo.name,
+                configuration=TaskConfiguration(
+                    image="debian",
+                    commands=["true"],
+                    dstack=True,
+                ),
+            ),
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.TERMINATING,
+            termination_reason=JobTerminationReason.TERMINATED_BY_USER,
+        )
+        _lock_job(job)
+        await session.commit()
+
+        with patch(
+            "dstack._internal.server.background.pipeline_tasks.jobs_terminating."
+            "job_server_connections_pool.remove",
+            new_callable=AsyncMock,
+        ) as remove_server_connection_mock:
+            await worker.process(_job_to_pipeline_item(job))
+
+        remove_server_connection_mock.assert_awaited_once_with(job.id)
+
     async def test_asks_runner_to_stop_job_submission(
         self,
         test_db,
@@ -1495,6 +1535,35 @@ class TestJobTerminatingWorker:
             select(InstanceModel.id).where(InstanceModel.id == placeholder.id)
         )
         assert res.scalar_one_or_none() is None
+
+    async def test_retries_detaching_when_used_instance_is_missing(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.TERMINATING,
+            termination_reason=JobTerminationReason.TERMINATED_BY_USER,
+        )
+        job.instance_id = None
+        job.used_instance_id = uuid.uuid4()
+        job.volumes_detached_at = get_current_datetime()
+        _lock_job(job)
+        last_processed_before = job.last_processed_at
+        await session.commit()
+
+        await worker.process(_job_to_pipeline_item(job))
+
+        await session.refresh(job)
+        assert job.status == JobStatus.TERMINATING
+        assert job.lock_token is None
+        assert job.lock_expires_at is None
+        assert job.lock_owner == JobTerminatingPipeline.__name__
+        assert job.last_processed_at > last_processed_before
 
     async def test_retries_terminating_when_used_instance_is_missing(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker

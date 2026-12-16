@@ -1801,6 +1801,45 @@ class TestGatewayWorkerDeleted:
         events = await list_events(session)
         assert len(events) == 0
 
+    async def test_delete_deferred_when_backend_does_not_support_load_balancer(
+        self, test_db, session: AsyncSession, worker: GatewayWorker
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+            certificate=ACMGatewayCertificate(arn="arn:aws:acm:us:1:certificate/x"),
+            hostname="gateway-lb.example.com",
+            backend_data="lb-backend-data",
+        )
+        await create_gateway_replica(
+            session=session,
+            backend=backend,
+            gateway_id=gateway.id,
+            status=GatewayReplicaStatus.TERMINATED,
+            active=False,
+        )
+        gateway.lock_token = uuid.uuid4()
+        gateway.lock_expires_at = datetime(2025, 1, 2, 3, 4, tzinfo=timezone.utc)
+        gateway.to_be_deleted = True
+        await session.commit()
+
+        backend_mock = Mock()
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(backend_mock),
+        ):
+            backend_mock.TYPE = BackendType.AWS
+            backend_mock.compute.return_value = Mock(spec=ComputeWithGatewaySupport)
+
+            await worker.process(_gateway_to_pipeline_item(gateway))
+
+        res = await session.execute(select(GatewayModel.id).where(GatewayModel.id == gateway.id))
+        assert res.scalar_one_or_none() is not None
+
     async def test_delete_migrates_hostname_before_evaluating_termination(
         self, test_db, session: AsyncSession, worker: GatewayWorker
     ):
