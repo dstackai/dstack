@@ -28,6 +28,18 @@ def span_exporter():
 
 class TestInstrumentNamedTask:
     @pytest.mark.asyncio
+    async def test_creates_root_span(self, span_exporter: InMemorySpanExporter):
+        @tracing.instrument_pipeline_task("TestWorker.process")
+        async def task():
+            return 42
+
+        assert await task() == 42
+        spans = span_exporter.get_finished_spans()
+        assert len(spans) == 1
+        assert spans[0].name == "pipeline_tasks.TestWorker.process"
+        assert spans[0].parent is None
+
+    @pytest.mark.asyncio
     async def test_each_run_starts_new_trace(self, span_exporter: InMemorySpanExporter):
         @tracing.instrument_named_task("task")
         async def task():
