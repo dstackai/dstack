@@ -1057,6 +1057,35 @@ class TestCreateProject:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @time_machine.travel(datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc), tick=False)
+    async def test_creates_private_project_explicitly(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session=session)
+        project_id = UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e")
+        project_name = "test_explicit_private_project"
+        body = {"project_name": project_name, "is_public": False}
+
+        with patch("uuid.uuid4", return_value=project_id):
+            response = await client.post(
+                "/api/projects/create",
+                headers=get_auth_headers(user.token),
+                json=body,
+            )
+        assert response.status_code == 200, response.json()
+
+        # Check that the response includes is_public=False (explicit)
+        response_data = response.json()
+        assert "is_public" in response_data
+        assert response_data["is_public"] is False
+
+        # Verify the project was created as private in the database
+        res = await session.execute(select(ProjectModel).where(ProjectModel.name == project_name))
+        project = res.scalar_one()
+        assert project.is_public is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_new_project_imports_global_exports(
         self, session: AsyncSession, client: AsyncClient
     ):

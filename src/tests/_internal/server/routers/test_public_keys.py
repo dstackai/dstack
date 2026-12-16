@@ -257,6 +257,19 @@ class TestDeleteUserPublicKeys:
 
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.usefixtures("test_db")
+    async def test_silently_ignores_nonexistent_ids(
+        self, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session=session)
+        response = await client.post(
+            "/api/users/public_keys/delete",
+            headers=get_auth_headers(user.token),
+            json={"ids": [str(uuid.uuid4())]},
+        )
+        assert response.status_code == 200
+
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @pytest.mark.usefixtures("test_db")
     async def test_does_not_delete_other_users_keys(
         self, session: AsyncSession, client: AsyncClient
     ):
