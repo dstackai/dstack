@@ -1600,7 +1600,7 @@ class TestGetProject:
 class TestSetProjectMembers:
     @pytest.mark.asyncio
     async def test_returns_40x_if_not_authenticated(self, client: AsyncClient):
-        response = await client.post("/api/projects/test_project/get")
+        response = await client.post("/api/projects/test_project/set_members")
         assert response.status_code in [401, 403]
 
     @pytest.mark.asyncio
