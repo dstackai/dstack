@@ -112,7 +112,6 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                         control={control}
                         name="enabled"
                         disabled={isLoading}
-                        rules={{ deps: ['amount'] }}
                     />
 
                     <SpaceBetween direction="horizontal" size="l">
@@ -155,23 +154,14 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                                     message: t('billing.min_amount_error_message', { value: MINIMAL_AMOUNT }),
                                 },
 
-                                // Checked only when enabling, so that settings saved before these limits
-                                // can still be turned off as they are.
-                                validate: (amount, { enabled, threshold }) => {
-                                    if (!enabled) {
-                                        return true;
-                                    }
-
-                                    if (Number(amount) > MAXIMAL_AMOUNT) {
-                                        return t('billing.max_amount_error_message', { value: MAXIMAL_AMOUNT });
-                                    }
-
-                                    if (Number(amount) < Number(threshold)) {
-                                        return t('billing.auto_top_up_amount_below_threshold_error_message');
-                                    }
-
-                                    return true;
+                                max: {
+                                    value: MAXIMAL_AMOUNT,
+                                    message: t('billing.max_amount_error_message', { value: MAXIMAL_AMOUNT }),
                                 },
+
+                                validate: (amount, { threshold }) =>
+                                    Number(amount) >= Number(threshold) ||
+                                    t('billing.auto_top_up_amount_below_threshold_error_message'),
                             }}
                         />
                     </SpaceBetween>
