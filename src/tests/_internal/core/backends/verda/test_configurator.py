@@ -14,6 +14,15 @@ from dstack._internal.core.errors import BackendInvalidCredentialsError
 
 
 class TestVerdaConfigurator:
+    def test_validate_config_valid(self):
+        config = VerdaBackendConfigWithCreds(
+            type="verda",
+            creds=VerdaCreds(client_id="valid", client_secret="valid"),
+            regions=["FIN-01"],
+        )
+        with patch("dstack._internal.core.backends.verda.configurator.VerdaClient"):
+            VerdaConfigurator().validate_config(config, default_creds_enabled=True)
+
     def test_validate_config_invalid_creds(self):
         config = VerdaBackendConfigWithCreds(
             type="verda",

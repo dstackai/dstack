@@ -9,6 +9,12 @@ from dstack._internal.core.errors import BackendInvalidCredentialsError
 
 
 class TestLiumConfigurator:
+    def test_validate_config_valid(self, http_mock):
+        http_mock.get(f"{API_URL}/users/me", json={"id": "user-id"})
+        config = LiumBackendConfigWithCreds(creds=LiumCreds(api_key="valid"))
+
+        LiumConfigurator().validate_config(config, default_creds_enabled=False)
+
     def test_invalid_credentials(self, http_mock):
         http_mock.get(f"{API_URL}/users/me", status_code=401)
         config = LiumBackendConfigWithCreds(creds=LiumCreds(api_key="invalid"))

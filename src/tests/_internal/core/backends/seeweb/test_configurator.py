@@ -24,6 +24,15 @@ class TestSeewebConfigurator:
         assert BackendType.SEEWEB in list_available_backend_types()
         assert isinstance(get_configurator(BackendType.SEEWEB), SeewebConfigurator)
 
+    def test_validate_config_valid(self):
+        config = SeewebBackendConfigWithCreds(
+            creds=SeewebAPITokenCreds(api_token="valid"),
+            regions=["it-mi2"],
+        )
+        with patch(VALIDATE) as validate_mock:
+            validate_mock.return_value = True
+            SeewebConfigurator().validate_config(config, default_creds_enabled=True)
+
     def test_validate_config_invalid_creds(self):
         config = SeewebBackendConfigWithCreds(
             creds=SeewebAPITokenCreds(api_token="invalid"),

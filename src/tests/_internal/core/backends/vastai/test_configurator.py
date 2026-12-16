@@ -14,6 +14,16 @@ class TestVastAIConfigurator:
         loaded_config = VastAIConfigurator()._get_config(backend)
         assert loaded_config.allow_community_cloud is True
 
+    def test_validate_config_valid(self):
+        config = VastAIBackendConfigWithCreds(
+            creds=VastAICreds(api_key="valid"),
+        )
+        with patch(
+            "dstack._internal.core.backends.vastai.api_client.VastAIAPIClient.auth_test"
+        ) as auth_test_mock:
+            auth_test_mock.return_value = True
+            VastAIConfigurator().validate_config(config, default_creds_enabled=True)
+
     def test_community_cloud_disabled_is_preserved(self):
         config = VastAIBackendConfigWithCreds(
             creds=VastAICreds(api_key="valid"), community_cloud=False
