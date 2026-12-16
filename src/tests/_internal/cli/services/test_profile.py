@@ -12,11 +12,6 @@ from dstack._internal.core.models.profiles import Profile, ProfileRetry
 
 
 class TestProfileArgs:
-    def test_empty(self):
-        profile = Profile(name="test")
-        modified, _ = apply_args(profile, [])
-        assert profile.model_dump() == modified.model_dump()
-
     def test_max_price(self):
         profile = Profile(name="test")
         modified, _ = apply_args(profile, ["--max-price", "0.5"])

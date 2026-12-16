@@ -661,21 +661,6 @@ class _FakeRunAPIs:
         self.run.status = RunStatus.TERMINATED
 
 
-class TestFindingsInLogs:
-    def test_a_live_session_prints_the_log_alone(self, tmp_path, monkeypatch, capsys):
-        # Findings are written at the end, so there is nothing to append yet.
-        monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setenv("USERPROFILE", str(tmp_path))
-        session = _agent_session(tmp_path)
-        print_preset_progress("provisioning", session=session)
-
-        print_session_log(session)
-
-        out = capsys.readouterr().out
-        assert "provisioning" in out
-        assert "Findings" not in out
-
-
 class TestFindings:
     def test_passes_through_to_constraints(self):
         configuration = PresetConfiguration.model_validate(

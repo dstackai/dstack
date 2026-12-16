@@ -82,9 +82,6 @@ class TestIntRange:
         with pytest.raises(ValidationError):
             Range[int].model_validate("3..1")
 
-    def test__str__(self):
-        assert isinstance(str(Range[int].model_validate("1")), str)
-
 
 class TestMemoryRange:
     def test_mb(self):

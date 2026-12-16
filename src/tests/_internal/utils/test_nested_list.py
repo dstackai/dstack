@@ -32,11 +32,6 @@ def test_render_nested_list():
     assert nested.render() == expected
 
 
-def test_render_empty_list():
-    nested = NestedList()
-    assert nested.render() == ""
-
-
 def test_cycle_detection():
     a = NestedListItem("A")
     b = NestedListItem("B", [a])

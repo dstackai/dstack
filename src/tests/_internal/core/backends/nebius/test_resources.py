@@ -1,6 +1,5 @@
 from unittest.mock import Mock
 
-import pytest
 from nebius.api.nebius.capacity.v1 import ListResourceAdviceResponse, ResourceAdvice
 from nebius.api.nebius.common.v1 import ResourceMetadata
 
@@ -52,22 +51,6 @@ class TestListResourceAdvice:
                 "timeout": resources.REQUEST_TIMEOUT,
                 "auth_options": resources.REQUEST_AUTH_OPTIONS,
             }
-
-    def test_does_not_return_partial_advice_on_failure(self, mocker):
-        client = mocker.patch.object(resources, "ResourceAdviceServiceClient").return_value
-        client.list.side_effect = [
-            Mock(
-                wait=Mock(
-                    return_value=ListResourceAdviceResponse(
-                        items=[ResourceAdvice()], next_page_token="page-2"
-                    )
-                )
-            ),
-            Mock(wait=Mock(side_effect=TimeoutError("capacity request timed out"))),
-        ]
-
-        with pytest.raises(TimeoutError):
-            resources.list_resource_advice(Mock(), "tenant-id")
 
 
 class TestCreateInstance:

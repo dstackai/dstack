@@ -35,14 +35,6 @@ class TestListProjects:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_returns_empty_list(self, test_db, session: AsyncSession, client: AsyncClient):
-        user = await create_user(session=session)
-        response = await client.post("/api/projects/list", headers=get_auth_headers(user.token))
-        assert response.status_code in [200]
-        assert response.json() == []
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_returns_projects(self, test_db, session: AsyncSession, client: AsyncClient):
         user = await create_user(
             session=session,

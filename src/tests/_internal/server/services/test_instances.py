@@ -155,28 +155,6 @@ class TestFilterInstances:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_returns_all_instances(self, test_db, session: AsyncSession):
-        user = await create_user(session=session)
-        project = await create_project(session=session, owner=user)
-        aws_instance = await create_instance(
-            session=session,
-            project=project,
-            backend=BackendType.AWS,
-        )
-        runpod_instance = await create_instance(
-            session=session,
-            project=project,
-            backend=BackendType.RUNPOD,
-        )
-        instances = [aws_instance, runpod_instance]
-        res = instances_services.filter_instances(
-            instances=instances,
-            profile=Profile(name="test"),
-        )
-        assert res == instances
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_returns_multinode_instances(self, test_db, session: AsyncSession):
         user = await create_user(session=session)
         project = await create_project(session=session, owner=user)

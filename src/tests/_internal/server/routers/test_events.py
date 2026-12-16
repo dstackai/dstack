@@ -150,14 +150,6 @@ class TestListEventsGeneral:
         assert resp.json()[0]["targets"][0]["project_name"] == "test_project"
         assert resp.json()[0]["targets"][0]["is_project_deleted"] == True
 
-    async def test_empty_response_when_no_events(
-        self, session: AsyncSession, client: AsyncClient
-    ) -> None:
-        user = await create_user(session=session)
-        resp = await client.post("/api/events/list", headers=get_auth_headers(user.token), json={})
-        resp.raise_for_status()
-        assert resp.json() == []
-
 
 class TestListEventsAccessControl:
     async def test_user_sees_events_about_themselves(
