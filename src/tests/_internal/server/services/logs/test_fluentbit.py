@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from uuid import UUID
 
 import pytest
@@ -174,7 +174,6 @@ class TestFluentBitLogStorage:
 
     @pytest.mark.asyncio
     async def test_write_logs(self, test_db, project: ProjectModel, mock_forward_writer):
-        """Test writing logs to Fluent-bit."""
         with patch(
             "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
         ) as mock:
@@ -198,7 +197,29 @@ class TestFluentBitLogStorage:
                 ],
             )
 
-            assert mock_forward_writer.write.call_count == 2
+            stream_prefix = f"{project.name}/test-run/1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"
+            assert mock_forward_writer.write.call_args_list == [
+                call(
+                    tag=f"{stream_prefix}/runner",
+                    records=[
+                        {
+                            "message": "Runner log",
+                            "@timestamp": "2023-10-06T10:01:53.234000+00:00",
+                            "stream": f"{stream_prefix}/runner",
+                        }
+                    ],
+                ),
+                call(
+                    tag=f"{stream_prefix}/job",
+                    records=[
+                        {
+                            "message": "Job log",
+                            "@timestamp": "2023-10-06T10:01:53.235000+00:00",
+                            "stream": f"{stream_prefix}/job",
+                        }
+                    ],
+                ),
+            ]
 
     @pytest.mark.asyncio
     async def test_write_logs_empty_logs_not_written(
