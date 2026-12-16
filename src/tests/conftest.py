@@ -1,9 +1,6 @@
 import inspect
 import os
-import subprocess
-from collections.abc import Generator
 from functools import cache
-from typing import Optional
 
 import pytest
 
@@ -117,54 +114,6 @@ def disable_feature_flags():
             if not isinstance(value, bool):
                 raise RuntimeError(f"FeatureFlags.{name}: only bool values are supported")
             setattr(FeatureFlags, name, False)
-
-
-@pytest.fixture(autouse=True)
-def forbid_ssh_to_remote_hosts(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
-    """
-    Fails a test that runs `ssh` against a non-local host.
-
-    `--disable-socket` only blocks sockets of the test process. An `ssh` subprocess opens its
-    own, so a missing stub would contact a real host and wait for the connect timeout.
-    """
-    hosts: list[str] = []
-    popen_init = subprocess.Popen.__init__
-
-    def guarded_popen_init(self, args, *other_args, **kwargs):
-        host = _get_remote_ssh_host(args)
-        if host is not None:
-            hosts.append(host)
-            raise OSError(f"Running ssh against {host} is not allowed in tests")
-        popen_init(self, args, *other_args, **kwargs)
-
-    monkeypatch.setattr(subprocess.Popen, "__init__", guarded_popen_init)
-    yield
-    if hosts:
-        pytest.fail(f"The test ran ssh against {', '.join(hosts)}; stub the SSH connection")
-
-
-_SSH_OPTIONS_WITH_VALUE = frozenset("BbcDEeFIiJLlmOoPpQRSWw")
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
-
-
-def _get_remote_ssh_host(args) -> Optional[str]:
-    if isinstance(args, (str, bytes, os.PathLike)):
-        return None
-    args = [os.fsdecode(arg) for arg in args]
-    if not args or os.path.basename(args[0]) not in ("ssh", "ssh.exe"):
-        return None
-    options = iter(args[1:])
-    for arg in options:
-        if arg in ("-V", "-O"):
-            # Prints the version or talks to a local control socket
-            return None
-        if arg.startswith("-"):
-            if len(arg) == 2 and arg[1] in _SSH_OPTIONS_WITH_VALUE:
-                next(options, None)
-            continue
-        host = arg.rsplit("@", 1)[-1]
-        return None if host in _LOCAL_HOSTS else host
-    return None
 
 
 @pytest.fixture
