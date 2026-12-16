@@ -8,6 +8,8 @@ from rich.console import Console
 from rich.theme import Theme
 
 from dstack._internal.cli.utils.metrics import (
+    _job_window,
+    _time_axis,
     _time_label,
     format_memory,
     get_metrics_table,
@@ -15,6 +17,7 @@ from dstack._internal.cli.utils.metrics import (
 )
 from dstack._internal.cli.utils.sparkline import SPARKS
 from dstack._internal.core.models.metrics import JobMetrics, Metric
+from dstack._internal.utils.common import get_or_error
 
 GIB = 1024**3
 CAPACITY_GB = 80
@@ -192,6 +195,13 @@ class TestWindow:
     def test_a_sample_may_lag_a_few_intervals_and_still_read_as_live(self, age_seconds, live):
         moment = datetime.now(timezone.utc) - timedelta(seconds=age_seconds)
         assert (_time_label(moment) == "now") == live
+
+    @pytest.mark.parametrize("state,emphasised", [("running", True), ("terminated", False)])
+    def test_only_a_live_edge_is_emphasised(self, state: str, emphasised: bool):
+        job, metrics = make_run("saturated", state=state)
+        axis = _time_axis(60, *get_or_error(_job_window(metrics)))
+        styles = {str(span.style) for span in axis.spans}
+        assert ("bold grey58" in styles) == emphasised
 
 
 class TestJobs:

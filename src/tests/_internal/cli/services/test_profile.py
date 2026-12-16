@@ -8,10 +8,15 @@ from dstack._internal.cli.services.profile import (
     register_profile_args,
 )
 from dstack._internal.core.models.backends.base import BackendType
-from dstack._internal.core.models.profiles import Profile, ProfileRetry
+from dstack._internal.core.models.profiles import Profile, ProfileRetry, SpotPolicy
 
 
 class TestProfileArgs:
+    def test_empty(self):
+        profile = Profile(name="test")
+        modified, _ = apply_args(profile, [])
+        assert profile.model_dump() == modified.model_dump()
+
     def test_max_price(self):
         profile = Profile(name="test")
         modified, _ = apply_args(profile, ["--max-price", "0.5"])
@@ -36,6 +41,18 @@ class TestProfileArgs:
         with pytest.raises(SystemExit):
             apply_args(Profile(name="test"), ["-b", "quantum-cloud-9000"])
         assert "invalid BackendType value: 'quantum-cloud-9000'" in capsys.readouterr().err
+
+    def test_spot_policy_spot(self):
+        profile = Profile(name="test")
+        modified, _ = apply_args(profile, ["--spot"])
+        profile.spot_policy = SpotPolicy.SPOT
+        assert profile.model_dump() == modified.model_dump()
+
+    def test_spot_policy_on_demand(self):
+        profile = Profile(name="test")
+        modified, _ = apply_args(profile, ["--on-demand"])
+        profile.spot_policy = SpotPolicy.ONDEMAND
+        assert profile.model_dump() == modified.model_dump()
 
     def test_retry(self):
         profile = Profile(name="test", retry=None)

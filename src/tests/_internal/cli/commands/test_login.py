@@ -54,6 +54,19 @@ class TestLogin:
         assert _get_default_project_name(tmp_path) == "project2"
         assert "as default" not in _get_output(capsys)
 
+    def test_login_interactive_sets_selected_project_default(self, tmp_path: Path):
+        with patch(
+            "dstack._internal.cli.commands.login.select_default_project",
+            side_effect=lambda project_configs, default_project: project_configs[1],
+        ) as select_mock:
+            exit_code = _run_login(
+                tmp_path, project_names=["project1", "project2"], interactive=True
+            )
+
+        assert exit_code == 0
+        select_mock.assert_called_once()
+        assert _get_default_project_name(tmp_path) == "project2"
+
     def test_login_single_project_auto_default(self, capsys: CaptureFixture, tmp_path: Path):
         exit_code = _run_login(tmp_path, project_names=["project1"])
 

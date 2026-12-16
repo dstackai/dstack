@@ -27,7 +27,9 @@ from dstack._internal.cli.services.presets.create import (
     _build_constraints,
     _cleanup_runs,
     _create_preset,
+    _fresh_setup,
     _get_build_name,
+    _print_fleet_offers,
     _save_final_report_copy,
     _stop_active_session_runs,
     _stop_or_detach_agent_session,
@@ -54,7 +56,7 @@ from dstack._internal.cli.services.presets.workspace import (
     remove_agent_workspace,
 )
 from dstack._internal.core.errors import CLIError
-from dstack._internal.core.models.configurations import PresetConfiguration
+from dstack._internal.core.models.configurations import PresetAgentConfig, PresetConfiguration
 from dstack._internal.core.models.envs import EnvSentinel
 from dstack._internal.core.models.runs import Run, RunStatus
 from dstack._internal.utils.common import get_or_error
@@ -87,6 +89,74 @@ class _TestClaudePresetAgent(ClaudePresetAgent):
             effort=spec.effort,
             model=None,
         )
+
+
+class TestFreshSetup:
+    def test_the_agent_block_picks_the_agent_and_reaches_the_spec(self, tmp_path, monkeypatch):
+        seen: dict = {}
+
+        class _PresetAgent(_TestClaudePresetAgent):
+            provider = "codex"
+
+            def get_spec(self, config):
+                seen["config"] = config
+                return get_agent_spec()
+
+        def get_preset_agent(provider=None):
+            seen["provider"] = provider
+            return _PresetAgent()
+
+        monkeypatch.setattr(
+            "dstack._internal.cli.services.presets.create.get_preset_agent", get_preset_agent
+        )
+        configuration = PresetConfiguration.model_validate(
+            {
+                "name": "qwen-build",
+                "base": "Qwen/Qwen3.5-27B",
+                "agent": {"provider": "codex", "model": "gpt-6-astra", "effort": "xhigh"},
+            }
+        )
+
+        setup = _fresh_setup(
+            api=get_fake_api(project="main"),
+            configuration=configuration,
+            session=_agent_session(tmp_path),
+            build_name="qwen-build",
+            allowed_fleets=("gpu-fleet",),
+            user_prompt=None,
+            previous=(),
+        )
+
+        assert seen["provider"] == "codex"
+        assert seen["config"] == PresetAgentConfig(
+            provider="codex", model="gpt-6-astra", effort="xhigh"
+        )
+        assert setup.agent.provider == "codex"
+
+    def test_without_an_agent_block_the_environment_decides(self, tmp_path, monkeypatch):
+        seen: dict = {}
+
+        def get_preset_agent(provider=None):
+            seen["provider"] = provider
+            return _TestClaudePresetAgent()
+
+        monkeypatch.setattr(
+            "dstack._internal.cli.services.presets.create.get_preset_agent", get_preset_agent
+        )
+
+        _fresh_setup(
+            api=get_fake_api(project="main"),
+            configuration=PresetConfiguration.model_validate(
+                {"name": "qwen-build", "base": "Qwen/Qwen3.5-27B"}
+            ),
+            session=_agent_session(tmp_path),
+            build_name="qwen-build",
+            allowed_fleets=("gpu-fleet",),
+            user_prompt=None,
+            previous=(),
+        )
+
+        assert seen["provider"] is None
 
 
 def _session_dirs(tmp_path):
@@ -661,6 +731,21 @@ class _FakeRunAPIs:
         self.run.status = RunStatus.TERMINATED
 
 
+class TestFindingsInLogs:
+    def test_a_live_session_prints_the_log_alone(self, tmp_path, monkeypatch, capsys):
+        # Findings are written at the end, so there is nothing to append yet.
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        session = _agent_session(tmp_path)
+        print_preset_progress("provisioning", session=session)
+
+        print_session_log(session)
+
+        out = capsys.readouterr().out
+        assert "provisioning" in out
+        assert "Findings" not in out
+
+
 class TestFindings:
     def test_passes_through_to_constraints(self):
         configuration = PresetConfiguration.model_validate(
@@ -1099,6 +1184,25 @@ class TestInterruptAndResume:
         remove_agent_workspace(session)
 
 
+class TestFleetOffersPreview:
+    def test_no_offers_shows_the_shared_warning_without_failing(self, capsys):
+        plan = SimpleNamespace(
+            project_name="main",
+            user="admin",
+            job_plans=[SimpleNamespace(offers=[], total_offers=0, max_price=None)],
+        )
+        api = get_fake_api(
+            project="main",
+            client=SimpleNamespace(runs=SimpleNamespace(get_plan=lambda *a, **k: plan)),
+        )
+
+        _print_fleet_offers(api, ("arm-fleet",))
+
+        out = capsys.readouterr().out
+        assert "arm-fleet" in out
+        assert "No matching instance offers available" in out
+
+
 class TestSessionLog:
     def _session(self, tmp_path, preset_id: str, status: str, log: str) -> PresetSession:
         session_dir = tmp_path / preset_id
@@ -1142,6 +1246,11 @@ class TestSessionLog:
         out = capsys.readouterr().out
         assert "trial 1 done" in out
         assert "saved preset" in out
+
+    def test_print_session_log_notes_empty_log(self, tmp_path, capsys):
+        session = self._session(tmp_path, "empty000", "running", "")
+        print_session_log(session)
+        assert "No log output yet" in capsys.readouterr().out
 
 
 class TestFollowPreset:

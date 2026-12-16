@@ -62,6 +62,14 @@ def get_table_cells(table: Table) -> list[dict[str, str]]:
     return rows
 
 
+def get_table_cell_markup(table: Table, column_name: str, row_idx: int = 0) -> str:
+    """Returns the raw cell value, with rich markup intact."""
+    for col in table.columns:
+        if str(col.header) == column_name and row_idx < len(col._cells):
+            return str(col._cells[row_idx])
+    return ""
+
+
 def create_test_instance(
     instance_num: int = 0,
     backend: BackendType = BackendType.AWS,
@@ -409,6 +417,32 @@ class TestGetFleetsTable:
         assert cells[3]["SPOT"] == ""
         assert cells[3]["PRICE"] == ""
 
+    def test_instance_status_blocks_keep_actual_status_color(self):
+        idle_instance = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)
+        idle_instance.total_blocks = 4
+        idle_instance.busy_blocks = 0
+        busy_instance = create_test_instance(instance_num=1, status=InstanceStatus.BUSY)
+        busy_instance.total_blocks = 4
+        busy_instance.busy_blocks = 2
+
+        fleet = create_backend_fleet(name="test", instances=[idle_instance, busy_instance])
+
+        table = get_fleets_table([fleet], current_project="test-project", verbose=False)
+        cells = get_table_cells(table)
+
+        # The fraction is dimmed, the word keeps the color of the instance's actual status
+        assert cells[1]["STATUS"] == "0/4 busy"
+        assert (
+            get_table_cell_markup(table, "STATUS", 1)
+            == "[secondary]0/4[/] [bold sea_green3]busy[/]"
+        )
+
+        assert cells[2]["STATUS"] == "2/4 busy"
+        assert (
+            get_table_cell_markup(table, "STATUS", 2)
+            == "[secondary]2/4[/] [bold deep_sky_blue1]busy[/]"
+        )
+
     def test_instance_status_blocks(self):
         idle_instance = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)
         idle_instance.total_blocks = 4
@@ -441,6 +475,29 @@ class TestGetFleetsTable:
         assert cells[1]["STATUS"] == "idle (unreachable)"
         assert cells[2]["STATUS"] == "busy (warning)"
         assert cells[3]["STATUS"] == "busy (failure)"
+
+    def test_fleet_resources_dimmed_instance_resources_not(self):
+        instance = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)
+        fleet = create_backend_fleet(
+            name="test", gpu_count_min=1, gpu_count_max=2, max_price=2.0, instances=[instance]
+        )
+
+        table = get_fleets_table([fleet], current_project="test-project", verbose=False)
+
+        # The fleet row describes a requirement, so name, GPU and the price cap are dimmed
+        assert get_table_cell_markup(table, "NAME", 0) == "[secondary]test[/]"
+        assert get_table_cell_markup(table, "GPU", 0) == "[secondary]gpu:1..2[/]"
+        assert get_table_cell_markup(table, "PRICE", 0) == "[secondary]$0..2[/]"
+        # The instance shows what actually got provisioned and billed, so it stays bright
+        for column in ["NAME", "GPU", "PRICE"]:
+            assert "secondary" not in get_table_cell_markup(table, column, 1), column
+        # The backend and its region are both real values; only the parentheses are dimmed
+        assert (
+            get_table_cell_markup(table, "BACKEND", 1)
+            == "aws [secondary]([/]us-east-1[secondary])[/]"
+        )
+        # No row-level style dims the rest of the instance row
+        assert table.rows[1].style is None
 
     def test_fleets_sorted_by_created_at_desc(self):
         oldest = create_backend_fleet(name="oldest")

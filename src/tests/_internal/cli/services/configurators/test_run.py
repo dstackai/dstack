@@ -200,6 +200,44 @@ class TestApplyPlan:
 
         run.stop.assert_called_once_with(abort=True)
 
+    @pytest.mark.parametrize("verbose", [False, True])
+    def test_passes_verbose_to_runs_table(self, monkeypatch: pytest.MonkeyPatch, verbose: bool):
+        run = MagicMock(status=RunStatus.RUNNING)
+        # Detach at attach time to exit the attach loop
+        run.attach.side_effect = KeyboardInterrupt
+        api = MagicMock()
+        api.runs.apply_plan.return_value = run
+        for name in [
+            "print_run_plan",
+            "MultiItemStatus",
+            "_print_service_urls",
+            "_print_dev_environment_connection_info",
+        ]:
+            monkeypatch.setattr(run_configurator_module, name, MagicMock())
+        monkeypatch.setattr(run_configurator_module, "_get_apply_status", Mock(return_value=""))
+        monkeypatch.setattr(
+            run_configurator_module, "_get_apply_wait_renderables", Mock(return_value=[])
+        )
+        monkeypatch.setattr(
+            run_configurator_module, "_get_ready_wait_interval", Mock(return_value=0)
+        )
+        get_runs_table = Mock(return_value="")
+        monkeypatch.setattr(run_configurator_module, "get_runs_table", get_runs_table)
+        monkeypatch.setattr(
+            run_configurator_module, "_is_ready_to_attach", Mock(side_effect=[False, True])
+        )
+
+        TaskConfigurator(api_client=api).apply_plan(
+            run_plan=MagicMock(current_resource=None),
+            repo=Mock(),
+            command_args=argparse.Namespace(yes=True, detach=False, verbose=verbose),
+            configurator_args=argparse.Namespace(max_offers=None),
+            ssh_identity_file=None,
+        )
+
+        # The live table while waiting, then the final table
+        assert [c.kwargs["verbose"] for c in get_runs_table.call_args_list] == [verbose, verbose]
+
 
 class TestRenderRunSpecDiff:
     def test_diff(self):

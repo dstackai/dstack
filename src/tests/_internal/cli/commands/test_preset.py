@@ -229,6 +229,22 @@ class TestPresetLocalCommands:
         assert "ttft=[/]108" in "".join(output.split()) or "ttft=108" in "".join(output.split())
         assert "A6000:48GB:1" not in output
 
+    def test_verbose_list_adds_repo(self, tmp_path):
+        preset = get_preset()
+        PresetStore(tmp_path / ".dstack" / "presets").save(preset)
+
+        joined_verbose = "".join(
+            self._list_output(
+                tmp_path, ["preset", "list", "-v"], created_at=preset.created_at
+            ).split()
+        )
+
+        # Verbose adds only the repo row.
+        assert "repo=community/Qwen3.5-27B-GPTQ-Int4" in joined_verbose
+        assert "ctx=32K" in joined_verbose
+        assert "c=1" in joined_verbose
+        assert "hardware=" not in joined_verbose
+
     def test_deletes_preset_without_api_client(self, tmp_path):
         preset = get_preset()
         PresetStore(tmp_path / ".dstack" / "presets").save(preset)
@@ -621,6 +637,27 @@ env:
 
 
 class TestPresetRegistryCommands:
+    def test_push_passes_the_local_and_registry_refs_through(self, tmp_path):
+        with patch("dstack._internal.cli.commands.preset.push_preset_to_registry") as push:
+            exit_code = run_dstack_cli(
+                ["preset", "push", "8f3a12c4", "main/qwen"], home_dir=tmp_path
+            )
+
+        assert exit_code == 0
+        store, local_ref, registry_ref = push.call_args.args
+        assert isinstance(store, PresetStore)
+        assert local_ref == "8f3a12c4"
+        assert registry_ref == "main/qwen"
+
+    def test_pull_passes_the_registry_ref_through(self, tmp_path):
+        with patch("dstack._internal.cli.commands.preset.pull_preset_from_registry") as pull:
+            exit_code = run_dstack_cli(["preset", "pull", "main/qwen"], home_dir=tmp_path)
+
+        assert exit_code == 0
+        store, registry_ref = pull.call_args.args
+        assert isinstance(store, PresetStore)
+        assert registry_ref == "main/qwen"
+
     @pytest.mark.parametrize(
         "args",
         [

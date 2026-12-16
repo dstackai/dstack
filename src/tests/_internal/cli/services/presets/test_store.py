@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -12,6 +14,7 @@ from dstack._internal.core.errors import CLIError, ConfigurationError
 from dstack._internal.core.models.configurations import (
     PresetConfiguration,
     PresetModelBase,
+    ServiceConfiguration,
 )
 from dstack._internal.core.models.envs import EnvSentinel
 from dstack._internal.core.models.files import FilePathMapping
@@ -50,6 +53,29 @@ class TestPresetStore:
         assert store.list() == [preset]
         assert store.get(preset.id) == preset
         assert not list(path.parent.glob("*.tmp"))
+
+    def test_saves_replica_groups_in_the_groups_syntax(self, tmp_path: Path):
+        store = PresetStore(tmp_path / "presets")
+        preset = get_preset()
+        preset.service = ServiceConfiguration.model_validate(
+            {
+                "port": 8000,
+                "model": "meta-llama/Llama-3.2-3B-Instruct",
+                "groups": [
+                    {"replicas": 1, "commands": ["smg launch"]},
+                    {"replicas": 1, "commands": ["python -m sglang.launch_server"]},
+                ],
+            }
+        )
+
+        path = store.save(preset)
+
+        data = yaml.safe_load(path.read_text())
+        service = data["service"]
+        assert "groups" in service
+        assert service.get("replicas") is None
+        assert "replicas" in service["groups"][0]
+        assert "count" not in service["groups"][0]
 
     def test_loads_a_preset_written_by_0_21(self, tmp_path: Path):
         # A preset the released version wrote: the served repo under `model`,
@@ -172,6 +198,42 @@ class TestPresetStore:
 
         assert isinstance(loaded, VerifiedPreset)
         assert loaded == preset
+
+    def test_reports_one_arms_errors_for_an_unreadable_preset(self, tmp_path: Path):
+        # An untagged union reported both arms' errors, which buried the actual
+        # problem in a wall of text about the shape the file never claimed to be.
+        store = PresetStore(tmp_path / "presets")
+        preset = get_preset()
+        store.save(preset)
+        path = tmp_path / "presets" / preset.id / "preset.yml"
+        data = yaml.safe_load(path.read_text())
+        del data["result"]
+        path.write_text(yaml.safe_dump(data, sort_keys=False))
+
+        with pytest.raises(CLIError) as excinfo:
+            store.get(preset.id)
+
+        message = str(excinfo.value)
+        # Every reported error is located under the tag the file claims; the
+        # untagged union used to add the other arm's errors on top.
+        assert "1 validation error for" in message
+        assert "verified.result" in message
+        assert "published." not in message
+
+    def test_saving_same_id_overwrites_existing_preset(self, tmp_path: Path):
+        store = PresetStore(tmp_path / "presets")
+        preset = get_preset()
+        store.save(preset)
+
+        updated = preset.model_copy(
+            update={
+                "base": "Qwen/Another-Model",
+                "result": [preset.result[0].model_copy(update={"context_length": 16384})],
+            }
+        )
+        store.save(updated)
+
+        assert store.get(preset.id) == updated
 
     def test_ignores_directories_without_a_preset_file_but_keeps_them_deletable(
         self, tmp_path: Path
@@ -467,6 +529,44 @@ class TestPresetStore:
         assert env["TOKENIZERS_PARALLELISM"] == "false"
         assert env["MODEL_LABEL"] == "monkey"
         assert env["HF_TOKEN"] == EnvSentinel(key="HF_TOKEN")
+
+
+class TestParsePresetConfiguration:
+    @pytest.mark.parametrize("key", ["base", "repo"])
+    def test_accepts_nested_model_without_name(self, key: str):
+        # The nested form is what stored presets use; user files may use it too.
+        stream = StringIO(f"type: preset\nmodel:\n  {key}: Qwen/Qwen3.5-27B\n")
+
+        configuration = store_module.parse_preset_configuration(stream)
+
+        assert getattr(configuration.model, key) == "Qwen/Qwen3.5-27B"
+
+    def test_accepts_nested_model_with_name(self):
+        stream = StringIO(
+            "type: preset\nmodel:\n  repo: community/Qwen3.5-27B-GPTQ-Int4\n  name: Qwen/Qwen3.5-27B\n"
+        )
+
+        configuration = store_module.parse_preset_configuration(stream)
+
+        assert configuration.model.api_model_name == "Qwen/Qwen3.5-27B"
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "base: Qwen/Qwen3.5-27B\n",
+            "repo: Qwen/Qwen3.5-27B\n",
+            "model: Qwen/Qwen3.5-27B\n",
+            "model:\n  repo: community/Qwen3.5-27B-GPTQ-Int4\n  name: Qwen/Qwen3.5-27B\n",
+        ],
+    )
+    def test_does_not_warn_on_preferred_syntax(self, body: str):
+        stream = StringIO(f"type: preset\n{body}")
+
+        with patch.object(store_module, "warn") as warn:
+            configuration = store_module.parse_preset_configuration(stream)
+
+        warn.assert_not_called()
+        assert configuration.model is not None
 
 
 class TestResolvePresetPrompt:
