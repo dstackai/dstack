@@ -992,6 +992,7 @@ class TestFleetWorker:
         fleet = await create_fleet(
             session=session,
             project=project,
+            status=FleetStatus.TERMINATING,
         )
         user = await create_user(session=session, global_role=GlobalRole.USER)
         await add_project_member(
@@ -1026,6 +1027,7 @@ class TestFleetWorker:
         fleet = await create_fleet(
             session=session,
             project=project,
+            status=FleetStatus.TERMINATING,
         )
         user = await create_user(session=session, global_role=GlobalRole.USER)
         await add_project_member(
