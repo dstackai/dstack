@@ -487,6 +487,37 @@ class TestVolumeWorkerDeleted:
         assert len(events) == 1
         assert events[0].message == "Volume deleted"
 
+    async def test_marks_volume_deleted_if_backend_not_available(
+        self, test_db, session: AsyncSession, worker: VolumeWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            volume_provisioning_data=get_volume_provisioning_data(backend=BackendType.AWS),
+        )
+        volume.lock_token = uuid.uuid4()
+        volume.lock_expires_at = datetime(2025, 1, 2, 3, 4, tzinfo=timezone.utc)
+        volume.to_be_deleted = True
+        await session.commit()
+
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(None),
+        ) as get_backend_mock:
+            await worker.process(_volume_to_pipeline_item(volume))
+            get_backend_mock.assert_called_once()
+
+        await session.refresh(volume)
+        assert volume.deleted is True
+        assert volume.deleted_at is not None
+        events = await list_events(session)
+        assert len(events) == 1
+        assert events[0].message == "Volume deleted"
+
     async def test_marks_volume_deleted_if_backend_delete_errors(
         self, test_db, session: AsyncSession, worker: VolumeWorker
     ):
