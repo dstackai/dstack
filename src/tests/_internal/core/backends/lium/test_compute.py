@@ -698,6 +698,18 @@ class TestBootstrapRunner:
 
 
 class TestVolumeLifecycle:
+    def test_create_unbounded_volume(self, compute):
+        compute.api_client.create_volume.return_value = {"id": "volume-id"}
+        with patch(f"{COMPUTE_MODULE}.generate_unique_volume_name", return_value="unique-name"):
+            data = compute.create_volume(Mock())
+
+        compute.api_client.create_volume.assert_called_once_with("unique-name")
+        assert data.volume_id == "volume-id"
+        assert data.size_gb is None
+        assert data.price is None
+        assert not data.attachable
+        assert not data.detachable
+
     def test_recovers_lost_create_response_by_unique_name(self, compute):
         compute.api_client.create_volume.side_effect = LiumAPIError("timed out")
         compute.api_client.get_volumes.return_value = [
@@ -710,12 +722,25 @@ class TestVolumeLifecycle:
         assert data.volume_id == "volume-id"
         assert compute.api_client.create_volume.call_count == 1
 
+    def test_register_existing_volume(self, compute):
+        volume = SimpleNamespace(configuration=LiumVolumeConfiguration(volume_id="existing"))
+        compute.api_client.get_volume.return_value = {"id": "existing"}
+
+        data = compute.register_volume(volume)
+
+        assert data.volume_id == "existing"
+        compute.api_client.create_volume.assert_not_called()
+
     def test_register_missing_volume(self, compute):
         compute.api_client.get_volume.return_value = None
         with pytest.raises(ComputeError, match="not found"):
             compute.register_volume(
                 SimpleNamespace(configuration=LiumVolumeConfiguration(volume_id="missing"))
             )
+
+    def test_delete_volume(self, compute):
+        compute.delete_volume(SimpleNamespace(volume_id="volume-id"))
+        compute.api_client.delete_volume.assert_called_once_with("volume-id")
 
     def test_delete_volume_without_volume_id_is_noop(self, compute):
         compute.delete_volume(SimpleNamespace(volume_id=None))

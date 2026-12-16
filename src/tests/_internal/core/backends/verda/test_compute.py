@@ -75,6 +75,19 @@ def _assert_terminate_call(action_mock: MagicMock):
 
 
 class TestCreateSSHKey:
+    def test_creates_ssh_key(self):
+        client = MagicMock()
+        client.ssh_keys.create.return_value = SimpleNamespace(id="new-ssh-key-id")
+
+        key_id = _create_ssh_key(
+            client=client,
+            name="dstack-test-key",
+            public_key="ssh-rsa test",
+        )
+
+        assert key_id == "new-ssh-key-id"
+        client.ssh_keys.create.assert_called_once_with("dstack-test-key", "ssh-rsa test")
+
     def test_raises_backend_error_on_api_exception(self):
         client = MagicMock()
         client.ssh_keys.create.side_effect = APIException("invalid_request", "Boom")
@@ -88,6 +101,22 @@ class TestCreateSSHKey:
 
 
 class TestCreateStartupScript:
+    def test_creates_startup_script(self):
+        client = MagicMock()
+        client.startup_scripts.create.return_value = SimpleNamespace(id="new-script-id")
+
+        script_id = _create_startup_script(
+            client=client,
+            name="dstack-test-script.sh",
+            script="echo bye",
+        )
+
+        assert script_id == "new-script-id"
+        client.startup_scripts.create.assert_called_once_with(
+            "dstack-test-script.sh",
+            "echo bye",
+        )
+
     def test_raises_backend_error_on_api_exception(self):
         client = MagicMock()
         client.startup_scripts.create.side_effect = APIException("invalid_request", "Boom")

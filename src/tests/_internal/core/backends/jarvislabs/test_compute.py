@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 
 from dstack._internal.core.backends.jarvislabs.compute import (
+    CONFIGURABLE_DISK_SIZE,
     JarvisLabsCompute,
     JarvisLabsInstanceBackendData,
     _get_disk_size_gb,
@@ -17,6 +18,7 @@ from dstack._internal.core.models.instances import (
     Gpu,
     InstanceAvailability,
     InstanceConfiguration,
+    InstanceOffer,
     InstanceOfferWithAvailability,
     InstanceType,
     Resources,
@@ -92,6 +94,16 @@ def _cpu_offer(*, disk_size_mib: int = 10 * 1024) -> InstanceOfferWithAvailabili
     )
 
 
+def _cpu_catalog_offer(*, disk_size_mib: int = 10 * 1024) -> InstanceOffer:
+    offer = _cpu_offer(disk_size_mib=disk_size_mib)
+    return InstanceOffer(
+        backend=offer.backend,
+        instance=offer.instance,
+        region=offer.region,
+        price=offer.price,
+    )
+
+
 def test_get_jarvislabs_gpu_type_uses_backend_data_or_gpu_name():
     assert (
         _get_jarvislabs_gpu_type(_gpu_offer(backend_data={"gpu_type": "A100-80GB"})) == "A100-80GB"
@@ -113,6 +125,25 @@ def test_get_jarvislabs_gpu_type_uses_backend_data_or_gpu_name():
 def test_get_disk_size_gb_clamps_to_jarvislabs_vm_minimum():
     assert _get_disk_size_gb(_cpu_offer(disk_size_mib=10 * 1024)) == 100
     assert _get_disk_size_gb(_gpu_offer(disk_size_mib=250 * 1024)) == 250
+
+
+def test_get_all_offers_uses_configurable_disk_size():
+    compute, _ = _compute_with_mocked_api_client()
+
+    with patch(
+        "dstack._internal.core.backends.jarvislabs.compute.get_catalog_offers",
+        return_value=[_cpu_catalog_offer()],
+    ) as m:
+        offers = compute.get_all_offers_with_availability(False)
+
+    assert len(offers) == 1
+    assert offers[0].availability == InstanceAvailability.AVAILABLE
+    m.assert_called_once_with(
+        backend=BackendType.JARVISLABS,
+        locations=["india-noida-01"],
+        catalog=compute._catalog,
+        configurable_disk_size=CONFIGURABLE_DISK_SIZE,
+    )
 
 
 def test_get_offers_reuses_all_offers_cache_and_modifies_disk_size():
@@ -279,6 +310,18 @@ def test_get_ssh_username_parses_jarvislabs_ssh_command():
     )
     assert _get_ssh_username({"ssh_str": "ssh -p 22 root@203.0.113.10"}) == "root"
     assert _get_ssh_username({}) == "ubuntu"
+
+
+def test_terminate_instance_delegates_to_api_client_without_backend_data():
+    compute, api_client = _compute_with_mocked_api_client()
+
+    compute.terminate_instance("123", "india-noida-01")
+
+    api_client.destroy_instance.assert_called_once_with(
+        machine_id="123",
+        region="india-noida-01",
+    )
+    api_client.delete_ssh_key.assert_not_called()
 
 
 def test_terminate_instance_deletes_created_ssh_keys():

@@ -5,6 +5,20 @@ from dstack._internal.core.backends.lium.api_client import API_URL, LiumAPIClien
 
 
 class TestLiumAPIClient:
+    def test_identity_uses_api_key_and_timeout(self, http_mock):
+        http_mock.get(f"{API_URL}/users/me", json={"id": "user-id"})
+
+        assert LiumAPIClient("test-key").get_user() == {"id": "user-id"}
+
+        assert http_mock.last_request.headers["X-API-Key"] == "test-key"
+        assert http_mock.last_request.timeout["read"] == 30
+
+    def test_version_reports_provider_features(self, http_mock):
+        version = {"features": ["rent_idempotency"]}
+        http_mock.get(f"{API_URL}/version", json=version)
+
+        assert LiumAPIClient("test-key").get_version() == version
+
     def test_identity_uses_api_key(self, http_mock):
         http_mock.get(f"{API_URL}/users/me", json={"id": "user-id"})
 

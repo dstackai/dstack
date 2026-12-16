@@ -315,3 +315,11 @@ def test_update_provisioning_data_raises_for_failed_server():
 
     with pytest.raises(ProvisioningError, match="entered status 'fail'"):
         compute.update_provisioning_data(_provisioning_data(action_id=None), "public", "private")
+
+
+def test_terminate_instance_delegates_to_idempotent_api():
+    compute, api_client = _compute_with_mocked_api_client()
+
+    compute.terminate_instance("ec-test", "it-fr2")
+
+    api_client.delete_server.assert_called_once_with("ec-test")

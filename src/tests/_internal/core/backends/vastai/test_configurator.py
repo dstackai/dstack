@@ -8,6 +8,12 @@ from dstack._internal.core.errors import BackendInvalidCredentialsError
 
 
 class TestVastAIConfigurator:
+    def test_allow_community_cloud_default(self):
+        config = VastAIBackendConfigWithCreds(creds=VastAICreds(api_key="valid"))
+        backend = VastAIConfigurator().create_backend(project_name="main", config=config)
+        loaded_config = VastAIConfigurator()._get_config(backend)
+        assert loaded_config.allow_community_cloud is True
+
     def test_community_cloud_disabled_is_preserved(self):
         config = VastAIBackendConfigWithCreds(
             creds=VastAICreds(api_key="valid"), community_cloud=False

@@ -366,6 +366,15 @@ class TestOfferMatcher:
         assert matches(make_offer(gpu_count=1, gpu_name="H100"), requirements)
         assert not matches(make_offer(gpu_count=1, gpu_name="T4"), requirements)
 
+    @pytest.mark.parametrize(
+        ("offer_name", "required_name"),
+        [("A100", "a100"), ("a100", "A100")],
+    )
+    def test_gpu_name_match_is_case_insensitive(self, offer_name: str, required_name: str):
+        offer = make_offer(gpu_count=1, gpu_name=offer_name)
+
+        assert matches(offer, make_requirements({"gpu": required_name}))
+
     def test_empty_gpu_name_list_matches_no_gpu_offers(self):
         requirements = make_requirements({"gpu": {"name": [], "count": "0.."}})
 

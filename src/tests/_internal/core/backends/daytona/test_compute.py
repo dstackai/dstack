@@ -462,6 +462,15 @@ class TestVolumes:
         assert "volume-id" in caplog.text
         assert "Delete it manually in Daytona" in caplog.text
 
+    def test_registers_an_existing_volume_without_modifying_it(self, compute):
+        volume = SimpleNamespace(configuration=DaytonaVolumeConfiguration(volume_id="external-id"))
+        data = compute.register_volume(volume)
+
+        assert data.volume_id == "external-id"
+        compute.api_client.get_volume.assert_called_once_with("external-id")
+        compute.api_client.create_volume.assert_not_called()
+        compute.api_client.delete_volume.assert_not_called()
+
     @pytest.mark.parametrize("state", [None, {"state": "deleted"}, {"state": "error"}])
     def test_rejects_unusable_external_volume_without_deleting_it(self, compute, state):
         compute.api_client.get_volume.return_value = state

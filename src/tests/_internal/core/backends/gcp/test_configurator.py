@@ -28,6 +28,22 @@ class TestGCPConfigurator:
             authenticate_mock.return_value = Mock(), Mock()
             GCPConfigurator().validate_config(config, default_creds_enabled=True)
 
+    def test_validate_config_valid_subnetworks(self):
+        config = GCPBackendConfigWithCreds(
+            creds=GCPServiceAccountCreds(data="valid", filename="-"),
+            project_id="valid-project",
+            regions=["us-west1", "europe-west4"],
+            vpc_name="my-vpc",
+            subnetworks={"us-west1": "my-subnet"},
+        )
+        with (
+            patch("dstack._internal.core.backends.gcp.auth.authenticate") as authenticate_mock,
+            patch("dstack._internal.core.backends.gcp.resources.check_vpc") as check_vpc_mock,
+        ):
+            authenticate_mock.return_value = Mock(), Mock()
+            GCPConfigurator().validate_config(config, default_creds_enabled=True)
+        assert check_vpc_mock.call_args.kwargs["subnetworks"] == {"us-west1": "my-subnet"}
+
     def test_validate_config_subnetworks_without_vpc_name(self):
         config = GCPBackendConfigWithCreds(
             creds=GCPServiceAccountCreds(data="valid", filename="-"),
