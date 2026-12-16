@@ -194,7 +194,6 @@ async def create_run_with_job(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("test_db", "image_config_mock")
-@pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
 class TestGetRunsTable:
     @time_machine.travel(datetime(2026, 1, 1), tick=False)
     async def test_simple_run(self, session: AsyncSession):

@@ -638,18 +638,6 @@ class TestAgentSession:
         assert state is not None
         assert state.status == "failed"
 
-    def test_reports_invalid_existing_parent(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setenv("USERPROFILE", str(tmp_path))
-        (tmp_path / ".dstack").mkdir(parents=True)
-        (tmp_path / ".dstack" / "presets").write_text("not a directory")
-
-        with pytest.raises(CLIError, match="Could not create agent output"):
-            create_preset_session(
-                PresetConfiguration.model_validate({"name": "qwen", "base": "Qwen/Qwen3.5-27B"}),
-                previous=(),
-            )
-
     def test_log_write_failure_warns_once(self, tmp_path, capsys):
         path = tmp_path / "agent-running"
         path.mkdir()

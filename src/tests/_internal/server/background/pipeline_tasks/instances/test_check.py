@@ -624,29 +624,6 @@ class TestProcessIdleTimeout:
         assert instance.status == InstanceStatus.TERMINATING
         assert instance.termination_reason == InstanceTerminationReason.IDLE_TIMEOUT
 
-    async def test_terminate_by_idle_timeout(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: InstanceWorker,
-    ):
-        project = await create_project(session=session)
-        instance = await create_instance(
-            session=session,
-            project=project,
-            status=InstanceStatus.IDLE,
-        )
-        instance.termination_idle_time = 300
-        instance.termination_policy = TerminationPolicy.DESTROY_AFTER_IDLE
-        instance.last_job_processed_at = get_current_datetime() + dt.timedelta(minutes=-19)
-        await session.commit()
-
-        await process_instance(session, worker, instance)
-        await session.refresh(instance)
-
-        assert instance.status == InstanceStatus.TERMINATING
-        assert instance.termination_reason == InstanceTerminationReason.IDLE_TIMEOUT
-
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)

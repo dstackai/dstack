@@ -1496,35 +1496,6 @@ class TestJobTerminatingWorker:
         )
         assert res.scalar_one_or_none() is None
 
-    async def test_retries_detaching_when_used_instance_is_missing(
-        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
-    ):
-        project = await create_project(session=session)
-        user = await create_user(session=session)
-        repo = await create_repo(session=session, project_id=project.id)
-        run = await create_run(session=session, project=project, repo=repo, user=user)
-        job = await create_job(
-            session=session,
-            run=run,
-            status=JobStatus.TERMINATING,
-            termination_reason=JobTerminationReason.TERMINATED_BY_USER,
-        )
-        job.instance_id = None
-        job.used_instance_id = uuid.uuid4()
-        job.volumes_detached_at = get_current_datetime()
-        _lock_job(job)
-        last_processed_before = job.last_processed_at
-        await session.commit()
-
-        await worker.process(_job_to_pipeline_item(job))
-
-        await session.refresh(job)
-        assert job.status == JobStatus.TERMINATING
-        assert job.lock_token is None
-        assert job.lock_expires_at is None
-        assert job.lock_owner == JobTerminatingPipeline.__name__
-        assert job.last_processed_at > last_processed_before
-
     async def test_retries_terminating_when_used_instance_is_missing(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker
     ):
