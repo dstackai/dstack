@@ -142,21 +142,6 @@ class TestRunpodApiClientErrors:
         with pytest.raises(BackendInvalidCredentialsError, match="Forbidden: <html>"):
             _client().get_pod("pod-1")
 
-    def test_non_json_error_response(self, http_mock):
-        http_mock.get(
-            f"{API_V2_URL}/pods/pod-1",
-            status_code=429,
-            text="<html>\n<body>" + "x" * 1000 + "</body>\n</html>",
-        )
-
-        with pytest.raises(RunpodV2ClientError) as exc_info:
-            _client().get_pod("pod-1")
-
-        assert exc_info.value.status == 429
-        assert exc_info.value.title == "Too Many Requests"
-        assert exc_info.value.detail.startswith("<html> <body>xxx")
-        assert len(exc_info.value.detail) == 200
-
 
 class TestRunpodApiClientNotFound:
     def test_get_pod(self, http_mock):

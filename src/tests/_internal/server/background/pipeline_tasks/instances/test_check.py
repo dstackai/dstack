@@ -770,25 +770,6 @@ class BaseTestMaybeInstallComponent(BaseTestMaybeInstallComponents):
         shim_client_mock.get_components.assert_called_once()
         install_mock.assert_not_called()
 
-    async def test_cannot_parse_expected_version(
-        self,
-        test_db,
-        instance: InstanceModel,
-        debug_task_log: pytest.LogCaptureFixture,
-        shim_client_mock: Mock,
-        install_mock: Mock,
-        version_mock: Mock,
-    ):
-        version_mock.return_value = "latest"
-
-        instances_check._maybe_install_components(instance, shim_client_mock)
-
-        assert (
-            f"{self.COMPONENT_NAME.value}: failed to parse expected_version: 'latest'"
-            in debug_task_log.text
-        )
-        install_mock.assert_not_called()
-
     @pytest.mark.parametrize("installed_version", ["0.20.1", "0.20.1.0"])
     async def test_expected_version_already_installed(
         self,

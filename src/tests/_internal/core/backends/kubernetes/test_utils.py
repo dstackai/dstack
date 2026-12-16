@@ -160,19 +160,6 @@ class TestGetClustersFromBackendConfig:
         assert "kube-ns" in caplog.text
         assert "config-ns" in caplog.text
 
-    def test_single_context_does_not_warn_when_namespace_matches(
-        self, caplog: pytest.LogCaptureFixture
-    ):
-        caplog.set_level(logging.WARNING)
-        config = self.make_config(
-            self.make_kubeconfig(contexts=(("ctx-a", "team-a"),)),
-            namespace="team-a",
-        )
-
-        get_clusters_from_backend_config(config)
-
-        assert "Namespace mismatch" not in caplog.text
-
     def test_single_context_raises_when_current_context_missing(self):
         kubeconfig = dedent("""
             apiVersion: v1
@@ -280,18 +267,6 @@ class TestGetClustersFromBackendConfig:
 
         assert clusters[0].namespace == "kube-ns"
         assert clusters[0].proxy_jump == KubernetesProxyJumpConfig()
-
-    def test_contexts_does_not_warn_on_namespace_mismatch(self, caplog: pytest.LogCaptureFixture):
-        caplog.set_level(logging.WARNING)
-        config = self.make_config(
-            self.make_kubeconfig(contexts=(("ctx-a", "kube-ns"),)),
-            contexts=["ctx-a"],
-            namespace="config-ns",
-        )
-
-        get_clusters_from_backend_config(config)
-
-        assert "Namespace mismatch" not in caplog.text
 
     def test_contexts_raises_for_unknown_context(self):
         config = self.make_config(

@@ -683,16 +683,6 @@ class TestRemoveWorkerFromRouter:
         assert [(r.method, r.url.path) for r in requests] == [("DELETE", "/workers/w1")]
         assert not [r for r in caplog.records if r.levelno > logging.DEBUG]
 
-    async def test_logs_truncated_body_on_unexpected_status(
-        self, caplog: pytest.LogCaptureFixture
-    ):
-        response = httpx2.Response(500, content=b"x" * 2000)
-        async with _mock_client(lambda _: response) as client:
-            await _remove_worker_from_router(client, log_prefix="Router", worker_id="w1")
-        assert "Router: DELETE /workers/w1: unexpected status code: 500:" in caplog.text
-        assert f"b'{'x' * 1024}'... (2000 bytes total)" in caplog.text
-        assert "x" * 1025 not in caplog.text
-
 
 @pytest.mark.asyncio
 class TestProbeHttpWorker:

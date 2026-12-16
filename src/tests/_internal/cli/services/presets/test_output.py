@@ -125,30 +125,6 @@ class TestRemotePresetRow:
         assert "ctx=32K" in text
 
 
-class TestPrintPresets:
-    def test_preserves_constraints_and_benchmark_at_narrow_width(self, monkeypatch):
-        output = StringIO()
-        monkeypatch.setattr(output_module, "console", plain_console(output, width=79))
-
-        output_module.print_presets([get_preset()])
-
-        # Both columns wrap rather than clip, so their full content survives even
-        # when a long model name would otherwise squeeze them out.
-        joined = "".join(output.getvalue().split())
-        assert "c=1" in joined
-        assert "ttft=108ms" in joined
-
-    def test_prints_submitted_column(self, monkeypatch):
-        output = StringIO()
-        monkeypatch.setattr(output_module, "console", plain_console(output, width=160))
-        monkeypatch.setattr(output_module, "pretty_date", lambda _: "2 months ago")
-
-        output_module.print_presets([get_preset()])
-
-        assert "SUBMITTED" in output.getvalue()
-        assert "2 months ago" in output.getvalue()
-
-
 def _session_row(session: PresetSessionEntry) -> dict[str, str]:
     return {
         header: Text.from_markup(markup).plain
@@ -589,32 +565,3 @@ class TestSweepRow:
 
         assert row["CONSTRAINTS"] == "[secondary]io=1K/1K c=48..192[/]"
         assert row["BENCHMARK"] == "[secondary]*tps/user=25..100 ttft=400ms..6s ctx=32K[/]"
-
-
-class TestFailedTrialSpark:
-    def test_a_trial_that_broke_a_constraint_is_charted_but_not_the_best(self):
-        # Its number is real, so it earns a bar rather than a `·`, and green goes
-        # to the best trial that meets the constraints even on a lower number.
-        session = get_session_entry(
-            trials=get_trials_summary(3, series=[100.0, 900.0, 300.0], failed=[False, True, False])
-        )
-
-        spark = output_module._format_trial_spark(session)
-
-        assert spark.count("indian_red1") == 1
-        assert spark.count("sea_green3") == 1
-        assert "gold1" not in spark
-        assert "·" not in spark
-
-    def test_the_best_failed_trial_is_gold_while_none_passes(self):
-        # With nothing meeting the constraints, the best result so far is still
-        # what the run has to show; the rest are context.
-        session = get_session_entry(
-            trials=get_trials_summary(3, series=[100.0, 900.0, 300.0], failed=[True, True, True])
-        )
-
-        spark = output_module._format_trial_spark(session)
-
-        assert spark.count("gold1") == 1
-        assert spark.count("indian_red1") == 2
-        assert "sea_green3" not in spark

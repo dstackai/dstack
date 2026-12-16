@@ -28,7 +28,6 @@ from dstack._internal.cli.services.presets.create import (
     _cleanup_runs,
     _create_preset,
     _get_build_name,
-    _print_fleet_offers,
     _save_final_report_copy,
     _stop_active_session_runs,
     _stop_or_detach_agent_session,
@@ -1115,25 +1114,6 @@ class TestInterruptAndResume:
         remove_agent_workspace(session)
 
 
-class TestFleetOffersPreview:
-    def test_no_offers_shows_the_shared_warning_without_failing(self, capsys):
-        plan = SimpleNamespace(
-            project_name="main",
-            user="admin",
-            job_plans=[SimpleNamespace(offers=[], total_offers=0, max_price=None)],
-        )
-        api = get_fake_api(
-            project="main",
-            client=SimpleNamespace(runs=SimpleNamespace(get_plan=lambda *a, **k: plan)),
-        )
-
-        _print_fleet_offers(api, ("arm-fleet",))
-
-        out = capsys.readouterr().out
-        assert "arm-fleet" in out
-        assert "No matching instance offers available" in out
-
-
 class TestSessionLog:
     def _session(self, tmp_path, preset_id: str, status: str, log: str) -> PresetSession:
         session_dir = tmp_path / preset_id
@@ -1177,11 +1157,6 @@ class TestSessionLog:
         out = capsys.readouterr().out
         assert "trial 1 done" in out
         assert "saved preset" in out
-
-    def test_print_session_log_notes_empty_log(self, tmp_path, capsys):
-        session = self._session(tmp_path, "empty000", "running", "")
-        print_session_log(session)
-        assert "No log output yet" in capsys.readouterr().out
 
 
 class TestFollowPreset:

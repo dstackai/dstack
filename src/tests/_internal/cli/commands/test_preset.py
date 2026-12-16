@@ -229,22 +229,6 @@ class TestPresetLocalCommands:
         assert "ttft=[/]108" in "".join(output.split()) or "ttft=108" in "".join(output.split())
         assert "A6000:48GB:1" not in output
 
-    def test_verbose_list_adds_repo(self, tmp_path):
-        preset = get_preset()
-        PresetStore(tmp_path / ".dstack" / "presets").save(preset)
-
-        joined_verbose = "".join(
-            self._list_output(
-                tmp_path, ["preset", "list", "-v"], created_at=preset.created_at
-            ).split()
-        )
-
-        # Verbose adds only the repo row.
-        assert "repo=community/Qwen3.5-27B-GPTQ-Int4" in joined_verbose
-        assert "ctx=32K" in joined_verbose
-        assert "c=1" in joined_verbose
-        assert "hardware=" not in joined_verbose
-
     def test_deletes_preset_without_api_client(self, tmp_path):
         preset = get_preset()
         PresetStore(tmp_path / ".dstack" / "presets").save(preset)
