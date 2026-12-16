@@ -585,10 +585,9 @@ verifying the service, use its `service.url` reported by
 `dstack run get --json`, along with
 `DSTACK_TOKEN` as the bearer token. If `service.url` is a relative path,
 prepend `DSTACK_SERVER_URL` to build the absolute URL.
-Also check that the service reports cached tokens: send the same prompt of at
-least 1,000 tokens twice and confirm that
-`usage.prompt_tokens_details.cached_tokens` of the second response is greater
-than 0. If it is missing or 0, fix the service and verify it again.
+Also verify that the service reports cached tokens in
+`usage.prompt_tokens_details.cached_tokens` when a request reuses a cached
+prompt.
 
 Only then run the final benchmark (see `## Benchmark`). Unlike the
 verification above, do not run it through `service.url`: run it via SSH inside
