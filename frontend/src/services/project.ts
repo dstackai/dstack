@@ -212,6 +212,7 @@ export const projectApi = createApi({
                 is_public?: boolean;
                 templates_repo?: string | null;
                 reset_templates_repo?: boolean;
+                owner?: string;
             }
         >({
             query: ({ project_name, ...body }) => ({

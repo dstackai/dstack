@@ -245,8 +245,12 @@ async def update_project(
     is_public: Optional[bool] = None,
     templates_repo: Optional[str] = None,
     reset_templates_repo: bool = False,
+    owner: Optional[str] = None,
 ):
     updated_fields = []
+    if owner is not None and owner != project.owner.name:
+        await _update_project_owner(session=session, user=user, project=project, username=owner)
+        updated_fields.append(f"owner={owner}")
     if is_public is not None and is_public != project.is_public:
         project.is_public = is_public
         updated_fields.append(f"is_public={is_public}")
@@ -803,6 +807,37 @@ def register_create_project_hook(
     func: Callable[[AsyncSession, ProjectModel, Optional[ProjectHookConfig]], Awaitable[None]],
 ):
     _CREATE_PROJECT_HOOKS.append(func)
+
+
+_UPDATE_PROJECT_OWNER_HOOKS: list[
+    Callable[[AsyncSession, ProjectModel, UserModel], Awaitable[None]]
+] = []
+
+
+def register_update_project_owner_hook(
+    func: Callable[[AsyncSession, ProjectModel, UserModel], Awaitable[None]],
+):
+    """
+    Registers a hook called with the project and the new owner before the project owner
+    is changed. The hook rejects the change by raising `ServerClientError`.
+    """
+    _UPDATE_PROJECT_OWNER_HOOKS.append(func)
+
+
+async def _update_project_owner(
+    session: AsyncSession, user: UserModel, project: ProjectModel, username: str
+):
+    if user.global_role != GlobalRole.ADMIN:
+        raise ForbiddenError("Access denied: only global admins can change the project owner")
+    new_owner = None
+    for member in project.members:
+        if member.user.name == username and member.project_role == ProjectRole.ADMIN:
+            new_owner = member.user
+    if new_owner is None:
+        raise ServerClientError(f"User is not an admin of this project: {username}")
+    for hook in _UPDATE_PROJECT_OWNER_HOOKS:
+        await hook(session, project, new_owner)
+    project.owner = new_owner
 
 
 async def _check_projects_quota(session: AsyncSession, user: UserModel):
