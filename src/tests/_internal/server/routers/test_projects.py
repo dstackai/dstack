@@ -2397,7 +2397,7 @@ class TestUpdateProjectOwner:
 
         assert response.status_code == 400
         assert response.json()["detail"][0]["msg"] == "Rejected by hook"
-        assert hook.await_args.args[1].id == project.id
-        assert hook.await_args.args[2].id == new_owner.id
+        assert hook.call_args.args[1].id == project.id
+        assert hook.call_args.args[2].id == new_owner.id
         await session.refresh(project)
         assert project.owner_id == owner.id
