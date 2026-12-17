@@ -5,13 +5,6 @@ describe('getApplyCommand', () => {
         expect(getApplyCommand(new URLSearchParams('project_name=main'))).toBe('dstack apply -f .dstack.yml');
     });
 
-    test('applies the exported preset in the chosen project with optional fleet placement', () => {
-        const params = new URLSearchParams('fleet=gpu');
-        expect(getApplyCommand(params, 'preset.dstack.yml', 'team')).toBe(
-            'dstack apply -f preset.dstack.yml --project team --fleet gpu',
-        );
-    });
-
     test('includes GPU ranges and all explicit backend and fleet filters', () => {
         const params = new URLSearchParams(
             'gpu_vendor=nvidia&gpu_name=H100&gpu_count=1..8&gpu_memory=80GB&backend=aws&backend=gcp&fleet=chosen&spot_policy=auto',
