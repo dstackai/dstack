@@ -151,7 +151,8 @@ def get_replica_traffic(run_model: RunModel, jobs: list[JobModel]) -> ReplicaTra
     if not job.ready or job.status != JobStatus.RUNNING:
         return ReplicaTraffic.NONE
     if not job.registered:
-        # served by the service's router replica
+        # served by the service's router replica. An SMG worker is only ready once every router
+        # replica routes requests to it, see `ROUTABLE_READINESS_GATE_TYPE`.
         return ReplicaTraffic.FULL
     if run_model.gateway is None:
         # served by the in-server proxy

@@ -133,6 +133,7 @@ from dstack._internal.server.models import (
     PlacementGroupModel,
     ProbeModel,
     ProjectModel,
+    ReadinessGateModel,
     RepoCredsModel,
     RepoModel,
     RunModel,
@@ -148,6 +149,7 @@ from dstack._internal.server.services.permissions import (
     get_default_permissions,
     set_default_permissions,
 )
+from dstack._internal.server.services.readiness_gates import ROUTABLE_READINESS_GATE_TYPE
 from dstack._internal.server.services.runner.client import RunnerJobSubmissionMismatchError
 from dstack._internal.server.services.services.options import get_service_options
 from dstack._internal.server.services.users import get_token_hash
@@ -729,6 +731,18 @@ async def create_probe(
     session.add(probe)
     await session.commit()
     return probe
+
+
+async def create_readiness_gate(
+    session: AsyncSession,
+    job: JobModel,
+    type: str = ROUTABLE_READINESS_GATE_TYPE,
+    opened: bool = False,
+) -> ReadinessGateModel:
+    gate = ReadinessGateModel(job=job, type=type, opened=opened)
+    session.add(gate)
+    await session.commit()
+    return gate
 
 
 async def create_gateway(

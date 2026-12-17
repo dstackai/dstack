@@ -270,9 +270,141 @@ class TestSyncRouterWorkersForRunModel:
             _fake_router_replicas({router_job.id: router}),
             _fake_worker_probes({_worker_address(0): _http_worker(0)}) as probe_mock,
         ):
-            await sync_router_workers_for_run_model(run)
+            routable_job_ids = await sync_router_workers_for_run_model(run)
 
         probe_mock.assert_not_awaited()
+        assert routable_job_ids == set()
+
+    async def test_returns_workers_ready_on_every_router(self, test_db, session: AsyncSession):
+        run, router_jobs, worker_jobs = await _create_router_service_run(
+            session, router_count=2, worker_count=3
+        )
+
+        def entry(index: int, status: str) -> _CurrentWorker:
+            return _router_entry(
+                f"w{index}",
+                f"http://{_worker_address(index)}",
+                _job_id_label(worker_jobs[index]),
+                status=status,
+            )
+
+        routers = {
+            router_jobs[0].id: _FakeRouter([entry(0, "ready"), entry(1, "ready")]),
+            # The second worker is still pending here, the third is not registered yet
+            router_jobs[1].id: _FakeRouter(
+                [entry(0, "ready"), entry(1, "pending"), entry(2, "ready")]
+            ),
+        }
+
+        with _fake_router_replicas(routers), _fake_worker_probes({}):
+            routable_job_ids = await sync_router_workers_for_run_model(run)
+
+        assert routable_job_ids == {worker_jobs[0].id}
+
+    async def test_returns_no_workers_when_a_router_does_not_return_workers(
+        self, test_db, session: AsyncSession
+    ):
+        # The router that didn't answer may not route requests to the worker yet
+        run, router_jobs, [worker_job] = await _create_router_service_run(
+            session, router_count=2, worker_count=1
+        )
+        routers = {
+            router_jobs[0].id: _FakeRouter(
+                [
+                    _router_entry(
+                        "w0",
+                        f"http://{_worker_address(0)}",
+                        _job_id_label(worker_job),
+                        status="ready",
+                    )
+                ]
+            ),
+            router_jobs[1].id: _FakeRouter(connect_error=SSHError("connection refused")),
+        }
+
+        with _fake_router_replicas(routers), _fake_worker_probes({}):
+            routable_job_ids = await sync_router_workers_for_run_model(run)
+
+        assert routable_job_ids == set()
+
+    @pytest.mark.parametrize(
+        ("status", "is_healthy", "routable"),
+        [
+            pytest.param("ready", None, True, id="ready"),
+            pytest.param("pending", None, False, id="pending"),
+            pytest.param("draining", True, False, id="status-takes-precedence"),
+            # SMG < 1.5.0 reports no `status`
+            pytest.param(None, True, True, id="healthy-without-status"),
+            pytest.param(None, False, False, id="unhealthy-without-status"),
+            pytest.param(None, None, False, id="neither"),
+        ],
+    )
+    async def test_reads_worker_readiness_from_status_or_health(
+        self,
+        test_db,
+        session: AsyncSession,
+        status: Optional[str],
+        is_healthy: Optional[bool],
+        routable: bool,
+    ):
+        run, [router_job], [worker_job] = await _create_router_service_run(session, worker_count=1)
+        router = _FakeRouter(
+            [
+                _router_entry(
+                    "w0",
+                    f"http://{_worker_address(0)}",
+                    _job_id_label(worker_job),
+                    status=status,
+                    is_healthy=is_healthy,
+                )
+            ]
+        )
+
+        with _fake_router_replicas({router_job.id: router}), _fake_worker_probes({}):
+            routable_job_ids = await sync_router_workers_for_run_model(run)
+
+        assert routable_job_ids == ({worker_job.id} if routable else set())
+
+    async def test_matches_unlabeled_ready_worker_by_address(self, test_db, session: AsyncSession):
+        run, [router_job], [worker_job] = await _create_router_service_run(session, worker_count=1)
+        router = _FakeRouter(
+            [_router_entry("legacy", f"http://{_worker_address(0)}", status="ready")]
+        )
+
+        with _fake_router_replicas({router_job.id: router}), _fake_worker_probes({}):
+            routable_job_ids = await sync_router_workers_for_run_model(run)
+
+        assert routable_job_ids == {worker_job.id}
+
+    async def test_syncs_only_groups_marked_as_workers(self, test_db, session: AsyncSession):
+        configuration = _service_configuration(
+            worker_group_fields={"worker": True},
+            extra_groups=[{"name": "aux", "replicas": 1, "commands": ["aux"]}],
+        )
+        run, [router_job], [worker_job] = await _create_router_service_run(
+            session, worker_count=1, configuration=configuration
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            replica_num=2,
+            replica_group_name="aux",
+            job_provisioning_data=get_job_provisioning_data(internal_ip="10.0.0.9"),
+        )
+        await session.refresh(run, attribute_names=["jobs"])
+        router = _FakeRouter()
+
+        with (
+            _fake_router_replicas({router_job.id: router}),
+            _fake_worker_probes({_worker_address(0): _http_worker(0)}) as probe_mock,
+        ):
+            await sync_router_workers_for_run_model(run)
+
+        assert [call.kwargs["address"] for call in probe_mock.await_args_list] == [
+            _worker_address(0)
+        ]
+        assert router.added == [{**_http_worker(0), "labels": _job_id_label(worker_job)}]
 
 
 @pytest.mark.asyncio
@@ -429,9 +561,7 @@ class TestGetWorkerJobsWithAddresses:
         )
         await session.refresh(run, attribute_names=["jobs"])
 
-        result = _get_worker_jobs_with_addresses(
-            run.jobs, configuration=_service_configuration(), router_group_name="router"
-        )
+        result = _get_worker_jobs_with_addresses(run.jobs, configuration=_service_configuration())
 
         assert [(job.id, address) for job, address in result] == [
             (with_internal_ip.id, "10.0.0.1:8000"),
@@ -487,12 +617,20 @@ class TestGetRouterWorkers:
                     "labels": {_JOB_ID_LABEL: "a7d1c5a4-5d53-4d7e-a4ad-2a6c4e1f3e0b"},
                     "worker_type": "regular",
                     "is_healthy": True,
+                    "status": "ready",
                 },
                 # The router omits empty labels
-                {"id": "2", "url": "grpc://10.0.0.2:8000", "worker_type": "regular"},
+                {
+                    "id": "2",
+                    "url": "grpc://10.0.0.2:8000",
+                    "worker_type": "regular",
+                    "is_healthy": False,
+                },
+                # A malformed field is dropped rather than failing the whole list
+                {"id": "3", "url": "grpc://10.0.0.3:8000", "status": 1},
             ],
-            "total": 2,
-            "stats": {"prefill_count": 0, "decode_count": 0, "regular_count": 2},
+            "total": 3,
+            "stats": {"prefill_count": 0, "decode_count": 0, "regular_count": 3},
         }
         async with _mock_client(lambda _: httpx2.Response(200, json=payload)) as client:
             assert await _get_router_workers(client, log_prefix="Router") == [
@@ -500,8 +638,11 @@ class TestGetRouterWorkers:
                     "id": "1",
                     "url": "http://10.0.0.1:8000",
                     "labels": {_JOB_ID_LABEL: "a7d1c5a4-5d53-4d7e-a4ad-2a6c4e1f3e0b"},
+                    "is_healthy": True,
+                    "status": "ready",
                 },
-                {"id": "2", "url": "grpc://10.0.0.2:8000"},
+                {"id": "2", "url": "grpc://10.0.0.2:8000", "is_healthy": False},
+                {"id": "3", "url": "grpc://10.0.0.3:8000"},
             ]
 
     async def test_returns_empty_list_when_router_has_no_workers(self):
@@ -1116,7 +1257,11 @@ class TestProbeVllmGrpcWorker:
         ) in caplog.text
 
 
-def _service_configuration() -> ServiceConfiguration:
+def _service_configuration(
+    *,
+    worker_group_fields: Optional[dict[str, Any]] = None,
+    extra_groups: Sequence[dict[str, Any]] = (),
+) -> ServiceConfiguration:
     conf = parse_run_configuration(
         {
             "type": "service",
@@ -1129,7 +1274,13 @@ def _service_configuration() -> ServiceConfiguration:
                     "commands": ["smg launch"],
                     "router": {"type": "smg"},
                 },
-                {"name": "worker", "replicas": 1, "commands": ["worker"]},
+                {
+                    "name": "worker",
+                    "replicas": 1,
+                    "commands": ["worker"],
+                    **(worker_group_fields or {}),
+                },
+                *extra_groups,
             ],
         }
     )
@@ -1138,7 +1289,11 @@ def _service_configuration() -> ServiceConfiguration:
 
 
 async def _create_router_service_run(
-    session: AsyncSession, *, router_count: int = 1, worker_count: int = 0
+    session: AsyncSession,
+    *,
+    router_count: int = 1,
+    worker_count: int = 0,
+    configuration: Optional[ServiceConfiguration] = None,
 ) -> tuple[RunModel, list[JobModel], list[JobModel]]:
     """
     Creates a running service run with running router and worker jobs. Worker `i` listens on
@@ -1157,7 +1312,9 @@ async def _create_router_service_run(
         user=user,
         status=RunStatus.RUNNING,
         run_spec=get_run_spec(
-            repo_id=repo.name, run_name="test-run", configuration=_service_configuration()
+            repo_id=repo.name,
+            run_name="test-run",
+            configuration=configuration or _service_configuration(),
         ),
     )
     # More than one running router means a rolling deployment is replacing the router
@@ -1204,12 +1361,21 @@ def _job_id_label(job: JobModel) -> dict[str, str]:
 
 
 def _router_entry(
-    worker_id: str, url: str, labels: Optional[dict[str, str]] = None
+    worker_id: str,
+    url: str,
+    labels: Optional[dict[str, str]] = None,
+    *,
+    status: Optional[str] = None,
+    is_healthy: Optional[bool] = None,
 ) -> _CurrentWorker:
     """A worker as listed by the router `GET /workers`, with the fields the sync reads"""
     entry: _CurrentWorker = {"id": worker_id, "url": url}
     if labels is not None:
         entry["labels"] = labels
+    if status is not None:
+        entry["status"] = status
+    if is_healthy is not None:
+        entry["is_healthy"] = is_healthy
     return entry
 
 

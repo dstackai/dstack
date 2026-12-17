@@ -4,7 +4,7 @@ from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -79,6 +79,7 @@ from dstack._internal.server.schemas.runner import (
 )
 from dstack._internal.server.services.jobs import server_connection
 from dstack._internal.server.services.jobs.server_connection import job_server_connections_pool
+from dstack._internal.server.services.readiness_gates import ROUTABLE_READINESS_GATE_TYPE
 from dstack._internal.server.services.runner.client import RunnerClient, ShimClient
 from dstack._internal.server.services.volumes import volume_model_to_volume
 from dstack._internal.server.testing.common import (
@@ -94,6 +95,7 @@ from dstack._internal.server.testing.common import (
     create_job_metrics_point,
     create_probe,
     create_project,
+    create_readiness_gate,
     create_repo,
     create_run,
     create_user,
@@ -3409,6 +3411,147 @@ class TestJobRunningWorker:
         events = await list_events(session)
         assert events == []
 
+    @pytest.mark.parametrize(
+        ("router_type", "replica_group_name", "expected_gate_types"),
+        [
+            pytest.param("smg", "worker", [ROUTABLE_READINESS_GATE_TYPE], id="smg-worker"),
+            pytest.param("smg", "router", [], id="smg-router"),
+            pytest.param("smg", "aux", [], id="smg-non-worker"),
+            pytest.param("dynamo", "worker", [], id="dynamo-worker"),
+        ],
+    )
+    async def test_creates_readiness_gates_once_running(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+        ssh_tunnel_mock: Mock,
+        shim_client_mock: Mock,
+        runner_client_mock: Mock,
+        router_type: str,
+        replica_group_name: str,
+        expected_gate_types: list[str],
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                run_name="test",
+                repo_id=repo.name,
+                configuration=_router_service_configuration(
+                    router_type,
+                    worker_group_fields={"worker": True} if router_type == "smg" else None,
+                    extra_groups=[{"name": "aux", "commands": ["echo aux"], "count": 1}],
+                ),
+            ),
+        )
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            replica_group_name=replica_group_name,
+            status=JobStatus.PULLING,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+        )
+        shim_client_mock.get_task.return_value.status = TaskStatus.RUNNING
+
+        await _process_job(session, worker, job)
+
+        job = (
+            await session.execute(
+                select(JobModel)
+                .where(JobModel.id == job.id)
+                .options(selectinload(JobModel.readiness_gates))
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        assert job.status == JobStatus.RUNNING
+        assert [(g.type, g.opened) for g in job.readiness_gates] == [
+            (gate_type, False) for gate_type in expected_gate_types
+        ]
+        # Without probes, only gates delay readiness
+        assert job.ready is not expected_gate_types
+
+    @pytest.mark.parametrize(
+        ("gate_opened", "probe_passed", "expect_ready"),
+        [
+            pytest.param(False, True, False, id="gate-closed"),
+            pytest.param(True, False, False, id="probe-failing"),
+            pytest.param(True, True, True, id="gate-opened-probe-passed"),
+        ],
+    )
+    async def test_sets_worker_replica_ready_once_probes_pass_and_gates_open(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+        ssh_tunnel_mock: Mock,
+        runner_client_mock: Mock,
+        gate_opened: bool,
+        probe_passed: bool,
+        expect_ready: bool,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                run_name="test",
+                repo_id=repo.name,
+                configuration=_router_service_configuration(
+                    "smg", probes=[ProbeConfig(type="http", url="/health", ready_after=1)]
+                ),
+            ),
+        )
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+        )
+        worker_job = await create_job(
+            session=session,
+            run=run,
+            replica_num=1,
+            replica_group_name="worker",
+            status=JobStatus.RUNNING,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+        )
+        await create_probe(
+            session=session, job=worker_job, probe_num=0, success_streak=int(probe_passed)
+        )
+        await create_readiness_gate(session=session, job=worker_job, opened=gate_opened)
+        runner_client_mock.pull.return_value = PullResponse(
+            job_states=[], job_logs=[], runner_logs=[], last_updated=0
+        )
+
+        await _process_job(session, worker, worker_job)
+
+        await session.refresh(worker_job)
+        assert worker_job.status == JobStatus.RUNNING
+        assert worker_job.ready is expect_ready
+        assert not worker_job.registered
+        events = await list_events(session)
+        assert [e.message for e in events] == (
+            ["Service replica ready to receive requests"] if expect_ready else []
+        )
+
 
 def _router_service_configuration(
     router_type: str,
@@ -3416,6 +3559,8 @@ def _router_service_configuration(
     gateway: Optional[str] = None,
     probes: Optional[list[ProbeConfig]] = None,
     router_commands: Optional[list[str]] = None,
+    worker_group_fields: Optional[dict] = None,
+    extra_groups: Sequence[dict] = (),
 ) -> ServiceConfiguration:
     return ServiceConfiguration.model_validate(
         {
@@ -3425,13 +3570,19 @@ def _router_service_configuration(
             "gateway": gateway,
             "probes": probes,
             "replicas": [
-                {"name": "worker", "commands": ["echo worker"], "count": 1},
+                {
+                    "name": "worker",
+                    "commands": ["echo worker"],
+                    "count": 1,
+                    **(worker_group_fields or {}),
+                },
                 {
                     "name": "router",
                     "router": {"type": router_type},
                     "commands": router_commands or ["echo router"],
                     "count": 1,
                 },
+                *extra_groups,
             ],
         }
     )

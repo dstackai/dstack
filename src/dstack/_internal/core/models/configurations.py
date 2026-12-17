@@ -39,7 +39,7 @@ from dstack._internal.core.models.profiles import (
     SpotPolicy,
 )
 from dstack._internal.core.models.resources import Range, ResourcesSpec
-from dstack._internal.core.models.routers import ReplicaGroupRouterConfig
+from dstack._internal.core.models.routers import ReplicaGroupRouterConfig, RouterType
 from dstack._internal.core.models.services import AnyModel, OpenAIChatModel
 from dstack._internal.core.models.unix import UnixUser
 from dstack._internal.core.models.volumes import (
@@ -1069,6 +1069,19 @@ class ReplicaGroup(CoreModel):
             description="When set, replicas in this group run the in-service HTTP router (e.g. SMG)",
         ),
     ] = None
+    worker: Annotated[
+        Optional[Literal[True]],
+        Field(
+            description=(
+                "Whether replicas in this group are workers that `dstack` registers with the"
+                " router. Only supported with the `smg` router. If no group sets `worker`,"
+                " all groups except the router group are workers"
+            ),
+        ),
+    ] = None
+    """`Literal[True]` leaves room to turn `worker` into an object, e.g. to configure how the
+    router connects to the workers.
+    """
 
     @model_validator(mode="before")
     @classmethod
@@ -1543,6 +1556,32 @@ class ServiceConfigurationParams(CoreModel):
             raise ValueError("At most one replica group may specify `router`.")
         return self
 
+    @model_validator(mode="after")
+    def validate_worker_replica_groups(self) -> Self:
+        groups = self.groups
+        if groups is None:
+            return self
+        worker_group_names = [g.name for g in groups if g.worker]
+        if not worker_group_names:
+            return self
+        router_group = next((g for g in groups if g.router is not None), None)
+        if router_group is None:
+            raise ValueError(
+                f"Replica groups {worker_group_names} set `worker`,"
+                " but no replica group specifies `router`."
+            )
+        if router_group.worker:
+            raise ValueError(
+                f"Replica group '{router_group.name}' specifies `router`, so it cannot set"
+                " `worker`."
+            )
+        assert router_group.router is not None
+        if router_group.router.type != RouterType.SMG:
+            raise ValueError(
+                f"`worker` is not supported with the `{router_group.router.type.value}` router."
+            )
+        return self
+
 
 class ServiceConfiguration(
     ProfileParams,
@@ -1566,6 +1605,19 @@ class ServiceConfiguration(
                 scaling=self.scaling,
             )
         ]
+
+    @property
+    def worker_replica_groups(self) -> List[ReplicaGroup]:
+        """
+        The groups whose replicas the router routes requests to: the groups that set `worker`,
+        or, if none does, all groups except the router group. Empty if there is no router group.
+        """
+        groups = self.replica_groups
+        if not any(g.router is not None for g in groups):
+            return []
+        if any(g.worker for g in groups):
+            return [g for g in groups if g.worker]
+        return [g for g in groups if g.router is None]
 
 
 # Preset configurations

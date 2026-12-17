@@ -102,6 +102,9 @@ def get_run_spec_excludes(run_spec: RunSpec) -> IncludeExcludeStrDictType:
         if run_spec.configuration.groups is None:
             # Servers before 0.21.3 have no service `groups` and reject it as an extra field.
             configuration_excludes["groups"] = True
+        elif all(g.worker is None for g in run_spec.configuration.groups):
+            # Servers before 0.22.13 reject `worker` as an extra field.
+            configuration_excludes["groups"] = {"__all__": {"worker": True}}
 
     if configuration_excludes:
         spec_excludes["configuration"] = configuration_excludes
