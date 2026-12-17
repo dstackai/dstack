@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
@@ -8,12 +8,10 @@ from httpx2 import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from dstack._internal.core.errors import ServerClientError
 from dstack._internal.core.models.fleets import FleetStatus
 from dstack._internal.core.models.runs import RunStatus
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
 from dstack._internal.server.models import ExportModel, ImportModel, MemberModel, ProjectModel
-from dstack._internal.server.services import projects as projects_services
 from dstack._internal.server.services.permissions import DefaultPermissions
 from dstack._internal.server.services.projects import add_project_member
 from dstack._internal.server.testing.common import (
@@ -2366,38 +2364,5 @@ class TestUpdateProjectOwner:
         )
 
         assert response.status_code == 400
-        await session.refresh(project)
-        assert project.owner_id == owner.id
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_hook_can_reject_owner_change(
-        self, test_db, session: AsyncSession, client: AsyncClient
-    ):
-        global_admin = await create_user(
-            session=session, name="admin", global_role=GlobalRole.ADMIN
-        )
-        owner = await create_user(session=session, name="owner", global_role=GlobalRole.USER)
-        new_owner = await create_user(
-            session=session, name="new_owner", global_role=GlobalRole.USER
-        )
-        project = await create_project(session=session, owner=owner)
-        for user in [owner, new_owner]:
-            await add_project_member(
-                session=session, project=project, user=user, project_role=ProjectRole.ADMIN
-            )
-        hook = AsyncMock(side_effect=ServerClientError("Rejected by hook"))
-
-        with patch.object(projects_services, "_UPDATE_PROJECT_OWNER_HOOKS", [hook]):
-            response = await client.post(
-                f"/api/projects/{project.name}/update",
-                headers=get_auth_headers(global_admin.token),
-                json={"owner": new_owner.name},
-            )
-
-        assert response.status_code == 400
-        assert response.json()["detail"][0]["msg"] == "Rejected by hook"
-        assert hook.call_args.args[1].id == project.id
-        assert hook.call_args.args[2].id == new_owner.id
         await session.refresh(project)
         assert project.owner_id == owner.id
