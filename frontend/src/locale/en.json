@@ -31,6 +31,7 @@
         "stop": "Stop",
         "abort": "Abort",
         "close": "Close",
+        "dismiss": "Dismiss",
         "clear": "Clear",
         "clearFilter": "Clear filter",
         "server_error": "Server error: {{error}}",

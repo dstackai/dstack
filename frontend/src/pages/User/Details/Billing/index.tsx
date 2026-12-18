@@ -26,6 +26,7 @@ import {
     useGetUserBillingInfoQuery,
     useUserBillingCheckoutSessionMutation,
     useUserBillingPortalSessionMutation,
+    useUserBillingSetAutoTopUpMutation,
 } from 'services/user';
 import { GlobalUserRole } from 'types';
 
@@ -54,6 +55,7 @@ export const Billing: React.FC = () => {
     // The card is null if there is no saved card.
     const { data: card, isLoading: isLoadingCard, error: cardError } = useGetUserBillingCardQuery({ username: paramUserName });
     const [billingPortal, { isLoading: isLoadingBillingPortal }] = useUserBillingPortalSessionMutation();
+    const [setAutoTopUp, { isLoading: isDismissing }] = useUserBillingSetAutoTopUpMutation();
 
     // Shown under the payment method.
     const paymentMethodErrors: string[] = [];
@@ -115,6 +117,24 @@ export const Billing: React.FC = () => {
             });
     };
 
+    // Saving the settings clears the reason automatic top-up was disabled.
+    const dismissStatusMessage = () => {
+        if (!data?.auto_top_up) {
+            return;
+        }
+
+        const { enabled, threshold, amount } = data.auto_top_up;
+
+        setAutoTopUp({ username: paramUserName, enabled, threshold, amount })
+            .unwrap()
+            .catch((error) => {
+                pushNotification({
+                    type: 'error',
+                    content: t('common.server_error', { error: getServerError(error) }),
+                });
+            });
+    };
+
     const makePaymentClick = () => {
         setShowPaymentModal(true);
     };
@@ -153,7 +173,26 @@ export const Billing: React.FC = () => {
                         {isLoadingCard && <StatusIndicator type="loading">{t('common.loading')}</StatusIndicator>}
 
                         {!isLoadingCard && (
-                            <FormField errorText={paymentMethodErrors.join(' ') || undefined} stretch>
+                            <FormField
+                                errorText={
+                                    paymentMethodErrors.length > 0 ? (
+                                        <>
+                                            {paymentMethodErrors.join(' ')}{' '}
+                                            {isCurrentUser && data?.auto_top_up?.status_message && (
+                                                <Button
+                                                    variant="inline-link"
+                                                    formAction="none"
+                                                    loading={isDismissing}
+                                                    onClick={dismissStatusMessage}
+                                                >
+                                                    {t('common.dismiss')}
+                                                </Button>
+                                            )}
+                                        </>
+                                    ) : undefined
+                                }
+                                stretch
+                            >
                                 {card !== undefined && (
                                     <SpaceBetween direction="horizontal" size="m" alignItems="center">
                                         {card ? (
