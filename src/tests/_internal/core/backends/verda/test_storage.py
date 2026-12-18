@@ -127,13 +127,19 @@ class TestSharedFilesystem:
     def test_managed_filesystem(self, compute):
         config = VerdaVolumeConfiguration.model_validate({"region": "FIN-01", "size": "500GB"})
         volume = get_volume(configuration=config)
-        compute.storage = MagicMock()
+        http = compute.storage.http
+        http.post.return_value.text = CLONE
         disk = _disk(id=CLONE, type="NVMe_Shared", size=500, is_os_volume=False, status="created")
-        compute.client.volumes.create.return_value.id = CLONE
-        compute.storage.get.return_value = disk
-        volume.volume_id = compute.create_volume(volume).volume_id
-        compute.storage.wait.assert_not_called()
-        assert compute.client.volumes.create.call_args.kwargs["size"] == 500
+        info = compute.create_volume(volume)
+        volume.volume_id = info.volume_id
+
+        assert info.volume_id == CLONE
+        assert info.size_gb == 500
+        http.get.assert_not_called()
+        assert http.post.call_args.args == ("/volumes",)
+        assert http.post.call_args.kwargs["json"]["size"] == 500
+
+        http.get.return_value.json.return_value = disk.model_dump()
         compute.delete_volume(volume)
         compute.client.volumes.delete.assert_called_once_with(CLONE, is_permanent=True)
 
@@ -157,6 +163,24 @@ class TestSharedFilesystem:
         attachment = compute.attach_volume(volume, data)
         assert attachment.nfs_source == "nfs.fin-01.datacrunch.io:/models-123"
         compute.storage.set_access.assert_called_once_with(CLONE, data.instance_id, True)
+
+    def test_first_export_failure_revokes_access(self, compute):
+        config = VerdaVolumeConfiguration(region="FIN-01", volume_id=CLONE)
+        volume = get_volume(configuration=config, external=True, volume_id=CLONE)
+        data = get_job_provisioning_data(backend=BackendType.VERDA, region="FIN-01")
+        compute.storage = MagicMock()
+        compute.storage.get.return_value = _disk(
+            id=CLONE, type="NVMe_Shared", is_os_volume=False, status="created"
+        )
+        compute.storage.wait.side_effect = ComputeError("Export timed out")
+
+        with pytest.raises(ComputeError, match="Export timed out"):
+            compute.attach_volume(volume, data)
+
+        assert [args.args for args in compute.storage.set_access.call_args_list] == [
+            (CLONE, data.instance_id, True),
+            (CLONE, data.instance_id, False),
+        ]
 
     def test_addressed_access(self, compute):
         volume = get_volume(
@@ -219,14 +243,27 @@ class TestStorageOptions:
         ).model_dump_json()
         prepared = InstanceModel(job_provisioning_data=data.model_dump_json())
         machines = [standard, prepared]
-        assert _filter_verda_instances(None, machines, run, None) == [standard]
-        assert _filter_verda_instances(fleet, machines, run, None) == [prepared]
+        assert _filter_verda_instances(None, machines, run, None, project=fleet.project) == [
+            standard
+        ]
+        assert _filter_verda_instances(fleet, machines, run, None, project=fleet.project) == [
+            prepared
+        ]
         blocked = get_volume(
             name="other", configuration=VerdaVolumeConfiguration(region="FIN-01", volume_id=CLONE)
         )
-        assert not _filter_verda_instances(fleet, machines, run, [[blocked]])
+        assert not _filter_verda_instances(
+            fleet, machines, run, [[blocked]], project=fleet.project
+        )
+        assert _filter_verda_instances(
+            None, machines, run, [[blocked]], project=fleet.project
+        ) == [standard]
+        run.merged_profile = profile
+        assert _filter_verda_instances(None, machines, run, None, project=fleet.project) == [
+            prepared
+        ]
         backend.config = backend.config.replace(DONOR, str(uuid4()))
-        assert not _filter_verda_instances(fleet, machines, run, None)
+        assert not _filter_verda_instances(fleet, machines, run, None, project=fleet.project)
 
     def test_fleet_inheritance(self):
         fleet = Profile(

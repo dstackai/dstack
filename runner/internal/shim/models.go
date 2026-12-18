@@ -2,6 +2,8 @@ package shim
 
 import (
 	"github.com/docker/docker/api/types/mount"
+
+	"github.com/dstackai/dstack/runner/internal/shim/backends"
 )
 
 type DockerParameters interface {
@@ -65,14 +67,7 @@ type InstanceMountPoint struct {
 	Path         string `json:"path"`
 }
 
-type VolumeInfo struct {
-	NFSSource  string `json:"nfs_source,omitempty"`
-	Backend    string `json:"backend"`
-	Name       string `json:"name"`
-	VolumeId   string `json:"volume_id"`
-	InitFs     bool   `json:"init_fs"`
-	DeviceName string `json:"device_name"`
-}
+type VolumeInfo = backends.VolumeInfo
 
 type PortMapping struct {
 	Host      int `json:"host"`

@@ -45,6 +45,13 @@ class VerdaVolumeClient:
     def list(self) -> list[VerdaVolume]:
         return [VerdaVolume.model_validate(v) for v in self.http.get("/volumes").json()]
 
+    def create_shared_filesystem(self, name: str, size: int, region: str) -> str:
+        response = self.http.post(
+            "/volumes",
+            json={"type": "NVMe_Shared", "name": name, "size": size, "location_code": region},
+        )
+        return str(UUID(response.text.strip()))
+
     def clone(self, donor_id: str, name: str) -> str:
         data = self.http.put(
             "/volumes", json={"action": "clone", "id": donor_id, "name": name}

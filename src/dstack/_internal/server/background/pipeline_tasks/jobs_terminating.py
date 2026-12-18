@@ -1141,14 +1141,15 @@ async def _detach_volume_from_job_instance(
     volume_model: VolumeModel,
     run_termination_reason: Optional[RunTerminationReason],
 ) -> bool:
-    detached = True
     volume = volume_model_to_volume(volume_model)
     if volume.provisioning_data is None or not volume.provisioning_data.detachable:
-        return detached
+        return True
+
+    detached = False
     compute = backend.compute()
     assert isinstance(compute, ComputeWithVolumeSupport)
     try:
-        if job_model.volumes_detached_at is None:
+        if job_model.volumes_detached_at is None or volume.configuration.shared_attachment:
             await common.run_async(
                 compute.detach_volume,
                 volume=volume,

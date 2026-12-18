@@ -18,6 +18,9 @@ from dstack._internal.core.models.volumes import (
     VolumeProvisioningData,
 )
 from dstack._internal.utils.common import get_or_error
+from dstack._internal.utils.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class VerdaSharedFilesystemSupport(ComputeWithVolumeSupport):
@@ -32,13 +35,14 @@ class VerdaSharedFilesystemSupport(ComputeWithVolumeSupport):
 
     def create_volume(self, volume: Volume) -> VolumeProvisioningData:
         config = self._check_sfs(volume)
-        disk = self.client.volumes.create(
-            type="NVMe_Shared",
+        volume_id = self.storage.create_shared_filesystem(
             name=generate_unique_volume_name(volume),
             size=config.size_gb,
-            location=config.region,
+            region=config.region,
         )
-        return _provisioning_data(self.storage.get(disk.id), config.region)
+        return VolumeProvisioningData(
+            backend=BackendType.VERDA, volume_id=volume_id, size_gb=config.size_gb
+        )
 
     def delete_volume(self, volume: Volume) -> None:
         if volume.external:
@@ -59,17 +63,29 @@ class VerdaSharedFilesystemSupport(ComputeWithVolumeSupport):
 
         instance_id = provisioning_data.instance_id
         attached = disk.attached_to(instance_id)
-        if not attached:
-            self.storage.set_access(disk.id, instance_id, True)
+        try:
+            if not attached:
+                self.storage.set_access(disk.id, instance_id, True)
 
-        if not attached or not disk.pseudo_path:
-            disk = self.storage.wait(
-                disk.id, lambda d: d.attached_to(instance_id) and bool(d.pseudo_path)
-            )
-            _validate(disk, provisioning_data.region)
+            if not attached or not disk.pseudo_path:
+                disk = self.storage.wait(
+                    disk.id, lambda d: d.attached_to(instance_id) and bool(d.pseudo_path)
+                )
+                _validate(disk, provisioning_data.region)
 
-        if not re.fullmatch(r"/?[a-zA-Z0-9_-]+", disk.pseudo_path or ""):
-            raise ComputeError("Invalid Verda filesystem export path")
+            if not re.fullmatch(r"/?[a-zA-Z0-9_-]+", disk.pseudo_path or ""):
+                raise ComputeError("Invalid Verda filesystem export path")
+        except Exception:
+            if not attached:
+                try:
+                    self.storage.set_access(disk.id, instance_id, False)
+                except Exception:
+                    logger.exception(
+                        "Failed to revoke Verda SFS %s access for instance %s",
+                        disk.id,
+                        instance_id,
+                    )
+            raise
 
         return VolumeAttachmentData(
             nfs_source=f"nfs.{disk.location.lower()}.datacrunch.io:{disk.pseudo_path}"

@@ -580,6 +580,8 @@ def _filter_verda_instances(
     instances: list[InstanceModel],
     run_spec: RunSpec,
     volumes: list[list[Volume]] | None,
+    *,
+    project: ProjectModel,
 ) -> list[InstanceModel]:
     profile = run_spec.merged_profile
     if fleet is not None:
@@ -597,8 +599,8 @@ def _filter_verda_instances(
     ]
 
     config = None
-    if fleet is not None and (donor_name or names):
-        backend = next((b for b in fleet.project.backends if b.type == BackendType.VERDA), None)
+    if donor_name or names:
+        backend = next((b for b in project.backends if b.type == BackendType.VERDA), None)
         if backend:
             config = validate_json_extra_ignore(VerdaStoredConfig, backend.config)
 
@@ -632,7 +634,9 @@ def get_instance_offers_in_fleet(
     exclude_not_available: bool = False,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     return get_instance_offers_from_instances(
-        instances=_filter_verda_instances(fleet_model, fleet_model.instances, run_spec, volumes),
+        instances=_filter_verda_instances(
+            fleet_model, fleet_model.instances, run_spec, volumes, project=fleet_model.project
+        ),
         run_spec=run_spec,
         job=job,
         master_job_provisioning_data=master_job_provisioning_data,
@@ -729,7 +733,9 @@ def select_targeted_instance_offers(
         ):
             continue
         all_offers = get_instance_offers_from_instances(
-            instances=_filter_verda_instances(fleet, fleet_instances, run_spec, volumes),
+            instances=_filter_verda_instances(
+                fleet, fleet_instances, run_spec, volumes, project=fleet.project
+            ),
             run_spec=run_spec,
             job=job,
             master_job_provisioning_data=master_job_provisioning_data,
@@ -893,9 +899,16 @@ async def _get_pool_offers(
     pool_instances = await get_pool_instances(session, project)
     pool_instances = [i for i in pool_instances if i.id not in detaching_instances_ids]
     ungrouped = [i for i in pool_instances if i.fleet_id is None]
-    filtered = _filter_verda_instances(None, ungrouped, run_spec, volumes)
+    filtered = (
+        _filter_verda_instances(None, ungrouped, run_spec, volumes, project=ungrouped[0].project)
+        if ungrouped
+        else []
+    )
     for group in _group_instances_by_fleet(pool_instances).values():
-        filtered.extend(_filter_verda_instances(group[0].fleet, group, run_spec, volumes))
+        fleet = common_utils.get_or_error(group[0].fleet)
+        filtered.extend(
+            _filter_verda_instances(fleet, group, run_spec, volumes, project=fleet.project)
+        )
     pool_instances = filtered
     multinode = is_multinode_job(job)
     shared_instances_with_offers = get_shared_instances_with_offers(

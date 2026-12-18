@@ -784,7 +784,8 @@ async def get_pool_instances(
         .options(
             joinedload(InstanceModel.fleet)
             .joinedload(FleetModel.project)
-            .selectinload(ProjectModel.backends)
+            .selectinload(ProjectModel.backends),
+            joinedload(InstanceModel.project).selectinload(ProjectModel.backends),
         )
     )
     instance_models = list(res.unique().scalars().all())

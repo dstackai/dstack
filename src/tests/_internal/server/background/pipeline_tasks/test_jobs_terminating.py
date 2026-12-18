@@ -1317,8 +1317,9 @@ class TestJobTerminatingWorker:
         assert job.instance is None
         assert instance.busy_blocks == 1
 
+    @pytest.mark.parametrize("fail_first", [False, True])
     async def test_verda_detaches_only_after_last_job(
-        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker, fail_first: bool
     ):
         project = await create_project(session=session)
         user = await create_user(session=session)
@@ -1360,6 +1361,8 @@ class TestJobTerminatingWorker:
         compute = Mock(spec=ComputeMockSpec)
         backend.compute.return_value = compute
         compute.is_volume_detached.return_value = True
+        if fail_first:
+            compute.detach_volume.side_effect = [RuntimeError("Temporary failure"), None]
         with patch(
             "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
             mock_lease(backend),
@@ -1368,6 +1371,18 @@ class TestJobTerminatingWorker:
             compute.detach_volume.assert_not_called()
             await worker.process(_job_to_pipeline_item(jobs[1]))
             compute.detach_volume.assert_called_once()
+
+            if fail_first:
+                job = jobs[1]
+                await session.refresh(job)
+                assert job.status == JobStatus.TERMINATING
+                assert (await session.execute(select(VolumeAttachmentModel))).scalar_one()
+                _lock_job(job)
+                await session.commit()
+                await worker.process(_job_to_pipeline_item(job))
+                assert compute.detach_volume.call_count == 2
+
+        assert (await session.execute(select(VolumeAttachmentModel))).scalar_one_or_none() is None
 
     async def test_detaches_job_volumes_on_shared_instance(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker

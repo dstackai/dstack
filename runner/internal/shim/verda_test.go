@@ -9,7 +9,6 @@ import (
 
 func TestVerdaSFS(t *testing.T) {
 	source := "nfs.fin-03.datacrunch.io:volume-abcd"
-	require.True(t, verdaSource.MatchString(source))
 	for _, volume := range []VolumeInfo{
 		{Name: "models", NFSSource: source, InitFs: true},
 		{Name: "../models", NFSSource: source},
