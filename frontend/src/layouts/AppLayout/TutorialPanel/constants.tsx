@@ -64,8 +64,8 @@ export const BILLING_TUTORIAL: TutorialPanelProps.Tutorial = {
             title: 'Add payment method',
             steps: [
                 {
-                    title: 'Click Top up balance button',
-                    content: 'Click Top up balance button',
+                    title: 'Click Top up button',
+                    content: 'Click Top up button',
                     hotspotId: HotspotIds.ADD_TOP_UP_BALANCE,
                 },
                 {

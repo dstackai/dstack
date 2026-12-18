@@ -2,14 +2,31 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, useSearchParams } from 'react-router-dom';
 
-import { Box, Button, Header, Hotspot, Loader, Modal, SpaceBetween } from 'components';
+import {
+    Box,
+    Button,
+    ColumnLayout,
+    Container,
+    FormField,
+    Header,
+    Hotspot,
+    Loader,
+    Modal,
+    SpaceBetween,
+    StatusIndicator,
+} from 'components';
 import { PermissionGuard } from 'components/PermissionGuard';
 import { HotspotIds } from 'layouts/AppLayout/TutorialPanel/constants';
 
 import { useAppSelector, useBreadcrumbs, useNotifications } from 'hooks';
-import { centsToFormattedString, getServerError, goToUrl } from 'libs';
+import { capitalize, centsToFormattedString, getServerError, goToUrl } from 'libs';
 import { ROUTES } from 'routes';
-import { useGetUserBillingInfoQuery, useUserBillingCheckoutSessionMutation } from 'services/user';
+import {
+    useGetUserBillingCardQuery,
+    useGetUserBillingInfoQuery,
+    useUserBillingCheckoutSessionMutation,
+    useUserBillingPortalSessionMutation,
+} from 'services/user';
 import { GlobalUserRole } from 'types';
 
 import { selectUserName } from 'App/slice';
@@ -34,6 +51,19 @@ export const Billing: React.FC = () => {
 
     const { data, isLoading } = useGetUserBillingInfoQuery({ username: paramUserName });
     const [billingCheckout, { isLoading: isLoadingBillingCheckout }] = useUserBillingCheckoutSessionMutation();
+    // The card is null if there is no saved card.
+    const { data: card, isLoading: isLoadingCard, error: cardError } = useGetUserBillingCardQuery({ username: paramUserName });
+    const [billingPortal, { isLoading: isLoadingBillingPortal }] = useUserBillingPortalSessionMutation();
+
+    // Shown under the payment method.
+    const paymentMethodErrors: string[] = [];
+    if (card === undefined && cardError) {
+        paymentMethodErrors.push(t('common.server_error', { error: getServerError(cardError) }));
+    }
+    // Set when automatic top-up was disabled by the server.
+    if (data?.auto_top_up?.status_message) {
+        paymentMethodErrors.push(t('billing.auto_top_up_disabled_message', { message: data.auto_top_up.status_message }));
+    }
 
     useBreadcrumbs([
         {
@@ -73,6 +103,18 @@ export const Billing: React.FC = () => {
             .finally(closeModal);
     };
 
+    const openBillingPortal = () => {
+        billingPortal({ username: paramUserName })
+            .unwrap()
+            .then((data) => goToUrl(data.url))
+            .catch((error) => {
+                pushNotification({
+                    type: 'error',
+                    content: t('common.server_error', { error: getServerError(error) }),
+                });
+            });
+    };
+
     const makePaymentClick = () => {
         setShowPaymentModal(true);
     };
@@ -83,33 +125,72 @@ export const Billing: React.FC = () => {
 
     return (
         <SpaceBetween size="l">
-            <div>
-                <Header variant="h2">{t('billing.balance')}</Header>
+            <Container>
+                <ColumnLayout columns={2} variant="text-grid">
+                    <div>
+                        <Header variant="h2">{t('billing.balance')}</Header>
 
-                {isLoading && <Loader />}
+                        {isLoading && <Loader />}
 
-                {data && (
-                    <SpaceBetween size="m">
-                        <Box variant="awsui-value-large">{centsToFormattedString(data?.balance ?? 0, '$')}</Box>
+                        {data && (
+                            <SpaceBetween size="s">
+                                <Box variant="awsui-value-large">{centsToFormattedString(data?.balance ?? 0, '$')}</Box>
 
-                        <SpaceBetween direction="horizontal" size="m">
-                            {isCurrentUser && (
-                                <Hotspot renderHotspot={!showPaymentModal} hotspotId={HotspotIds.ADD_TOP_UP_BALANCE}>
-                                    <Button formAction="none" onClick={makePaymentClick}>
-                                        {t('billing.top_up_balance')}
-                                    </Button>
-                                </Hotspot>
-                            )}
-                        </SpaceBetween>
-                    </SpaceBetween>
-                )}
-            </div>
+                                {isCurrentUser && (
+                                    <Hotspot renderHotspot={!showPaymentModal} hotspotId={HotspotIds.ADD_TOP_UP_BALANCE}>
+                                        <Button formAction="none" onClick={makePaymentClick}>
+                                            {t('billing.top_up')}
+                                        </Button>
+                                    </Hotspot>
+                                )}
+                            </SpaceBetween>
+                        )}
+                    </div>
 
-            {isCurrentUser && data && (
+                    <div>
+                        <Header variant="h2">{t('billing.payment_method')}</Header>
+
+                        {isLoadingCard && <StatusIndicator type="loading">{t('common.loading')}</StatusIndicator>}
+
+                        {!isLoadingCard && (
+                            <FormField errorText={paymentMethodErrors.join(' ') || undefined} stretch>
+                                {card !== undefined && (
+                                    <SpaceBetween direction="horizontal" size="m" alignItems="center">
+                                        {card ? (
+                                            <Box>
+                                                {t('billing.payment_method_card', {
+                                                    brand: capitalize(card.brand),
+                                                    last4: card.last4,
+                                                })}
+                                            </Box>
+                                        ) : (
+                                            <Box color="text-status-inactive">{t('billing.payment_method_not_added')}</Box>
+                                        )}
+
+                                        {isCurrentUser && (
+                                            <Button
+                                                formAction="none"
+                                                loading={isLoadingBillingPortal}
+                                                onClick={openBillingPortal}
+                                            >
+                                                {card ? t('billing.change_payment_method') : t('common.add')}
+                                            </Button>
+                                        )}
+                                    </SpaceBetween>
+                                )}
+                            </FormField>
+                        )}
+                    </div>
+                </ColumnLayout>
+            </Container>
+
+            {data && (
                 <AutoTopUpForm
                     username={paramUserName}
                     autoTopUp={data.auto_top_up}
                     defaultAmount={data.default_payment_amount}
+                    hasPaymentMethod={!!card}
+                    readOnly={!isCurrentUser}
                 />
             )}
 
