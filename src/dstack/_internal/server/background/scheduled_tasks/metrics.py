@@ -17,6 +17,7 @@ from dstack._internal.server.services.instances import get_instance_ssh_private_
 from dstack._internal.server.services.jobs import get_job_provisioning_data, get_job_runtime_data
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
+from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
 from dstack._internal.server.utils import tracing
 from dstack._internal.utils.common import batched, get_current_datetime, get_or_error, run_async
 from dstack._internal.utils.logging import get_logger
@@ -124,6 +125,7 @@ async def _collect_job_metrics(job_model: JobModel) -> Optional[JobMetricsPoint]
             ssh_private_keys,
             jpd,
             jrd,
+            job_model,
             job_model.id,
         )
     except client.RunnerJobSubmissionMismatchError:
@@ -131,7 +133,7 @@ async def _collect_job_metrics(job_model: JobModel) -> Optional[JobMetricsPoint]
         # `JobRunningPipeline` on its next pull from the runner.
         logger.debug("Runner no longer runs job %s, skipping metrics", job_model.job_name)
         return None
-    except client.PeerConnectionError as e:
+    except PeerConnectionError as e:
         # The job may already be terminated when collecting metrics - that's ok.
         logger.warning("Failed to connect to job %s to collect metrics: %s", job_model.job_name, e)
         return None

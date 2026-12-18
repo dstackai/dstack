@@ -77,6 +77,9 @@ from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.pipelines import PipelineHinterProtocol
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
+from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
+from dstack._internal.server.services.ssh_targets.containers import JobOwner
+from dstack._internal.server.services.ssh_targets.pool import get_ssh_connection_pool
 from dstack._internal.server.services.volumes import (
     volume_model_to_volume,
 )
@@ -753,6 +756,7 @@ async def _process_terminating_job(
                 ),
                 fmt(job_model),
             )
+    await common.run_async(get_ssh_connection_pool().drop_owner, JobOwner(job_model.id))
 
     (
         result.volume_update_rows,
@@ -886,11 +890,12 @@ async def _drain_job_logs(
             ssh_private_keys,
             jpd,
             jrd,
+            job_model,
             job_model.run,
             job_model,
             job_update_map,
         )
-    except client.PeerConnectionError as e:
+    except PeerConnectionError as e:
         # An unreachable runner has nothing left to give, and waiting out the deadline would
         # only delay terminating a job whose instance is likely gone already.
         logger.debug("%s: can't collect the last logs: %s", fmt(job_model), e)
@@ -1020,8 +1025,9 @@ async def _stop_container(
                 job_provisioning_data,
                 None,
                 job_model,
+                job_model,
             )
-        except client.PeerConnectionError as e:
+        except PeerConnectionError as e:
             logger.debug("%s: can't stop container, shim is unreachable: %s", fmt(job_model), e)
             return False
     return True

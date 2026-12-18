@@ -17,7 +17,7 @@ from dstack._internal.server.models import (
 from dstack._internal.server.schemas.sshproxy import GetUpstreamResponse, UpstreamHost
 from dstack._internal.server.services.jobs import get_job_runtime_data, get_job_spec
 from dstack._internal.server.services.runs import get_run_spec
-from dstack._internal.server.services.ssh import get_container_ssh_credentials
+from dstack._internal.server.services.ssh_targets.containers import get_container_ssh_credentials
 
 
 async def get_upstream_response(
