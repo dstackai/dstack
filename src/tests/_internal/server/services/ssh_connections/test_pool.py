@@ -1,6 +1,8 @@
+import asyncio
 import threading
+from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Optional
+from typing import Optional, cast
 from unittest.mock import Mock, patch
 
 import pytest
@@ -56,6 +58,20 @@ class TestSSHConnectionSpec:
             make_spec(via=make_spec(hostname="vm", reusable=False))
 
 
+async def wait_for(condition: Callable[[], bool], timeout: float = 5) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not condition():
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError("condition not met in time")
+        await asyncio.sleep(0.01)
+
+
+def use(pool: SSHConnectionPool, spec: SSHConnectionSpec) -> Mock:
+    """Takes a connection from the pool and releases it. Returns the mock connection."""
+    with pool.connection(spec) as conn:
+        return cast(Mock, conn)
+
+
 @pytest.fixture
 def conns():
     conns: list[Mock] = []
@@ -69,6 +85,8 @@ def conns():
         conn.conn_dir = conn_dir
         conn.via = via
         conn.is_alive.return_value = True
+        conn.opened_in = None
+        conn.open.side_effect = lambda: setattr(conn, "opened_in", threading.current_thread())
         conns.append(conn)
         return conn
 
@@ -80,17 +98,17 @@ def conns():
 
 
 @pytest.fixture
-def pool(tmp_path: Path) -> SSHConnectionPool:
-    return SSHConnectionPool(base_dir=tmp_path / "conns")
+def pool(tmp_path: Path) -> Generator[SSHConnectionPool, None, None]:
+    pool = SSHConnectionPool(base_dir=tmp_path / "conns")
+    yield pool
+    pool.close()
 
 
 class TestSSHConnectionPool:
     def test_reuses_connection_by_key(self, pool: SSHConnectionPool, conns: list[Mock]):
-        with pool.connection(make_spec()) as first:
-            pass
+        first = use(pool, make_spec())
         # specs are compared by key, not by identity or secrets
-        with pool.connection(make_spec()) as second:
-            pass
+        second = use(pool, make_spec())
         assert first is second
         assert len(conns) == 1
         assert conns[0].open.call_count == 1
@@ -141,8 +159,8 @@ class TestSSHConnectionPool:
         assert len(conns) == 1
 
     def test_invalidate(self, pool: SSHConnectionPool, conns: list[Mock]):
-        with pool.connection(make_spec()) as conn:
-            pool.invalidate(conn)
+        conn = use(pool, make_spec())
+        pool.invalidate(conn)
         assert conn.close.call_count == 1
         with pool.connection(make_spec()):
             pass
@@ -151,15 +169,13 @@ class TestSSHConnectionPool:
     def test_invalidate_ignores_replaced_connection(
         self, pool: SSHConnectionPool, conns: list[Mock]
     ):
-        with pool.connection(make_spec()) as stale:
-            pool.invalidate(stale)
-        with pool.connection(make_spec()) as fresh:
-            pass
+        stale = use(pool, make_spec())
+        pool.invalidate(stale)
+        fresh = use(pool, make_spec())
         # e.g. a concurrent caller that got the stale connection reports it again
         pool.invalidate(stale)
         assert fresh.close.call_count == 0
-        with pool.connection(make_spec()) as conn:
-            assert conn is fresh
+        assert use(pool, make_spec()) is fresh
 
     def test_drop_owner(self, pool: SSHConnectionPool, conns: list[Mock]):
         with pool.connection(make_spec(hostname="a1", owner="a")):
@@ -250,12 +266,9 @@ class TestSSHConnectionPoolVia:
     def test_opens_parent_first_and_shares_it(
         self, pool: SSHConnectionPool, conns: list[Mock], parent_spec: SSHConnectionSpec
     ):
-        with pool.connection(self.child_spec(parent_spec, port=8000)) as child1:
-            pass
-        with pool.connection(self.child_spec(parent_spec, port=8001)) as child2:
-            pass
-        with pool.connection(parent_spec) as parent:
-            pass
+        child1 = use(pool, self.child_spec(parent_spec, port=8000))
+        child2 = use(pool, self.child_spec(parent_spec, port=8001))
+        parent = use(pool, parent_spec)
 
         assert conns == [parent, child1, child2]
         assert child1.via is parent and child2.via is parent
@@ -263,8 +276,7 @@ class TestSSHConnectionPoolVia:
     def test_dropping_parent_drops_children(
         self, pool: SSHConnectionPool, conns: list[Mock], parent_spec: SSHConnectionSpec
     ):
-        with pool.connection(self.child_spec(parent_spec)) as child:
-            pass
+        child = use(pool, self.child_spec(parent_spec))
         parent = child.via
 
         # the child's owner differs from the parent's
@@ -272,15 +284,14 @@ class TestSSHConnectionPoolVia:
 
         assert parent.close.call_count == 1
         assert child.close.call_count == 1
-        with pool.connection(self.child_spec(parent_spec)) as new_child:
-            pass
+        new_child = use(pool, self.child_spec(parent_spec))
         assert new_child is not child and new_child.via is not parent
 
     def test_dropping_child_keeps_parent(
         self, pool: SSHConnectionPool, conns: list[Mock], parent_spec: SSHConnectionSpec
     ):
-        with pool.connection(self.child_spec(parent_spec)) as child:
-            pool.invalidate(child)
+        child = use(pool, self.child_spec(parent_spec))
+        pool.invalidate(child)
         parent = child.via
 
         assert child.close.call_count == 1
@@ -290,13 +301,11 @@ class TestSSHConnectionPoolVia:
     def test_dead_parent_is_reopened_with_children(
         self, pool: SSHConnectionPool, conns: list[Mock], parent_spec: SSHConnectionSpec
     ):
-        with pool.connection(self.child_spec(parent_spec)) as child:
-            pass
+        child = use(pool, self.child_spec(parent_spec))
         parent = child.via
         parent.is_alive.return_value = False
 
-        with pool.connection(self.child_spec(parent_spec)) as new_child:
-            pass
+        new_child = use(pool, self.child_spec(parent_spec))
 
         assert parent.close.call_count == 1
         assert child.close.call_count == 1
@@ -306,8 +315,7 @@ class TestSSHConnectionPoolVia:
     def test_parent_dropped_while_child_opens(
         self, pool: SSHConnectionPool, conns: list[Mock], parent_spec: SSHConnectionSpec
     ):
-        with pool.connection(parent_spec) as parent:
-            pass
+        parent = use(pool, parent_spec)
         child_spec = self.child_spec(parent_spec)
 
         def drop_parent_during_open(spec, conn_dir=None, via=None):
@@ -328,17 +336,14 @@ class TestSSHConnectionPoolVia:
         child = conns[-1]
         assert child.close.call_count == 1
 
-        with pool.connection(child_spec) as new_child:
-            pass
+        new_child = use(pool, child_spec)
         assert new_child is not child
 
     def test_non_reusable_child_through_pooled_parent(
         self, pool: SSHConnectionPool, conns: list[Mock], parent_spec: SSHConnectionSpec
     ):
-        with pool.connection(self.child_spec(parent_spec, reusable=False)) as child:
-            pass
-        with pool.connection(parent_spec) as parent:
-            pass
+        child = use(pool, self.child_spec(parent_spec, reusable=False))
+        parent = use(pool, parent_spec)
 
         assert child.via is parent
         assert child.close.call_count == 1
@@ -348,8 +353,89 @@ class TestSSHConnectionPoolVia:
         self, pool: SSHConnectionPool, conns: list[Mock]
     ):
         parent_spec = make_spec(hostname="vm", reusable=False)
-        with pool.connection(self.child_spec(parent_spec, reusable=False)) as child:
+        with pool.connection(self.child_spec(parent_spec, reusable=False)) as conn:
+            child = cast(Mock, conn)
             assert child.via.close.call_count == 0
 
         assert child.close.call_count == 1
         assert child.via.close.call_count == 1
+
+
+@pytest.mark.asyncio
+class TestSSHConnectionPoolAsync:
+    async def test_pooled_connection_stays_open(self, pool: SSHConnectionPool, conns: list[Mock]):
+        async with pool.aconnection(make_spec()) as first:
+            pass
+        async with pool.aconnection(make_spec()) as second:
+            pass
+
+        assert first is second
+        assert conns[0].close.call_count == 0
+        # opened in the pool's threads, not in the event loop thread
+        assert conns[0].opened_in is not None
+        assert conns[0].opened_in is not threading.current_thread()
+
+    async def test_non_reusable_connection_is_closed(
+        self, pool: SSHConnectionPool, conns: list[Mock]
+    ):
+        with pytest.raises(RuntimeError):
+            async with pool.aconnection(make_spec(reusable=False)):
+                assert conns[0].close.call_count == 0
+                raise RuntimeError("request failed")
+
+        assert conns[0].close.call_count == 1
+
+    async def test_open_error_raises(self, pool: SSHConnectionPool):
+        with patch(
+            "dstack._internal.server.services.ssh_connections.pool.SSHMasterConnection"
+        ) as conn_cls:
+            conn_cls.return_value.open.side_effect = SSHError("no route")
+            with pytest.raises(SSHError, match="no route"):
+                async with pool.aconnection(make_spec()):
+                    pass
+
+    async def test_closed_pool_raises(self, pool: SSHConnectionPool, conns: list[Mock]):
+        async with pool.aconnection(make_spec()):
+            pass
+
+        pool.close()
+
+        with pytest.raises(SSHError, match="closed"):
+            async with pool.aconnection(make_spec()):
+                pass
+
+    @pytest.mark.parametrize("reusable", [True, False])
+    async def test_cancelled_while_opening(self, pool: SSHConnectionPool, reusable: bool):
+        opening = threading.Event()
+        release = threading.Event()
+
+        def slow_open():
+            opening.set()
+            release.wait(timeout=5)
+
+        async def use_connection():
+            async with pool.aconnection(make_spec(reusable=reusable)):
+                pass
+
+        with patch(
+            "dstack._internal.server.services.ssh_connections.pool.SSHMasterConnection"
+        ) as conn_cls:
+            conn = conn_cls.return_value
+            conn.key = make_spec(reusable=reusable).key
+            conn.open.side_effect = slow_open
+            task = asyncio.create_task(use_connection())
+            await asyncio.to_thread(opening.wait, 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            release.set()
+            # The open completes in the background
+            if reusable:
+                await wait_for(lambda: pool._connections.get(conn.key) is conn)
+            else:
+                await wait_for(lambda: conn.close.call_count == 1)
+
+        if reusable:
+            assert conn.close.call_count == 0
+            async with pool.aconnection(make_spec()) as pooled:
+                assert pooled is conn

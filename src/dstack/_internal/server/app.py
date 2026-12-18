@@ -232,8 +232,7 @@ async def lifespan(app: FastAPI):
     await job_server_connections_pool.remove_all()
     service_conn_pool = await get_injector_from_app(app).get_service_connection_pool()
     await service_conn_pool.remove_all()
-    if settings.SERVER_SSH_POOL_ENABLED:
-        await run_async(get_ssh_connection_pool().close)
+    await run_async(get_ssh_connection_pool().close)
     await get_db().engine.dispose()
     # Let checked-out DB connections close as dispose() only closes checked-in connections
     await asyncio.sleep(3)

@@ -78,6 +78,8 @@ from dstack._internal.server.services.pipelines import PipelineHinterProtocol
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
 from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
+from dstack._internal.server.services.ssh_targets.containers import JobOwner
+from dstack._internal.server.services.ssh_targets.pool import get_ssh_connection_pool
 from dstack._internal.server.services.volumes import (
     volume_model_to_volume,
 )
@@ -754,6 +756,7 @@ async def _process_terminating_job(
                 ),
                 fmt(job_model),
             )
+    await common.run_async(get_ssh_connection_pool().drop_owner, JobOwner(job_model.id))
 
     (
         result.volume_update_rows,

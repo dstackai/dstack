@@ -582,14 +582,13 @@ class TestServiceRouterWorkerSyncWorker:
         await session.commit()
         item = _sync_row_to_pipeline_item(sync_row)
 
-        # Patching the tunnel itself keeps `get_container_ssh_credentials()` real, so the test
+        # Patching the tunnel itself keeps `get_job_connection_spec()` real, so the test
         # covers the job/instance/project attributes it reads.
         tunnel_mock = MagicMock()
         ssh_error = SSHError("connection refused")
-        tunnel_mock.return_value.__aenter__ = AsyncMock(side_effect=ssh_error)
-        tunnel_mock.return_value.__aexit__ = AsyncMock(return_value=False)
+        tunnel_mock.return_value.open.side_effect = ssh_error
         with patch(
-            "dstack._internal.server.services.ssh_targets.containers.SSHTunnel", tunnel_mock
+            "dstack._internal.server.services.ssh_connections.connection.SSHTunnel", tunnel_mock
         ):
             await worker.process(item)
 

@@ -1,15 +1,37 @@
+import uuid
 from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import Optional
 
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
 from dstack._internal.core.models.instances import SSHConnectionParams
 from dstack._internal.core.models.runs import JobRuntimeData
-from dstack._internal.core.services.ssh.tunnel import SSH_DEFAULT_OPTIONS, SocketPair, SSHTunnel
+from dstack._internal.core.services.ssh.tunnel import SSH_DEFAULT_OPTIONS
+from dstack._internal.server import settings
 from dstack._internal.server.models import JobModel
-from dstack._internal.server.services.instances import get_instance_remote_connection_info
+from dstack._internal.server.services.instances import (
+    get_instance_remote_connection_info,
+    get_instance_ssh_private_keys,
+)
 from dstack._internal.server.services.jobs import get_job_provisioning_data, get_job_runtime_data
+from dstack._internal.server.services.ssh_connections.spec import (
+    Forward,
+    SSHConnectionSpec,
+    SSHHop,
+)
+from dstack._internal.server.services.ssh_targets.instances import get_instance_connection_spec
 from dstack._internal.utils.common import get_or_error
 from dstack._internal.utils.path import FileContent
+
+JOB_SSH_CONNECT_TIMEOUT = timedelta(seconds=10)
+
+
+@dataclass(frozen=True)
+class JobOwner:
+    """Owns the connections to a job's container."""
+
+    job_id: uuid.UUID
 
 
 def get_container_ssh_credentials(
@@ -56,14 +78,11 @@ def get_container_ssh_credentials(
         )
         instance_project_key = FileContent(instance.project.ssh_private_key)
         hosts.append((instance_proxy, instance_project_key))
-        ssh_port = DSTACK_RUNNER_SSH_PORT
         jrd = job_runtime_data or get_job_runtime_data(job)
-        if jrd is not None and jrd.ports is not None:
-            ssh_port = jrd.ports.get(ssh_port, ssh_port)
         target_host = SSHConnectionParams(
             hostname="localhost",
             username="root",
-            port=ssh_port,
+            port=_get_container_ssh_port(jrd),
         )
         hosts.append((target_host, job_project_key))
     else:
@@ -85,21 +104,81 @@ def get_container_ssh_credentials(
     return hosts
 
 
-def container_ssh_tunnel(
-    job: JobModel,
-    forwarded_sockets: Iterable[SocketPair] = (),
-    options: dict[str, str] = SSH_DEFAULT_OPTIONS,
-) -> SSHTunnel:
+def get_job_connection_spec(job: JobModel, ports: Iterable[int]) -> SSHConnectionSpec:
     """
-    Build SSHTunnel for connecting to the container running the specified job.
+    Returns the spec of a connection to the SSH server inside the job container that forwards
+    `ports` of the container.
+
+    On VM-based backends and SSH instances, the connection goes through the instance's
+    connection (see `get_instance_connection_spec()`), so that runner calls and job
+    connections share one SSH connection to the instance.
+
+    Args:
+        job: `JobModel` with `project`, `instance` and `instance.project` fields loaded.
+        ports: The container ports to forward. Connections are reused only for the same
+            `ports`, so callers should pass the same `ports` for the same purpose.
     """
-    hosts = get_container_ssh_credentials(job)
-    target, identity = hosts[-1]
-    return SSHTunnel(
-        destination=f"{target.username}@{target.hostname}",
-        port=target.port,
-        ssh_proxies=hosts[:-1],
-        identity=identity,
-        forwarded_sockets=forwarded_sockets,
+    instance = get_or_error(job.instance)
+    jpd = get_job_provisioning_data(job)
+    assert jpd is not None
+    assert jpd.hostname is not None
+    assert jpd.ssh_port is not None
+    jrd = get_job_runtime_data(job)
+    job_project_key = FileContent(job.project.ssh_private_key)
+    reusable = settings.SERVER_SSH_POOL_ENABLED
+    forwards = tuple(Forward(host="localhost", port=port) for port in ports)
+    options = {
+        **SSH_DEFAULT_OPTIONS,
+        "ConnectTimeout": str(int(JOB_SSH_CONNECT_TIMEOUT.total_seconds())),
+        # Auto-close half-opened connections (the container not responding).
+        "ServerAliveInterval": "10",
+        "ServerAliveCountMax": "3",
+        # Set ControlPersist to auto-close orphaned background ssh process
+        # in case dstack server shutdown is not graceful.
+        "ControlPersist": "2m",
+    }
+
+    if jpd.dockerized:
+        # The instance connection reaches the SSH instance's head proxy, if any, since it is
+        # also set as `JobProvisioningData.ssh_proxy`.
+        instance_spec = get_instance_connection_spec(
+            get_instance_ssh_private_keys(instance), jpd, jrd
+        )
+        return SSHConnectionSpec(
+            target=SSHConnectionParams(
+                hostname="localhost",
+                username="root",
+                port=_get_container_ssh_port(jrd),
+            ),
+            identity=job_project_key,
+            forwards=forwards,
+            owner=JobOwner(job.id),
+            reusable=reusable and instance_spec.reusable,
+            via=instance_spec,
+            options=options,
+        )
+
+    hops: tuple[SSHHop, ...] = ()
+    if jpd.ssh_proxy is not None:
+        # See `get_container_ssh_credentials()` on why the job's project key is used.
+        hops = (SSHHop(params=jpd.ssh_proxy, identity=job_project_key),)
+    return SSHConnectionSpec(
+        target=SSHConnectionParams(
+            hostname=jpd.hostname,
+            username=jpd.username,
+            port=jpd.ssh_port,
+        ),
+        identity=job_project_key,
+        forwards=forwards,
+        owner=JobOwner(job.id),
+        reusable=reusable,
+        hops=hops,
         options=options,
     )
+
+
+def _get_container_ssh_port(jrd: Optional[JobRuntimeData]) -> int:
+    """Returns the host port of the container's SSH server on VM-based backends."""
+    if jrd is not None and jrd.ports is not None:
+        return jrd.ports.get(DSTACK_RUNNER_SSH_PORT, DSTACK_RUNNER_SSH_PORT)
+    return DSTACK_RUNNER_SSH_PORT

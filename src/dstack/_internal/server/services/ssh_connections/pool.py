@@ -1,8 +1,11 @@
+import asyncio
 import shutil
 import threading
-from collections.abc import Generator, Hashable
-from contextlib import ExitStack, contextmanager
+from collections.abc import AsyncGenerator, Generator, Hashable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, contextmanager
 from pathlib import Path
+from typing import Optional
 from weakref import WeakValueDictionary
 
 from dstack._internal.core.errors import SSHError
@@ -19,10 +22,12 @@ from dstack._internal.utils.logging import get_logger
 logger = get_logger(__name__)
 
 
-# The pool has a sync interface because runner/shim clients and their callers are sync.
 class SSHConnectionPool:
     """
     A cache of SSH master connections, keyed by `SSHConnectionSpec.key`.
+
+    Sync callers (e.g. runner/shim clients) use `connection()`, async callers use
+    `aconnection()`, which runs the blocking work in the pool's own threads.
 
     Connections are opened lazily and kept until they die (`ControlPersist` reaps idle ones),
     are invalidated by a caller, or are dropped with their owner.
@@ -32,12 +37,18 @@ class SSHConnectionPool:
     processes must not share one base dir.
     """
 
-    def __init__(self, base_dir: Path):
+    def __init__(self, base_dir: Path, max_async_workers: int = 32):
         """
         Args:
             base_dir: The dir for connection dirs.
+            max_async_workers: How many connections `aconnection()` callers may open or close
+                at once. Opening a connection takes a full SSH handshake, which can take
+                seconds, so the pool uses its own threads rather than the event loop's default
+                executor.
         """
         self._base_dir = base_dir
+        self._max_async_workers = max_async_workers
+        self._executor: Optional[ThreadPoolExecutor] = None
         self._connections: dict[SSHConnectionKey, SSHMasterConnection] = {}
         """
         Opened connections. An entry is added, replaced, or removed only by a thread holding
@@ -54,7 +65,8 @@ class SSHConnectionPool:
         self._closed = False
         self._state_lock = threading.Lock()
         """
-        Guards `_connections` writes and iteration, `_children`, `_access_locks`, and `_closed`.
+        Guards `_connections` writes and iteration, `_children`, `_access_locks`, `_closed`,
+        and `_executor`.
         Held only for the operations on them, never while opening or closing a connection.
 
         Lock order: a parent's access lock, then a child's access lock, then `_state_lock`.
@@ -83,6 +95,34 @@ class SSHConnectionPool:
             conn.open()
             stack.callback(conn.close)
             yield conn
+
+    @asynccontextmanager
+    async def aconnection(
+        self, spec: SSHConnectionSpec
+    ) -> AsyncGenerator[SSHMasterConnection, None]:
+        """
+        The async counterpart of `connection()`. Opening and closing run in the pool's threads.
+
+        If the caller is cancelled while the connection is opening, the open completes in the
+        background: a reusable connection stays in the pool, a non-reusable one is closed.
+
+        Raises:
+            SSHError: the connection could not be opened, or the pool is closed.
+        """
+        loop = asyncio.get_running_loop()
+        executor = self._get_executor()
+        cm = self.connection(spec)
+        opening = loop.run_in_executor(executor, cm.__enter__)
+        try:
+            conn = await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            opening.add_done_callback(lambda f: _exit_if_entered(f, cm, executor))
+            raise
+        try:
+            yield conn
+        finally:
+            # The connection is released the same way whether or not the block raised.
+            await asyncio.shield(loop.run_in_executor(executor, cm.__exit__, None, None, None))
 
     def invalidate(self, conn: SSHMasterConnection) -> None:
         """
@@ -121,18 +161,21 @@ class SSHConnectionPool:
 
     def close(self) -> None:
         """
-        Closes all connections and prevents new ones from being opened.
-        Safe to call concurrently with in-flight `connection()` calls,
-        which raise `SSHError` after `close()`.
+        Closes all connections, prevents new ones from being opened, and stops the pool's
+        threads. Safe to call concurrently with in-flight `connection()` and `aconnection()`
+        calls, which raise `SSHError` after `close()`.
         """
         with self._state_lock:
             self._closed = True
             # self._connections holds cached connections, and
             # self._access_locks may hold mid-open connections not yet cached.
             keys = set(self._connections) | set(self._access_locks.keys())
+            executor = self._executor
         logger.debug("Closing %d SSH connection(s)", len(keys))
         for key in keys:
             self._drop(key)
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
 
     def _get_or_open(self, spec: SSHConnectionSpec) -> SSHMasterConnection:
         key = spec.key
@@ -185,6 +228,16 @@ class SSHConnectionPool:
         for child in children:
             self._drop(child)
 
+    def _get_executor(self) -> ThreadPoolExecutor:
+        with self._state_lock:
+            if self._closed:
+                raise SSHError("The SSH connection pool is closed")
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=self._max_async_workers, thread_name_prefix="ssh-connections"
+                )
+            return self._executor
+
     def _get_access_lock(self, key: SSHConnectionKey) -> threading.Lock:
         with self._state_lock:
             lock = self._access_locks.get(key)
@@ -193,3 +246,15 @@ class SSHConnectionPool:
             lock = threading.Lock()
             self._access_locks[key] = lock
             return lock
+
+
+def _exit_if_entered(
+    opening: asyncio.Future, cm: AbstractContextManager, executor: ThreadPoolExecutor
+) -> None:
+    if opening.cancelled() or opening.exception() is not None:
+        return
+    try:
+        executor.submit(cm.__exit__, None, None, None)
+    except RuntimeError:
+        # The pool was closed. A connection that is not cached is left for ControlPersist.
+        pass
