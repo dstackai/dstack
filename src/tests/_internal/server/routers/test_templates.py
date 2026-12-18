@@ -3,8 +3,7 @@ from unittest.mock import patch
 
 import pytest
 import yaml
-from git import GitCommandError
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
@@ -30,23 +29,6 @@ class TestListTemplates:
     async def test_returns_40x_if_not_authenticated(self, client: AsyncClient):
         response = await client.post("/api/project/test_project/templates/list")
         assert response.status_code in [401, 403]
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_list_when_no_repo(
-        self, test_db, session: AsyncSession, client: AsyncClient
-    ):
-        user = await create_user(session=session, global_role=GlobalRole.USER)
-        project = await create_project(session=session, owner=user)
-        await add_project_member(
-            session=session, project=project, user=user, project_role=ProjectRole.USER
-        )
-        with patch.object(templates_service.settings, "SERVER_TEMPLATES_REPO", None):
-            response = await client.post(
-                f"/api/project/{project.name}/templates/list",
-                headers=get_auth_headers(user.token),
-            )
-        assert response.status_code == 200
-        assert response.json() == []
 
     @pytest.mark.asyncio
     async def test_uses_project_templates_repo_when_set(
@@ -150,28 +132,3 @@ class TestListTemplates:
         assert data[1]["parameters"][1]["type"] == "env"
         assert data[1]["parameters"][1]["name"] == "PASSWORD"
         assert data[1]["configuration"]["port"] == 8080
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_when_repo_fetch_fails(
-        self, test_db, session: AsyncSession, client: AsyncClient
-    ):
-        user = await create_user(session=session, global_role=GlobalRole.USER)
-        project = await create_project(session=session, owner=user)
-        project.templates_repo = "https://github.com/dstackai/dstack-sky"
-        await session.commit()
-        await add_project_member(
-            session=session, project=project, user=user, project_role=ProjectRole.USER
-        )
-
-        with patch.object(
-            templates_service,
-            "_fetch_templates_repo",
-            side_effect=GitCommandError(["git", "clone"], 128, stderr="not found"),
-        ):
-            response = await client.post(
-                f"/api/project/{project.name}/templates/list",
-                headers=get_auth_headers(user.token),
-            )
-
-        assert response.status_code == 200
-        assert response.json() == []

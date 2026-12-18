@@ -2,15 +2,12 @@ import concurrent.futures
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Dict, List, Literal, Optional, Tuple
 
 import google.api_core.exceptions
-
-# Pyright infers compute_v1 enum members as ints in the huge generated types module,
-# so accessing `.name` on them needs a pyright ignore.
 import google.cloud.compute_v1 as compute_v1
 import gpuhunt
 from cachetools import TTLCache, cachedmethod
@@ -59,6 +56,7 @@ from dstack._internal.core.consts import DSTACK_OS_IMAGE_WITH_PROPRIETARY_NVIDIA
 from dstack._internal.core.errors import (
     ComputeError,
     ComputeResourceNotFoundError,
+    InstancePreemptedError,
     NoCapacityError,
     PlacementGroupInUseError,
     ProvisioningError,
@@ -72,7 +70,6 @@ from dstack._internal.core.models.backends.orphans import (
 )
 from dstack._internal.core.models.common import (
     CoreModel,
-    validate_extra_ignore,
     validate_json_extra_ignore,
 )
 from dstack._internal.core.models.gateways import (
@@ -112,10 +109,8 @@ RESERVATION_PATTERN = re.compile(
 RESOURCE_NAME_PATTERN = re.compile(r"[a-z0-9-]+")
 TPU_VERSIONS = [tpu.name for tpu in KNOWN_TPUS]
 DEFAULT_GATEWAY_INSTANCE_TYPE = "e2-medium"
-
-
-class GCPOfferBackendData(CoreModel):
-    is_dws_calendar_mode: bool = False
+# The instance worker polls again after a transient error.
+ZONE_OPERATION_REQUEST_TIMEOUT = 10
 
 
 class GCPVolumeDiskBackendData(CoreModel):
@@ -159,6 +154,7 @@ class GCPCompute(
         self.config = config
         self.credentials, _ = auth.authenticate(config.creds, self.config.project_id)
         self.instances_client = compute_v1.InstancesClient(credentials=self.credentials)
+        self.zone_operations_client = compute_v1.ZoneOperationsClient(credentials=self.credentials)
         self.firewalls_client = compute_v1.FirewallsClient(credentials=self.credentials)
         self.regions_client = compute_v1.RegionsClient(credentials=self.credentials)
         self.subnetworks_client = compute_v1.SubnetworksClient(credentials=self.credentials)
@@ -196,7 +192,10 @@ class GCPCompute(
         regions = get_or_error(self.config.regions)
         zones_by_key: Dict[Tuple, List[str]] = {}
         catalog_item_filter = _make_catalog_item_filter(
-            regions, zones_by_key, allow_tpu=self.config.allow_tpu
+            regions,
+            zones_by_key,
+            allow_tpu=self.config.allow_tpu,
+            experimental_instance_types=set(self.config.experimental_instance_types or []),
         )
         offers = get_catalog_offers(
             backend=BackendType.GCP,
@@ -276,11 +275,11 @@ class GCPCompute(
 
             def reserved_offers_filter(offer: InstanceOfferWithAvailability) -> bool:
                 """Remove reserved-only offers"""
-                if validate_extra_ignore(
-                    GCPOfferBackendData, offer.backend_data
-                ).is_dws_calendar_mode:
-                    return False
-                return True
+                # The filter runs for every offer that matches the requirements, often tens
+                # of thousands per query, so it reads the flag from `backend_data` (gpuhunt's
+                # `provider_data`) directly. Validating `backend_data` into a model is ~20x
+                # slower per offer.
+                return not offer.backend_data.get("is_dws_calendar_mode", False)
 
             return reserved_offers_filter
 
@@ -513,11 +512,12 @@ class GCPCompute(
                 placement_policy=placement_policy,
                 reservation=reservation,
             )
+            backend_data = {"zone": zone}
             try:
-                # GCP needs some time to return an error in case of no capacity (< 30s).
-                # Call wait_for_operation() to get the capacity error and try another option.
-                # If the request succeeds, we'll probably timeout and update_provisioning_data() will get hostname.
+                # Try another zone for an early stockout. A late failure is checked while
+                # waiting for the VM's IP in update_provisioning_data().
                 operation = self.instances_client.insert(request=request)
+                backend_data["create_operation"] = operation.name
                 gcp_resources.wait_for_extended_operation(operation, timeout=30)
             except google.api_core.exceptions.BadRequest as e:
                 if "Network profile only allows resource creation in location" in e.message:
@@ -548,7 +548,7 @@ class GCPCompute(
                 ssh_port=22,
                 dockerized=True,
                 ssh_proxy=None,
-                backend_data=json.dumps({"zone": zone}),
+                backend_data=json.dumps(backend_data),
             )
         raise NoCapacityError()
 
@@ -559,14 +559,9 @@ class GCPCompute(
         project_ssh_private_key: str,
     ):
         allocate_public_ip = self.config.allocate_public_ips
-        zone = provisioning_data.region
-        is_tpu = False
-        if provisioning_data.backend_data is not None:
-            backend_data_dict = json.loads(provisioning_data.backend_data)
-            zone = backend_data_dict["zone"]
-            is_tpu = backend_data_dict.get("is_tpu", False)
-
-        if is_tpu:
+        backend_data = json.loads(provisioning_data.backend_data or "{}")
+        zone = backend_data.get("zone", provisioning_data.region)
+        if backend_data.get("is_tpu"):
             node_request = tpu_v2.GetNodeRequest(
                 name=f"projects/{self.config.project_id}/locations/{zone}/nodes/{provisioning_data.instance_id}",
             )
@@ -595,17 +590,65 @@ class GCPCompute(
                 project=self.config.project_id, zone=zone, instance=provisioning_data.instance_id
             )
         except google.api_core.exceptions.NotFound:
-            raise ProvisioningError("Failed to get instance IP address. Instance not found.")
+            instance = None
 
-        if instance.status in ["PROVISIONING", "STAGING"]:
-            return
-        if instance.status == "RUNNING":
-            provisioning_data.hostname = _get_instance_ip(instance, allocate_public_ip)
-            provisioning_data.internal_ip = instance.network_interfaces[0].network_i_p
-            return
-        raise ProvisioningError(
-            f"Failed to get instance IP address. Instance status: {instance.status}"
+        if instance is None:
+            failure = "Instance not found."
+        else:
+            if instance.status in ["PROVISIONING", "STAGING"]:
+                return
+            if instance.status == "RUNNING":
+                provisioning_data.hostname = _get_instance_ip(instance, allocate_public_ip)
+                provisioning_data.internal_ip = instance.network_interfaces[0].network_i_p
+                return
+            failure = f"Instance status: {instance.status}"
+
+        operation_name = backend_data.get("create_operation")
+        if operation_name is not None:
+            try:
+                if not self._check_vm_create_operation(
+                    zone, operation_name, spot=provisioning_data.instance_type.resources.spot
+                ):
+                    return
+            except (google.api_core.exceptions.Forbidden, google.api_core.exceptions.NotFound):
+                # Operations can expire, and listing preemptions requires optional permissions.
+                pass
+        raise ProvisioningError(f"Failed to get instance IP address. {failure}")
+
+    def _check_vm_create_operation(self, zone: str, name: str, spot: bool) -> bool:
+        """Return False while creation is pending. Raise for a confirmed stockout or preemption."""
+        operation = self.zone_operations_client.get(
+            project=self.config.project_id,
+            zone=zone,
+            operation=name,
+            retry=None,
+            timeout=ZONE_OPERATION_REQUEST_TIMEOUT,
         )
+        if operation.status != compute_v1.Operation.Status.DONE:
+            return False
+        for error in operation.error.errors:
+            if error.code in (
+                "ZONE_RESOURCE_POOL_EXHAUSTED",
+                "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS",
+            ):
+                raise NoCapacityError(error.message or error.code)
+        if not operation.error.errors and spot and operation.target_id:
+            preemptions = self.zone_operations_client.list(
+                request=compute_v1.ListZoneOperationsRequest(
+                    project=self.config.project_id,
+                    zone=zone,
+                    filter=(
+                        f'(targetId = "{operation.target_id}") AND '
+                        '(operationType = "compute.instances.preempted")'
+                    ),
+                    max_results=1,
+                ),
+                retry=None,
+                timeout=ZONE_OPERATION_REQUEST_TIMEOUT,
+            )
+            if any(preemptions):
+                raise InstancePreemptedError("GCP preempted the Spot VM during startup")
+        return True
 
     def create_placement_group(
         self,
@@ -837,7 +880,7 @@ class GCPCompute(
         logger.debug("Creating health check for gateway %s...", configuration.gateway_name)
         health_check = compute_v1.HealthCheck()
         health_check.name = health_check_name
-        health_check.type_ = compute_v1.HealthCheck.Type.HTTP.name  # pyright: ignore[reportAttributeAccessIssue]
+        health_check.type_ = compute_v1.HealthCheck.Type.HTTP.name
         health_check.http_health_check = compute_v1.HTTPHealthCheck(port=80)
         operation = self.region_health_checks_client.insert(
             project=self.config.project_id,
@@ -849,20 +892,20 @@ class GCPCompute(
 
         logger.debug("Creating backend service for gateway %s...", configuration.gateway_name)
         load_balancing_scheme = (
-            compute_v1.BackendService.LoadBalancingScheme.EXTERNAL_MANAGED.name  # pyright: ignore[reportAttributeAccessIssue]
+            compute_v1.BackendService.LoadBalancingScheme.EXTERNAL_MANAGED.name
             if configuration.public_ip
-            else compute_v1.BackendService.LoadBalancingScheme.INTERNAL_MANAGED.name  # pyright: ignore[reportAttributeAccessIssue]
+            else compute_v1.BackendService.LoadBalancingScheme.INTERNAL_MANAGED.name
         )
         backend_service = compute_v1.BackendService()
         backend_service.name = backend_service_name
         backend_service.load_balancing_scheme = load_balancing_scheme
-        backend_service.protocol = compute_v1.BackendService.Protocol.HTTP.name  # pyright: ignore[reportAttributeAccessIssue]
+        backend_service.protocol = compute_v1.BackendService.Protocol.HTTP.name
         backend_service.port_name = "http"
         backend_service.health_checks = [health_check_resource_name]
         backend_service.backends = [
             compute_v1.Backend(
                 group=instance_group_resource_name,
-                balancing_mode=compute_v1.Backend.BalancingMode.UTILIZATION.name,  # pyright: ignore[reportAttributeAccessIssue]
+                balancing_mode=compute_v1.Backend.BalancingMode.UTILIZATION.name,
                 capacity_scaler=1.0,
             )
         ]
@@ -925,7 +968,7 @@ class GCPCompute(
         forwarding_rule = compute_v1.ForwardingRule()
         forwarding_rule.name = forwarding_rule_name
         forwarding_rule.load_balancing_scheme = load_balancing_scheme
-        forwarding_rule.I_p_protocol = compute_v1.ForwardingRule.IPProtocolEnum.TCP.name  # pyright: ignore[reportAttributeAccessIssue]
+        forwarding_rule.I_p_protocol = compute_v1.ForwardingRule.IPProtocolEnum.TCP.name
         forwarding_rule.port_range = "80" if configuration.certificate is None else "443"
         forwarding_rule.target = target_proxy_resource_name
         forwarding_rule.network = self.config.vpc_resource_name
@@ -1611,7 +1654,7 @@ def _get_tpu_resource_group(node: tpu_v2.Node) -> Optional[ListedResourceGroup]:
         provider_ref=provider_ref,
         primary_id=node_id,
         region=_get_zone_region(zone),
-        created_at=node.create_time,  # pyright: ignore[reportArgumentType]
+        created_at=node.create_time,
         description=f"TPU node {node_id} ({node.accelerator_type}, {node.state.name})",
         backend_data=GCPResourceGroupBackendData(zone=zone, is_tpu=True).model_dump_json(),
     )
@@ -1660,17 +1703,17 @@ def _is_supported_gcp_instance(instance_name: str, gpu_name: Optional[str]) -> b
     """Check if the instance is supported by dstack."""
     if _is_tpu(instance_name) and not _is_single_host_tpu(instance_name):
         return False
+    # Local SSD and bare-metal variants duplicate regular machine types at a higher price,
+    # and dstack uses neither the bundled local SSDs nor bare metal.
+    if instance_name.endswith(("-lssd", "-metal")):
+        return False
     for family in [
-        "m4-",
-        "c4-",
-        "n4-",
-        "h3-",
-        "n2-",
-        "e2-medium",
         "e2-standard-",
         "e2-highmem-",
         "e2-highcpu-",
-        "m1-",
+        "n4-",
+        "c4-",
+        "m4-",
         "a2-",
         "a3-",
         "g2-",
@@ -1694,6 +1737,7 @@ def _make_catalog_item_filter(
     zones_by_key: Dict[Tuple, List[str]],
     *,
     allow_tpu: bool,
+    experimental_instance_types: Container[str],
 ) -> Callable[[gpuhunt.CatalogItem], bool]:
     """
     Returns a filter that checks region, TPU opt-in, instance support, and deduplicates
@@ -1708,7 +1752,9 @@ def _make_catalog_item_filter(
             return False
         if not allow_tpu and item.gpu_vendor == gpuhunt.AcceleratorVendor.GOOGLE:
             return False
-        if not _is_supported_gcp_instance(item.instance_name, item.gpu_name):
+        if item.instance_name not in experimental_instance_types and not (
+            _is_supported_gcp_instance(item.instance_name, item.gpu_name)
+        ):
             return False
         key = _offer_dedup_key(item.instance_name, item.spot, item.gpu_name, region)
         zones_by_key.setdefault(key, []).append(item.location)

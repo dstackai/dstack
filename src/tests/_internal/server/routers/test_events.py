@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 import time_machine
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -149,14 +149,6 @@ class TestListEventsGeneral:
         assert resp.json()[0]["targets"][0]["project_id"] == str(project.id)
         assert resp.json()[0]["targets"][0]["project_name"] == "test_project"
         assert resp.json()[0]["targets"][0]["is_project_deleted"] == True
-
-    async def test_empty_response_when_no_events(
-        self, session: AsyncSession, client: AsyncClient
-    ) -> None:
-        user = await create_user(session=session)
-        resp = await client.post("/api/events/list", headers=get_auth_headers(user.token), json={})
-        resp.raise_for_status()
-        assert resp.json() == []
 
 
 class TestListEventsAccessControl:

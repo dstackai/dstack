@@ -3,7 +3,7 @@ import sys
 from uuid import UUID
 
 from dstack._internal.cli.commands import APIBaseCommand
-from dstack._internal.cli.services.completion import RunNameCompleter
+from dstack._internal.cli.services.completion import RunNameCompleter, set_completer
 from dstack._internal.cli.utils.common import error_console
 from dstack._internal.core.errors import CLIError, ResourceNotExistsError
 
@@ -22,12 +22,15 @@ class RunCommand(APIBaseCommand):
             "get", help="Get a run", formatter_class=self._parser.formatter_class
         )
         name_group = get_parser.add_mutually_exclusive_group(required=True)
-        name_group.add_argument(
-            "name",
-            nargs="?",
-            metavar="NAME",
-            help="The name of the run",
-        ).completer = RunNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            name_group.add_argument(
+                "name",
+                nargs="?",
+                metavar="NAME",
+                help="The name of the run",
+            ),
+            RunNameCompleter(),
+        )
         name_group.add_argument(
             "--id",
             type=str,

@@ -1,6 +1,9 @@
 from typing import Optional
 
-from dstack._internal.core.compatibility.common import get_profile_excludes
+from dstack._internal.core.compatibility.common import (
+    get_backend_options_excludes,
+    get_profile_excludes,
+)
 from dstack._internal.core.models.common import (
     IncludeExcludeSetType,
     IncludeExcludeStrDictType,
@@ -38,6 +41,8 @@ def get_apply_plan_excludes(plan: ApplyRunPlanInput) -> Optional[IncludeExcludeS
     if current_resource is not None:
         current_resource_excludes: IncludeExcludeStrDictType = {}
         apply_plan_excludes["current_resource"] = current_resource_excludes
+        if current_resource.termination_reason_message is None:
+            current_resource_excludes["termination_reason_message"] = True
         current_resource_excludes["run_spec"] = get_run_spec_excludes(current_resource.run_spec)
         current_resource_excludes["jobs"] = {
             "__all__": {
@@ -85,8 +90,7 @@ def get_run_spec_excludes(run_spec: RunSpec) -> IncludeExcludeStrDictType:
     spec_excludes: IncludeExcludeStrDictType = {}
     configuration_excludes: IncludeExcludeStrDictType = {}
     profile_excludes = get_profile_excludes(run_spec.profile)
-    for field in get_profile_excludes(run_spec.configuration):
-        configuration_excludes[field] = True
+    configuration_excludes.update(get_profile_excludes(run_spec.configuration))
 
     if isinstance(run_spec.configuration, TaskConfiguration):
         if run_spec.configuration.groups is None:
@@ -98,6 +102,9 @@ def get_run_spec_excludes(run_spec: RunSpec) -> IncludeExcludeStrDictType:
         if run_spec.configuration.groups is None:
             # Servers before 0.21.3 have no service `groups` and reject it as an extra field.
             configuration_excludes["groups"] = True
+        elif all(g.worker is None for g in run_spec.configuration.groups):
+            # Servers before 0.22.13 reject `worker` as an extra field.
+            configuration_excludes["groups"] = {"__all__": {"worker": True}}
 
     if configuration_excludes:
         spec_excludes["configuration"] = configuration_excludes
@@ -119,6 +126,11 @@ def get_job_spec_excludes(job_specs: list[JobSpec]) -> IncludeExcludeStrDictType
         spec_excludes["node_group_name"] = True
     if all(s.node_group_job_index == 0 for s in job_specs):
         spec_excludes["node_group_job_index"] = True
+    backend_options_excludes = get_backend_options_excludes(
+        [opt for s in job_specs for opt in s.requirements.backend_options or []]
+    )
+    if backend_options_excludes:
+        spec_excludes["requirements"] = {"backend_options": backend_options_excludes}
     return spec_excludes
 
 
@@ -130,4 +142,10 @@ def get_job_submission_excludes(job_submissions: list[JobSubmission]) -> Include
         "instance_type": {"resources": {"description": True}}
     }
     submission_excludes["provider_ref"] = True
+    if all(
+        s.job_runtime_data is None
+        or (s.job_runtime_data.blocks is None and s.job_runtime_data.total_blocks is None)
+        for s in job_submissions
+    ):
+        submission_excludes["job_runtime_data"] = {"blocks": True, "total_blocks": True}
     return submission_excludes

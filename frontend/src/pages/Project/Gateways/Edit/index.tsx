@@ -17,7 +17,7 @@ import {
     Spinner,
 } from 'components';
 
-import { useBreadcrumbs, useHelpPanel, useNotifications } from 'hooks';
+import { useBreadcrumbs, useHelpPanel, useNotFoundPage, useNotifications } from 'hooks';
 import { getServerError, isResponseServerError, isResponseServerFormFieldError } from 'libs';
 import { ROUTES } from 'routes';
 import {
@@ -46,10 +46,16 @@ export const EditGateway: React.FC = () => {
     const [pushNotification] = useNotifications();
     const [openHelpPanel] = useHelpPanel();
 
-    const { data, isLoading: isLoadingGateway } = useGetProjectGatewayQuery({
+    const {
+        data,
+        isLoading: isLoadingGateway,
+        error: gatewayError,
+    } = useGetProjectGatewayQuery({
         projectName: paramProjectName,
         instanceName: paramInstanceName,
     });
+
+    useNotFoundPage(gatewayError);
 
     const [setDefault, { isLoading: isSettingDefault }] = useSetDefaultProjectGatewayMutation();
     const [setWildcardDomainOfGateway, { isLoading: isUpdating }] = useSetWildcardDomainOfGatewayMutation();
@@ -171,11 +177,11 @@ export const EditGateway: React.FC = () => {
                     <Container header={<Header variant="h2">{t('gateway.edit_gateway')}</Header>}>
                         <SpaceBetween size="l">
                             <FormField label={t('gateway.edit.backend')} secondaryControl={renderSpinner()}>
-                                <InputCSD readOnly disabled={isDisabledFields} value={data?.backend ?? ''} />
+                                <InputCSD readOnly disabled={isDisabledFields} value={data?.configuration.backend ?? ''} />
                             </FormField>
 
                             <FormField label={t('gateway.edit.region')} secondaryControl={renderSpinner()}>
-                                <InputCSD readOnly disabled={isDisabledFields} value={data?.region ?? ''} />
+                                <InputCSD readOnly disabled={isDisabledFields} value={data?.configuration.region ?? ''} />
                             </FormField>
 
                             <FormField label={t('gateway.edit.external_ip')} secondaryControl={renderSpinner()}>

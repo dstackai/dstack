@@ -3,11 +3,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-import requests
 from packaging import version as pkg_version
 
 from dstack import version
 from dstack._internal.cli.utils.common import error_console
+from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -29,14 +29,14 @@ def anonymous_installation_id() -> str:
 def get_latest_version() -> Optional[str]:
     latest_version_url = f"https://get.dstack.ai/{_get_channel()}/latest-version"
     try:
-        response = requests.get(
-            latest_version_url,
-            params={
-                "anonymous_installation_id": anonymous_installation_id(),
-                "version": version.__version__,
-            },
-            timeout=5,
-        )
+        with HTTPClient(timeout=5, follow_redirects=True) as client:
+            response = client.get(
+                latest_version_url,
+                params={
+                    "anonymous_installation_id": anonymous_installation_id(),
+                    "version": version.__version__,
+                },
+            )
         if response.status_code == 200:
             return response.text.strip()
         else:

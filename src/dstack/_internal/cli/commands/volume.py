@@ -5,7 +5,7 @@ import time
 from rich.live import Live
 
 from dstack._internal.cli.commands import APIBaseCommand
-from dstack._internal.cli.services.completion import VolumeNameCompleter
+from dstack._internal.cli.services.completion import VolumeNameCompleter, set_completer
 from dstack._internal.cli.utils.common import (
     LIVE_TABLE_PROVISION_INTERVAL_SECS,
     LIVE_TABLE_REFRESH_RATE_PER_SEC,
@@ -47,10 +47,13 @@ class VolumeCommand(APIBaseCommand):
             help="Delete volumes",
             formatter_class=self._parser.formatter_class,
         )
-        delete_parser.add_argument(
-            "name",
-            help="The name of the volume",
-        ).completer = VolumeNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            delete_parser.add_argument(
+                "name",
+                help="The name of the volume",
+            ),
+            VolumeNameCompleter(),
+        )
         delete_parser.add_argument(
             "-y", "--yes", help="Don't ask for confirmation", action="store_true"
         )
@@ -59,11 +62,14 @@ class VolumeCommand(APIBaseCommand):
         get_parser = subparsers.add_parser(
             "get", help="Get a volume", formatter_class=self._parser.formatter_class
         )
-        get_parser.add_argument(
-            "name",
-            metavar="NAME",
-            help="The name of the volume",
-        ).completer = VolumeNameCompleter()  # type: ignore[attr-defined]
+        set_completer(
+            get_parser.add_argument(
+                "name",
+                metavar="NAME",
+                help="The name of the volume",
+            ),
+            VolumeNameCompleter(),
+        )
         get_parser.add_argument(
             "--json",
             action="store_true",

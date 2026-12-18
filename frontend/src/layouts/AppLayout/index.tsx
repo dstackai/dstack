@@ -1,5 +1,4 @@
 import React from 'react';
-import Avatar from 'react-avatar';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -17,6 +16,8 @@ import {
     SideNavigation,
     Tabs,
     TopNavigation,
+    TopNavigationProps,
+    UserAvatar,
 } from 'components';
 
 import { DISCORD_URL, DOCS_URL } from 'consts';
@@ -125,8 +126,6 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
     const isVisibleInfoTab = helpPanelContent.header || helpPanelContent.footer || helpPanelContent.body;
 
-    const avatarProps = product.isSky ? { githubHandle: userName } : { name: userName };
-
     const onChangeSystemModeToggle: SideNavigationProps['onFollow'] = (event) => {
         event.preventDefault();
 
@@ -156,52 +155,54 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                             href: '/',
                             logo: { src: logo, alt: 'Dstack logo' },
                         }}
-                        utilities={[
-                            {
-                                type: 'button',
-                                text: t('common.docs'),
-                                external: true,
-                                onClick: () => goToUrl(DOCS_URL, true),
-                            },
-                            {
-                                type: 'button',
-                                text: t('common.discord'),
-                                external: true,
-                                onClick: () => goToUrl(DISCORD_URL, true),
-                            },
-                            {
-                                href: 'theme-button',
-                                type: 'button',
-                                iconSvg: <ThemeIcon />,
-                                onClick: onChangeSystemModeToggle,
-                            },
-                            product.isSky && {
-                                type: 'button',
-                                iconName: 'gen-ai',
-                                text: t('common.ask_ai'),
-                                title: t('common.ask_ai'),
-                                onClick: askAi,
-                            },
-                            product.isSky && {
-                                type: 'button',
-                                iconName: 'support',
-                                title: t('common.tutorial_other'),
-                                onClick: toggleTutorialPanel,
-                            },
-                            {
-                                'data-class': 'user-menu',
-                                type: 'menu-dropdown',
-                                text: (
-                                    <div className={styles.userAvatar}>
-                                        <Avatar {...avatarProps} size="40px" />
-                                    </div>
-                                ),
-                                items: profileActions,
-                                // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-                                // @ts-ignore
-                                onItemFollow: onFollowHandler,
-                            },
-                        ].filter(Boolean)}
+                        utilities={
+                            [
+                                {
+                                    type: 'button',
+                                    text: t('common.docs'),
+                                    external: true,
+                                    onClick: () => goToUrl(DOCS_URL, true),
+                                },
+                                {
+                                    type: 'button',
+                                    text: t('common.discord'),
+                                    external: true,
+                                    onClick: () => goToUrl(DISCORD_URL, true),
+                                },
+                                {
+                                    href: 'theme-button',
+                                    type: 'button',
+                                    iconSvg: <ThemeIcon />,
+                                    onClick: onChangeSystemModeToggle,
+                                },
+                                product.isSky && {
+                                    type: 'button',
+                                    iconName: 'gen-ai',
+                                    text: t('common.ask_ai'),
+                                    title: t('common.ask_ai'),
+                                    onClick: askAi,
+                                },
+                                product.isSky && {
+                                    type: 'button',
+                                    iconName: 'support',
+                                    title: t('common.tutorial_other'),
+                                    onClick: toggleTutorialPanel,
+                                },
+                                {
+                                    'data-class': 'user-menu',
+                                    type: 'menu-dropdown',
+                                    text: (
+                                        <div className={styles.userAvatar}>
+                                            <UserAvatar userName={userName} size={40} />
+                                        </div>
+                                    ),
+                                    items: profileActions,
+                                    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+                                    // @ts-ignore
+                                    onItemFollow: onFollowHandler,
+                                },
+                            ].filter(Boolean) as TopNavigationProps.Utility[]
+                        }
                     />
                 </div>
             </HeaderPortal>

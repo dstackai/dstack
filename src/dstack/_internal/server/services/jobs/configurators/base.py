@@ -15,7 +15,12 @@ from dstack._internal.core.consts import (
     DSTACK_RUN_SERVER_URL,
     DSTACK_SERVER_URL_ENV,
 )
-from dstack._internal.core.errors import DockerRegistryError, ServerClientError
+from dstack._internal.core.errors import (
+    DockerRegistryError,
+    JobConfigurationError,
+    TransientDockerRegistryError,
+    TransientJobConfigurationError,
+)
 from dstack._internal.core.models.common import RegistryAuth
 from dstack._internal.core.models.configurations import (
     DEFAULT_PROBE_INTERVAL,
@@ -96,7 +101,7 @@ def get_default_python_verison() -> str:
     try:
         return PythonVersion(python_version_str).value
     except ValueError:
-        raise ServerClientError(
+        raise JobConfigurationError(
             "Failed to use the system Python version. "
             f"Python {python_version_str} is not supported."
         )
@@ -187,7 +192,7 @@ class JobConfigurator(ABC):
                     password=interpolate(registry_auth.password),
                 )
             except InterpolatorError as e:
-                raise ServerClientError(e.args[0])
+                raise JobConfigurationError(e.args[0])
         image_name, registry_auth = apply_server_docker_defaults(image_name, registry_auth)
         image_config, cpu_architectures = await run_async(
             _get_image_config_and_cpu_architectures,
@@ -228,7 +233,7 @@ class JobConfigurator(ABC):
             retry=self._retry(),
             working_dir=self._working_dir(),
             volumes=self._volumes(job_num),
-            ssh_key=self._ssh_key(jobs_per_replica),
+            ssh_key=await self._ssh_key(jobs_per_replica),
             repo_data=self.run_spec.repo_data,
             repo_code_hash=self.run_spec.repo_code_hash,
             repo_dir=self._repo_dir(),
@@ -278,7 +283,7 @@ class JobConfigurator(ABC):
 
         result = entrypoint + commands
         if not result:
-            raise ServerClientError(
+            raise JobConfigurationError(
                 "Could not determine what command to run. "
                 "Please specify either `commands` or `entrypoint` in your run configuration"
             )
@@ -484,11 +489,13 @@ class JobConfigurator(ABC):
     def _volumes(self, job_num: int) -> List[MountPoint]:
         return interpolate_job_volumes(self.run_spec.configuration.volumes, job_num)
 
-    def _ssh_key(self, jobs_per_replica: int) -> Optional[JobSSHKey]:
+    async def _ssh_key(self, jobs_per_replica: int) -> Optional[JobSSHKey]:
         if jobs_per_replica < 2:
             return None
         if self._job_ssh_key is None:
-            private, public = crypto.generate_rsa_key_pair_bytes(comment="dstack_job")
+            private, public = await run_async(
+                crypto.generate_rsa_key_pair_bytes, comment="dstack_job"
+            )
             self._job_ssh_key = JobSSHKey(
                 private=private.decode(),
                 public=public.decode(),
@@ -561,7 +568,7 @@ def interpolate_job_volumes(
         try:
             interpolated_names = [interpolator.interpolate_or_error(n) for n in names]
         except InterpolatorError as e:
-            raise ServerClientError(e.args[0])
+            raise JobConfigurationError(e.args[0])
         job_volumes.append(
             VolumeMountPoint(
                 name=interpolated_names,
@@ -627,8 +634,12 @@ def _get_image_config_and_cpu_architectures(
         image_config, cpu_architectures = get_image_config_and_cpu_architectures(
             image, registry_auth
         )
+    except TransientDockerRegistryError as e:
+        raise TransientJobConfigurationError(_get_image_config_error_message(image, e)) from e
     except DockerRegistryError as e:
-        raise ServerClientError(
-            f"Error pulling configuration for image {image!r} from the docker registry: {e}"
-        )
+        raise JobConfigurationError(_get_image_config_error_message(image, e)) from e
     return image_config.config, cpu_architectures
+
+
+def _get_image_config_error_message(image: str, error: DockerRegistryError) -> str:
+    return f"Error pulling configuration for image {image!r} from the docker registry: {error}"

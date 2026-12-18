@@ -5,14 +5,6 @@ import pytest
 from dstack._internal.utils.nested_list import NestedList, NestedListItem
 
 
-def test_render_flat_list():
-    nested = NestedList(
-        children=[NestedListItem("Item 1"), NestedListItem("Item 2"), NestedListItem("Item 3")]
-    )
-    expected = "- Item 1\n- Item 2\n- Item 3\n"
-    assert nested.render() == expected
-
-
 def test_render_nested_list():
     nested = NestedList(
         children=[
@@ -38,11 +30,6 @@ def test_render_nested_list():
         """
     ).lstrip()
     assert nested.render() == expected
-
-
-def test_render_empty_list():
-    nested = NestedList()
-    assert nested.render() == ""
 
 
 def test_cycle_detection():

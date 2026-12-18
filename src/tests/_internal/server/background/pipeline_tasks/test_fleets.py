@@ -9,11 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.fleets import (
+    ApplyFleetPlanInput,
     FleetNodesSpec,
     FleetStatus,
     InstanceGroupPlacement,
 )
 from dstack._internal.core.models.instances import InstanceStatus, InstanceTerminationReason
+from dstack._internal.core.models.resources import CPUSpec, ResourcesSpec
 from dstack._internal.core.models.runs import RunStatus
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
 from dstack._internal.server.background.pipeline_tasks import fleets as fleets_pipeline
@@ -30,6 +32,7 @@ from dstack._internal.server.models import (
     FleetModel,
     InstanceModel,
 )
+from dstack._internal.server.services import fleets as fleets_services
 from dstack._internal.server.services.projects import add_project_member
 from dstack._internal.server.testing.common import (
     create_export,
@@ -42,6 +45,7 @@ from dstack._internal.server.testing.common import (
     create_user,
     get_fleet_configuration,
     get_fleet_spec,
+    get_instance_offer_with_availability,
     get_job_provisioning_data,
     get_ssh_fleet_configuration,
 )
@@ -183,6 +187,37 @@ class TestFleetFetcher:
         assert oldest.lock_owner == FleetPipeline.__name__
         assert middle.lock_owner == FleetPipeline.__name__
         assert newest.lock_owner is None
+
+    async def test_fetch_selects_recent_fleet_with_skip_min_processing_interval(
+        self, test_db, session: AsyncSession, fetcher: FleetFetcher
+    ):
+        project = await create_project(session)
+        now = get_current_datetime()
+        recent_skip = await create_fleet(
+            session=session,
+            project=project,
+            name="recent-skip",
+            created_at=now - timedelta(minutes=2),
+            last_processed_at=now,
+        )
+        recent_skip.skip_min_processing_interval = True
+        recent = await create_fleet(
+            session=session,
+            project=project,
+            name="recent",
+            created_at=now - timedelta(minutes=2),
+            last_processed_at=now,
+        )
+        await session.commit()
+
+        items = await fetcher.fetch(limit=10)
+
+        assert [item.id for item in items] == [recent_skip.id]
+        await session.refresh(recent_skip)
+        await session.refresh(recent)
+        assert recent_skip.lock_owner == FleetPipeline.__name__
+        assert not recent_skip.skip_min_processing_interval
+        assert recent.lock_owner is None
 
 
 @pytest.mark.asyncio
@@ -934,6 +969,22 @@ class TestFleetWorker:
         await session.refresh(fleet)
         assert not fleet.deleted
 
+    async def test_keeps_skip_min_processing_interval_set_after_fetch(
+        self, test_db, session: AsyncSession, worker: FleetWorker
+    ):
+        project = await create_project(session)
+        fleet = await create_fleet(session=session, project=project)
+        await _lock_fleet_for_processing(session, fleet)
+        # Set by another pipeline after the fleet is fetched, so the fleet must be processed again.
+        fleet.skip_min_processing_interval = True
+        await session.commit()
+
+        await worker.process(_fleet_to_pipeline_item(fleet))
+
+        await session.refresh(fleet)
+        assert fleet.lock_token is None
+        assert fleet.skip_min_processing_interval
+
     async def test_does_not_delete_fleet_with_active_run(
         self, test_db, session: AsyncSession, worker: FleetWorker
     ):
@@ -941,6 +992,7 @@ class TestFleetWorker:
         fleet = await create_fleet(
             session=session,
             project=project,
+            status=FleetStatus.TERMINATING,
         )
         user = await create_user(session=session, global_role=GlobalRole.USER)
         await add_project_member(
@@ -975,6 +1027,7 @@ class TestFleetWorker:
         fleet = await create_fleet(
             session=session,
             project=project,
+            status=FleetStatus.TERMINATING,
         )
         user = await create_user(session=session, global_role=GlobalRole.USER)
         await add_project_member(
@@ -1201,6 +1254,42 @@ class TestFleetWorker:
         assert len(instances) == 1
         assert fleet.consolidation_attempt == 1
         assert not fleet.deleted
+
+    async def test_consolidated_fleet_replaces_lost_instance_without_delay(
+        self, test_db, session: AsyncSession, worker: FleetWorker
+    ):
+        project = await create_project(session)
+        spec = get_fleet_spec()
+        spec.configuration.nodes = FleetNodesSpec(min=2, target=2, max=2)
+        fleet = await create_fleet(
+            session=session,
+            project=project,
+            spec=spec,
+        )
+        await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.IDLE,
+            instance_num=0,
+        )
+        fleet.consolidation_attempt = 0
+        fleet.last_consolidated_at = datetime.now(timezone.utc)
+        fleet.lock_token = uuid.uuid4()
+        fleet.lock_expires_at = datetime(2025, 1, 2, 3, 4, tzinfo=timezone.utc)
+        await session.commit()
+
+        await worker.process(_fleet_to_pipeline_item(fleet))
+
+        await session.refresh(fleet)
+        res = await session.execute(
+            select(InstanceModel).where(
+                InstanceModel.fleet_id == fleet.id,
+                InstanceModel.deleted == False,
+            )
+        )
+        assert len(res.scalars().all()) == 2
+        assert fleet.consolidation_attempt == 1
 
     async def test_consolidation_attempt_resets_when_no_changes(
         self, test_db, session: AsyncSession, worker: FleetWorker
@@ -1441,6 +1530,44 @@ class TestFleetWorker:
         assert instance.status == InstanceStatus.IDLE
         assert fleet.consolidation_attempt == 0
 
+    async def test_consolidation_matches_fleet_spec_against_instance_offer(
+        self, test_db, session: AsyncSession, worker: FleetWorker
+    ):
+        project = await create_project(session)
+        spec = get_fleet_spec()
+        spec.configuration.nodes = FleetNodesSpec(min=0, target=1, max=1)
+        spec.configuration.resources = ResourcesSpec(cpu=CPUSpec.parse("2..8"))
+        fleet = await create_fleet(
+            session=session,
+            project=project,
+            spec=spec,
+        )
+        offer = get_instance_offer_with_availability(
+            backend=BackendType.RUNPOD, cpu_count=8, memory_gib=32
+        )
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.PROVISIONING,
+            backend=BackendType.RUNPOD,
+            instance_num=0,
+            offer=offer,
+            # Runpod may give the pod more vCPUs and memory than the offer has
+            job_provisioning_data=get_job_provisioning_data(
+                backend=BackendType.RUNPOD, region=offer.region, cpu_count=28, memory_gib=128
+            ),
+        )
+
+        fleet.lock_token = uuid.uuid4()
+        fleet.lock_expires_at = datetime(2025, 1, 2, 3, 4, tzinfo=timezone.utc)
+        await session.commit()
+
+        await worker.process(_fleet_to_pipeline_item(fleet))
+
+        await session.refresh(instance)
+        assert instance.status == InstanceStatus.PROVISIONING
+
     async def test_consolidation_stops_at_max_attempts(
         self, test_db, session: AsyncSession, worker: FleetWorker
     ):
@@ -1543,10 +1670,11 @@ class TestFleetWorker:
         ]
         assert len(consolidation_stopped_events) == 1
 
-    async def test_consolidation_resumes_after_attempt_reset(
+    async def test_consolidation_resumes_after_in_place_update(
         self, test_db, session: AsyncSession, worker: FleetWorker
     ):
         project = await create_project(session)
+        user = await create_user(session)
         spec = get_fleet_spec()
         spec.configuration.nodes = FleetNodesSpec(min=2, target=2, max=2)
         fleet = await create_fleet(
@@ -1561,9 +1689,20 @@ class TestFleetWorker:
             status=InstanceStatus.IDLE,
             instance_num=0,
         )
-        # Simulate in-place update resetting the attempt counter
-        fleet.consolidation_attempt = 0
+        fleet.consolidation_attempt = fleets_pipeline._MAX_CONSOLIDATION_ATTEMPTS
         fleet.last_consolidated_at = datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc)
+        await session.commit()
+
+        new_spec = spec.model_copy(deep=True)
+        new_spec.configuration.tags = {"team": "ml"}
+        await fleets_services.apply_plan(
+            session=session,
+            user=user,
+            project=project,
+            plan=ApplyFleetPlanInput(spec=new_spec),
+            force=True,
+            pipeline_hinter=Mock(),
+        )
         fleet.lock_token = uuid.uuid4()
         fleet.lock_expires_at = datetime(2025, 1, 2, 3, 4, tzinfo=timezone.utc)
         await session.commit()

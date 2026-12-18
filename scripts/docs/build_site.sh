@@ -30,6 +30,8 @@ echo "==> Building the React landing (website/)"
 )
 
 echo "==> Building the MkDocs docs + blog (site/)"
+# The projects plugin turns off MkDocs's own cleaning of site/.
+rm -rf site
 uv run mkdocs build -s
 
 echo "==> Overlaying the landing onto site/"

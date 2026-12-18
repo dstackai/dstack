@@ -190,20 +190,9 @@ def is_divisible_into_blocks(
 def generate_shared_offer(
     offer: InstanceOfferWithAvailability, blocks: int, total_blocks: int
 ) -> InstanceOfferWithAvailability:
-    full_resources = offer.instance.resources
-    resources = Resources(
-        cpus=full_resources.cpus // total_blocks * blocks,
-        memory_mib=full_resources.memory_mib // total_blocks * blocks,
-        gpus=full_resources.gpus[: len(full_resources.gpus) // total_blocks * blocks],
-        spot=full_resources.spot,
-        disk=full_resources.disk,
-    )
     return InstanceOfferWithAvailability(
         backend=offer.backend,
-        instance=InstanceType(
-            name=offer.instance.name,
-            resources=resources,
-        ),
+        instance=get_shared_instance_type(offer.instance, blocks, total_blocks),
         region=offer.region,
         price=offer.price,
         backend_data=offer.backend_data,
@@ -211,6 +200,24 @@ def generate_shared_offer(
         blocks=blocks,
         total_blocks=total_blocks,
     )
+
+
+def get_shared_instance_type(
+    instance_type: InstanceType, blocks: int, total_blocks: int
+) -> InstanceType:
+    """
+    Returns the share of `blocks` out of `total_blocks` of the instance type's resources.
+    """
+    full_resources = instance_type.resources
+    resources = Resources(
+        cpu_arch=full_resources.cpu_arch,
+        cpus=full_resources.cpus // total_blocks * blocks,
+        memory_mib=full_resources.memory_mib // total_blocks * blocks,
+        gpus=full_resources.gpus[: len(full_resources.gpus) // total_blocks * blocks],
+        spot=full_resources.spot,
+        disk=full_resources.disk,
+    )
+    return InstanceType(name=instance_type.name, resources=resources)
 
 
 def get_instance_offer_with_restricted_az(

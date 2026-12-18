@@ -20,6 +20,7 @@ from dstack._internal.cli.utils.common import (
 )
 from dstack._internal.cli.utils.fleet import get_fleets_table
 from dstack._internal.cli.utils.rich import MultiItemStatus
+from dstack._internal.cli.utils.ssh import resolve_private_ssh_key
 from dstack._internal.core.errors import (
     CLIError,
     ConfigurationError,
@@ -43,7 +44,6 @@ from dstack._internal.core.services.diff import copy_model, diff_models
 from dstack._internal.utils.common import local_time
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.nested_list import NestedList, NestedListItem
-from dstack._internal.utils.ssh import resolve_ssh_key
 from dstack.api.utils import load_profile
 
 logger = get_logger(__name__)
@@ -359,15 +359,8 @@ def _preprocess_spec(spec: FleetSpec):
 def _resolve_ssh_key(ssh_key_path: Optional[str]) -> Optional[SSHKey]:
     if ssh_key_path is None:
         return None
-    try:
-        public_key, _, private_key, _ = resolve_ssh_key(ssh_key_path)
-    except OSError as e:
-        raise CLIError(f"Unable to read the SSH key at {ssh_key_path}") from e
-    except ValueError as e:
-        raise CLIError(f"Unsupported or invalid SSH key at {ssh_key_path}") from e
-    if private_key is None:
-        raise CLIError(f"Expected a private key at {ssh_key_path}, got a public key")
-    return SSHKey(public=public_key, private=private_key)
+    key = resolve_private_ssh_key(ssh_key_path)
+    return SSHKey(public=key.public, private=key.private)
 
 
 def _render_fleet_spec_diff(old_spec: FleetSpec, new_spec: FleetSpec) -> Optional[str]:

@@ -5,8 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Dict, Optional
 
-import httpx
-from httpx import AsyncHTTPTransport
+import httpx2
 
 from dstack._internal.core.services.ssh.tunnel import (
     SSH_DEFAULT_OPTIONS,
@@ -19,6 +18,7 @@ from dstack._internal.proxy.lib.errors import UnexpectedProxyError
 from dstack._internal.proxy.lib.models import Project, Replica, Service
 from dstack._internal.proxy.lib.repo import BaseProxyRepo
 from dstack._internal.utils.common import get_or_error, run_async
+from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import FileContent
 
@@ -36,8 +36,12 @@ REPLICA_DRAIN_POLL_INTERVAL = 1
 REPLICA_DRAIN_TIMEOUT = 300
 
 
-class ServiceClient(httpx.AsyncClient):
-    def build_request(self, *args, **kwargs) -> httpx.Request:
+class ServiceClient(AsyncHTTPClient):
+    """
+    The client that the requests to a service share.
+    """
+
+    def build_request(self, *args, **kwargs) -> httpx2.Request:
         self.cookies.clear()  # the client is shared by all users, don't leak cookies
         return super().build_request(*args, **kwargs)
 
@@ -96,7 +100,7 @@ class ServiceConnection:
             background=not (self._auto_reconnect or replica.ssh_head_proxy is not None),
         )
         self._client = ServiceClient(
-            transport=AsyncHTTPTransport(uds=str(self._app_socket_path)),
+            transport=make_async_uds_transport(str(self._app_socket_path)),
             # The hostname in base_url is there for troubleshooting, as it may appear in
             # logs and in the Host header. The actual destination is the Unix socket.
             base_url=f"http://{replica.id}-{service.run_name}/",
@@ -211,6 +215,9 @@ class ServiceConnectionPool:
         self.connections: Dict[str, ServiceConnection] = {}
         self._draining: set[asyncio.Task] = set()
         self._reconnect_semaphore = asyncio.Semaphore(MAX_CONCURRENT_TUNNEL_RECONNECTS)
+        self._nginx_clients: Dict[str, ServiceClient] = {}
+        """Clients that forward requests to services via Nginx, by service domain.
+        Only used on gateways."""
 
     async def get(self, replica_id: str) -> Optional[ServiceConnection]:
         return self.connections.get(replica_id)
@@ -280,21 +287,41 @@ class ServiceConnectionPool:
                 logger.error(
                     "Error removing connection to service replica %s: %s", replica_ids[i], exc
                 )
+        for domain in list(self._nginx_clients):
+            await self.remove_nginx_client(domain)
+
+    def get_nginx_client(self, service: Service) -> ServiceClient:
+        """
+        Returns the client that forwards requests to the service via Nginx.
+        All requests to the service share the client, so that their connections are reused.
+        """
+        domain = service.domain_safe
+        client = self._nginx_clients.get(domain)
+        if client is None:
+            client = self._nginx_clients[domain] = ServiceClient(
+                base_url="http://127.0.0.1",
+                headers={"Host": domain},
+                timeout=service.read_timeout,
+                # Each request in flight holds a connection, and their number is not limited.
+                limits=httpx2.Limits(max_connections=None, max_keepalive_connections=20),
+            )
+        return client
+
+    async def remove_nginx_client(self, domain: str) -> None:
+        client = self._nginx_clients.pop(domain, None)
+        if client is not None:
+            await client.aclose()
 
 
 async def get_service_replica_client(
     service: Service, repo: BaseProxyRepo, service_conn_pool: ServiceConnectionPool
-) -> httpx.AsyncClient:
+) -> httpx2.AsyncClient:
     """
     `service` must have at least one replica
     """
     if service.domain is not None:
         # Forward to Nginx so that requests are visible to StatsCollector in the access log
-        return httpx.AsyncClient(
-            base_url="http://127.0.0.1",
-            headers={"Host": service.domain},
-            timeout=service.read_timeout,
-        )
+        return service_conn_pool.get_nginx_client(service)
     # Nginx not available, forward directly to the tunnel
     replica = random.choice(service.replicas)
     connection = await service_conn_pool.get(replica.id)

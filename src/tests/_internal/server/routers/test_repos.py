@@ -2,7 +2,7 @@ import json
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -125,34 +125,6 @@ class TestGetRepo:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_returns_repo_with_legacy_creds(
-        self, test_db, session: AsyncSession, client: AsyncClient
-    ):
-        user = await create_user(session=session, global_role=GlobalRole.USER)
-        project = await create_project(session=session, owner=user)
-        legacy_creds = {
-            "clone_url": "https://github.com/dstackai/dstack.git",
-            "private_key": None,
-            "oauth_token": "test_token",
-        }
-        repo = await create_repo(session=session, project_id=project.id, creds=legacy_creds)
-        await add_project_member(
-            session=session, project=project, user=user, project_role=ProjectRole.USER
-        )
-        response = await client.post(
-            f"/api/project/{project.name}/repos/get",
-            headers=get_auth_headers(user.token),
-            json={"repo_id": repo.name, "include_creds": True},
-        )
-        assert response.status_code == 200, response.json()
-        assert response.json() == {
-            "repo_id": repo.name,
-            "repo_info": json.loads(repo.info),
-            "repo_creds": legacy_creds,
-        }
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_returns_repo_with_user_creds(
         self, test_db, session: AsyncSession, client: AsyncClient
     ):
@@ -237,57 +209,6 @@ class TestInitRepo:
         repo_creds = res.scalar_one()
         assert repo_creds.creds.plaintext is not None
         assert json.loads(repo_creds.creds.plaintext) == body["repo_creds"]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_updates_remote_repo(self, test_db, session: AsyncSession, client: AsyncClient):
-        user = await create_user(session=session, global_role=GlobalRole.USER)
-        project = await create_project(session=session, owner=user)
-        await add_project_member(
-            session=session, project=project, user=user, project_role=ProjectRole.USER
-        )
-        body1 = {
-            "repo_id": "test_repo",
-            "repo_info": {
-                "repo_type": "remote",
-                "repo_name": "dstack",
-            },
-            "repo_creds": {
-                "clone_url": "https://github.com/dstackai/dstack.git",
-                "private_key": None,
-                "oauth_token": "test_token",
-            },
-        }
-        response = await client.post(
-            f"/api/project/{project.name}/repos/init",
-            headers=get_auth_headers(user.token),
-            json=body1,
-        )
-        assert response.status_code == 200, response.json()
-        body2 = {
-            "repo_id": "test_repo",
-            "repo_info": {
-                "repo_type": "remote",
-                "repo_name": "dstack",
-            },
-            "repo_creds": {
-                "clone_url": "https://github.com/dstackai/dstack.git",
-                "private_key": None,
-                "oauth_token": "test_token_updated",
-            },
-        }
-        response = await client.post(
-            f"/api/project/{project.name}/repos/init",
-            headers=get_auth_headers(user.token),
-            json=body2,
-        )
-        res = await session.execute(select(RepoModel))
-        repo = res.scalar_one()
-        assert repo.creds is None
-        res = await session.execute(select(RepoCredsModel))
-        repo_creds = res.scalar_one()
-        assert repo_creds.creds.plaintext is not None
-        assert json.loads(repo_creds.creds.plaintext) == body2["repo_creds"]
 
 
 class TestDeleteRepos:

@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-from typing import Dict, Optional, Tuple, Type
+from typing import Any, Dict, Optional, Tuple, Type
 
 import yaml
 
@@ -25,9 +25,12 @@ from dstack._internal.core.models.configurations import (
     parse_apply_configuration,
 )
 
-apply_configurators_mapping: Dict[
-    ApplyConfigurationType, Type[BaseApplyConfigurator[AnyApplyConfiguration]]
-] = {
+# Each configurator accepts only its own configuration type, e.g. `TaskConfigurator` is
+# `BaseApplyConfigurator[TaskConfiguration]`, so no single type parameter fits all values:
+# `BaseApplyConfigurator[AnyApplyConfiguration]` would claim that every configurator accepts
+# every configuration. The configuration type is `Any` instead, and configurators are looked up
+# by `configuration.type`, which keeps each configuration paired with its configurator.
+apply_configurators_mapping: Dict[ApplyConfigurationType, Type[BaseApplyConfigurator[Any]]] = {
     cls.TYPE: cls
     for cls in [
         DevEnvironmentConfigurator,
@@ -53,7 +56,7 @@ run_configurators_mapping: Dict[ApplyConfigurationType, Type[BaseRunConfigurator
 
 def get_apply_configurator_class(
     configurator_type: str,
-) -> Type[BaseApplyConfigurator[AnyApplyConfiguration]]:
+) -> Type[BaseApplyConfigurator[Any]]:
     return apply_configurators_mapping[ApplyConfigurationType(configurator_type)]
 
 
@@ -97,6 +100,9 @@ def load_apply_configuration(
             conf = parse_apply_configuration(yaml.safe_load(f))
     except OSError:
         raise ConfigurationError(f"Failed to load configuration from {configuration_path}")
+    except yaml.YAMLError as e:
+        source = APPLY_STDIN_NAME if isinstance(configuration_path, int) else configuration_path
+        raise ConfigurationError(f"Failed to parse configuration from {source}:\n{e}")
     if isinstance(configuration_path, int):
         return APPLY_STDIN_NAME, conf
     absolute_path = configuration_path.absolute()

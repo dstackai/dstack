@@ -1,166 +1,153 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
+import { format } from 'date-fns';
 import { usePresetViewer } from 'PublicApp/PresetApp';
 
-import { Alert, Button, ButtonWithConfirmation, Header, Loader, PropertyFilter, SpaceBetween, Table } from 'components';
+import { Alert, Button, Cards, Header, ListEmptyMessage, NavigateLink, Pagination } from 'components';
 
-import { DEFAULT_TABLE_PAGE_SIZE } from 'consts';
-import { useAppSelector, useBreadcrumbs, useCollection, useInfiniteScroll } from 'hooks';
+import { DATE_TIME_FORMAT, PRESETS_DOCS_URL } from 'consts';
+import { useBreadcrumbs } from 'hooks';
 import { ROUTES } from 'routes';
-import { PresetListQueryArgs, useLazyGetAllPresetsQuery } from 'services/preset';
+import { useGetAllPresetsQuery } from 'services/preset';
 
-import { selectAuthToken } from 'App/slice';
+import { getPresetReference } from '../helpers';
+import { PresetFilter } from './Filter';
+import { filterKeys, filterPresets, pageNumber } from './filters';
+import { VerifiedOnSummary } from './VerifiedOnSummary';
 
-import { useColumnsDefinitions, useFilters, usePresetsDelete, usePresetsTableEmptyMessages } from './hooks';
+import styles from './styles.module.scss';
+
+const PAGE_SIZE = 9;
 
 export const PresetList: React.FC = () => {
-    const { isAuthenticated } = usePresetViewer();
-    const authToken = useAppSelector(selectAuthToken);
-
-    return (
-        <PresetListTable
-            key={`${authToken ?? ''}:${isAuthenticated}`}
-            authToken={authToken}
-            isAuthenticated={isAuthenticated}
-        />
-    );
-};
-
-const PresetListTable: React.FC<{
-    authToken?: string;
-    isAuthenticated: boolean;
-}> = ({ authToken, isAuthenticated }) => {
     const { t } = useTranslation();
+    const [params, setParams] = useSearchParams();
+    const { currentData, error, isFetching: loading, refetch } = useGetAllPresetsQuery();
+    const presets = error ? [] : (currentData ?? []);
+    const filtered = useMemo(() => filterPresets(presets, params), [presets, params]);
+    const pageCount = Math.ceil(filtered.length / PAGE_SIZE);
+    const page = pageNumber(params, pageCount);
+    const start = (page - 1) * PAGE_SIZE;
+    const items = filtered.slice(start, start + PAGE_SIZE);
+    useBreadcrumbs([{ text: t('navigation.presets'), href: ROUTES.PRESETS.LIST }]);
 
-    const {
-        clearFilter,
-        propertyFilterQuery,
-        onChangePropertyFilter,
-        filteringOptions,
-        filteringProperties,
-        filteringRequestParams,
-        isDisabledClearFilter,
-        filteringStatusType,
-        handleLoadItems,
-    } = useFilters({ isAuthenticated });
-
-    const { isDeleting, deletePresets } = usePresetsDelete();
-
-    const { renderEmptyMessage, renderNoMatchMessage } = usePresetsTableEmptyMessages({
-        clearFilter,
-        isDisabledClearFilter,
-        isAuthenticated,
-    });
-
-    const { data, error, isLoading, refreshList, isLoadingMore } = useInfiniteScroll<IPreset, PresetListQueryArgs>({
-        useLazyQuery: useLazyGetAllPresetsQuery,
-        args: { ...filteringRequestParams, authToken, limit: DEFAULT_TABLE_PAGE_SIZE } as PresetListQueryArgs,
-
-        getPaginationParams: (lastPreset) => ({
-            prev_created_at: lastPreset.created_at,
-            prev_id: lastPreset.id,
-        }),
-    });
-
-    useBreadcrumbs([
-        {
-            text: t('navigation.presets'),
-            href: ROUTES.PRESETS.LIST,
-        },
-    ]);
-
-    const { columns } = useColumnsDefinitions();
-    const loadError = error ? (
-        <Alert type="error" header={t('presets.load_error_title')}>
-            {t('presets.load_error_message')}
-        </Alert>
-    ) : undefined;
-
-    const { items, actions, collectionProps } = useCollection<IPreset>(data ?? [], {
-        filtering: {
-            empty: loadError ?? renderEmptyMessage(),
-            noMatch: renderNoMatchMessage(),
-        },
-        selection: {},
-    });
-
-    const { selectedItems } = collectionProps;
-    const canDelete = isAuthenticated && data.some((preset) => preset.can_delete);
-    const canDeleteSelected = canDelete && !!selectedItems?.length && selectedItems.every((preset) => preset.can_delete);
-
-    const deleteSelected = () => {
-        if (!canDeleteSelected || !selectedItems?.length) return;
-
-        deletePresets([...selectedItems]).then(() => {
-            actions.setSelectedItems([]);
-            refreshList();
-        });
+    const changePage = (nextPage: number) => {
+        const next = new URLSearchParams(params);
+        if (nextPage === 1) next.delete('page');
+        else next.set('page', String(nextPage));
+        setParams(next);
     };
 
-    const isDisabledDelete = isDeleting || !canDeleteSelected;
+    const hasFilters = ['q', ...Object.values(filterKeys)].some((key) => params.get(key));
 
     return (
-        <Table
-            {...collectionProps}
+        <Cards
             variant="full-page"
-            columnDefinitions={columns}
-            items={items}
-            loading={isLoading}
-            loadingText={t('common.loading')}
-            selectionType={canDelete ? 'multi' : undefined}
-            isItemDisabled={(preset) => !preset.can_delete}
-            stickyHeader={true}
+            stickyHeader
             header={
                 <Header
                     variant="awsui-h1-sticky"
-                    actions={
-                        <SpaceBetween size="xs" direction="horizontal">
-                            {canDelete && (
-                                <ButtonWithConfirmation
-                                    disabled={isDisabledDelete}
-                                    formAction="none"
-                                    onClick={deleteSelected}
-                                    confirmTitle={t('presets.delete_confirm_title')}
-                                    confirmContent={t('presets.delete_confirm_message')}
-                                >
-                                    {t('common.delete')}
-                                </ButtonWithConfirmation>
-                            )}
-
-                            <Button
-                                iconName="refresh"
-                                disabled={isLoading}
-                                ariaLabel={t('common.refresh')}
-                                onClick={refreshList}
-                            />
-                        </SpaceBetween>
-                    }
+                    counter={!loading && !error ? `(${filtered.length})` : undefined}
+                    actions={<Button iconName="refresh" disabled={loading} ariaLabel={t('common.refresh')} onClick={refetch} />}
                 >
                     {t('presets.list_page_title')}
                 </Header>
             }
             filter={
-                <PropertyFilter
-                    query={propertyFilterQuery}
-                    onChange={onChangePropertyFilter}
-                    expandToViewport
-                    hideOperations
-                    i18nStrings={{
-                        clearFiltersText: t('common.clearFilter'),
-                        filteringPlaceholder: t('presets.filter_property_placeholder'),
-                    }}
-                    filteringOptions={filteringOptions}
-                    filteringProperties={filteringProperties}
-                    filteringStatusType={filteringStatusType}
-                    onLoadItems={handleLoadItems}
-                />
+                <div className={styles.propertyFilter}>
+                    <PresetFilter params={params} presets={presets} onChange={(next) => setParams(next, { replace: true })} />
+                </div>
             }
-            footer={
-                <SpaceBetween size="m">
-                    {data.length > 0 && loadError}
-                    <Loader show={isLoadingMore} padding={{ vertical: 'm' }} />
-                </SpaceBetween>
+            pagination={
+                pageCount > 1 && (
+                    <Pagination
+                        currentPageIndex={page}
+                        pagesCount={pageCount}
+                        onChange={({ detail }) => changePage(detail.currentPageIndex)}
+                    />
+                )
             }
+            trackBy="id"
+            items={items}
+            loading={loading}
+            loadingText={t('common.loading')}
+            empty={
+                error ? (
+                    <Alert type="error" header={t('presets.load_error_title')}>
+                        {t('presets.load_error_message')}
+                    </Alert>
+                ) : (
+                    <EmptyMessage onClear={hasFilters ? () => setParams({}) : undefined} />
+                )
+            }
+            cardsPerRow={[{ cards: 1 }, { cards: 2, minWidth: 660 }, { cards: 3, minWidth: 1020 }]}
+            firstIndex={start + 1}
+            totalItemsCount={filtered.length}
+            cardDefinition={{
+                header: (preset) => (
+                    <NavigateLink
+                        className={styles.cardLink}
+                        fontSize="inherit"
+                        href={ROUTES.PRESETS.DETAILS.FORMAT(preset.project_name, preset.name ?? preset.id)}
+                        ariaLabel={`${preset.repo} — ${getPresetReference(preset)}`}
+                    >
+                        {preset.repo}
+                    </NavigateLink>
+                ),
+                sections: [
+                    {
+                        id: 'reference',
+                        content: getPresetReference,
+                    },
+                    {
+                        id: 'hardware',
+                        header: t('presets.verified_on'),
+                        width: 64,
+                        content: (preset) => <VerifiedOnSummary preset={preset} />,
+                    },
+                    {
+                        id: 'created',
+                        header: t('presets.created_at'),
+                        width: 36,
+                        content: ({ created_at }) => (
+                            <time dateTime={created_at} title={format(new Date(created_at), DATE_TIME_FORMAT)}>
+                                {format(new Date(created_at), 'MMM d, yyyy')}
+                            </time>
+                        ),
+                    },
+                ],
+            }}
         />
+    );
+};
+
+const EmptyMessage: React.FC<{ onClear?: () => void }> = ({ onClear }) => {
+    const { t } = useTranslation();
+    const { isAuthenticated } = usePresetViewer();
+
+    if (onClear) {
+        return (
+            <ListEmptyMessage title={t('presets.nomatch_message_title')} message={t('presets.nomatch_message_text')}>
+                <Button onClick={onClear}>{t('common.clearFilter')}</Button>
+            </ListEmptyMessage>
+        );
+    }
+
+    if (!isAuthenticated) {
+        return (
+            <ListEmptyMessage
+                title={t('presets.public_empty_message_title')}
+                message={t('presets.public_empty_message_text')}
+            />
+        );
+    }
+
+    return (
+        <ListEmptyMessage title={t('presets.empty_message_title')} message={t('presets.empty_message_text')}>
+            <Button variant="primary" href={PRESETS_DOCS_URL} target="_blank" external>
+                {t('presets.documentation')}
+            </Button>
+        </ListEmptyMessage>
     );
 };

@@ -5,7 +5,7 @@ from typing import Optional
 from rich.live import Live
 
 from dstack._internal.cli.commands import APIBaseCommand
-from dstack._internal.cli.services.completion import RunNameCompleter
+from dstack._internal.cli.services.completion import RunNameCompleter, set_completer
 from dstack._internal.cli.utils.common import (
     LIVE_TABLE_REFRESH_RATE_PER_SEC,
     console,
@@ -28,7 +28,7 @@ class MetricsCommand(APIBaseCommand):
 
     def _register(self):
         super()._register()
-        self._parser.add_argument("run_name").completer = RunNameCompleter()  # type: ignore[attr-defined]
+        set_completer(self._parser.add_argument("run_name"), RunNameCompleter())
         self._parser.add_argument(
             "-w",
             "--watch",

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from functools import wraps
-from typing import AsyncIterator, List, Literal, Optional, Tuple, TypeVar, Union
+from typing import AsyncGenerator, List, Literal, Optional, Tuple, TypeVar, Union
 
 from sqlalchemy import and_, exists, false, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,6 +56,7 @@ from dstack._internal.core.models.runs import (
 from dstack._internal.core.models.users import GlobalRole
 from dstack._internal.core.services import validate_dstack_resource_name
 from dstack._internal.core.services.diff import ModelDiff, copy_model, diff_models
+from dstack._internal.server import settings
 from dstack._internal.server.db import get_db, is_db_postgres, is_db_sqlite, sqlite_commit
 from dstack._internal.server.models import (
     ExportedFleetModel,
@@ -893,9 +894,14 @@ async def delete_fleets(
                     FleetStatus.TERMINATING,
                     actor=events.UserActor.from_user(user),
                 )
+                # Process the fleet ASAP so that an empty fleet is deleted without delay.
+                fleet_model.skip_min_processing_interval = True
         await session.commit()
-    if hint_instance_pipeline and pipeline_hinter is not None:
-        pipeline_hinter.hint_fetch(InstanceModel.__name__)
+    if pipeline_hinter is not None:
+        if hint_instance_pipeline:
+            pipeline_hinter.hint_fetch(InstanceModel.__name__)
+        if instance_nums is None:
+            pipeline_hinter.hint_fetch(FleetModel.__name__)
 
 
 def fleet_model_to_fleet(
@@ -997,6 +1003,8 @@ def get_fleet_master_instance_provisioning_data(
             if (
                 instance_model.id == fleet_model.current_master_instance_id
                 and not instance_model.deleted
+                # A terminating master is about to be replaced by `FleetPipeline`.
+                and instance_model.status not in InstanceStatus.finished_statuses()
                 and instance_model.job_provisioning_data is not None
             ):
                 return validate_json_extra_ignore(
@@ -1004,6 +1012,18 @@ def get_fleet_master_instance_provisioning_data(
                 )
 
     return None
+
+
+async def skip_fleet_min_processing_interval(session: AsyncSession, fleet_id: uuid.UUID) -> None:
+    """
+    Makes `FleetPipeline` process the fleet without waiting for `min_processing_interval`.
+    Callers should also hint `FleetPipeline` after commit.
+    """
+    await session.execute(
+        update(FleetModel)
+        .where(FleetModel.id == fleet_id)
+        .values(skip_min_processing_interval=True)
+    )
 
 
 def can_create_new_cloud_instance_in_fleet(fleet_model: FleetModel, fleet_spec: FleetSpec) -> bool:
@@ -1034,6 +1054,22 @@ def new_instances_in_fleet_require_create_instance_support(
     return fleet_model.project_id != job_project_id
 
 
+async def _check_fleets_per_project_limit(session: AsyncSession, project: ProjectModel):
+    limit = settings.SERVER_FLEETS_PER_PROJECT_LIMIT
+    if limit is None:
+        return
+    res = await session.execute(
+        select(func.count(FleetModel.id)).where(
+            FleetModel.project_id == project.id,
+            FleetModel.deleted == False,
+        )
+    )
+    if res.scalar_one() >= limit:
+        raise ServerClientError(
+            f"Project fleet limit reached ({limit}). Delete unused fleets to create new ones."
+        )
+
+
 async def _create_fleet(
     session: AsyncSession,
     project: ProjectModel,
@@ -1051,6 +1087,7 @@ async def _create_fleet(
         )
     lock, _ = get_locker(get_db().dialect_name).get_lockset(lock_namespace)
     async with lock:
+        await _check_fleets_per_project_limit(session=session, project=project)
         if spec.configuration.name is not None:
             fleet_model = await get_project_fleet_model_by_name(
                 session=session,
@@ -1230,7 +1267,7 @@ _SSH_KEY_UPDATE_WAIT_SECONDS = 30
 @asynccontextmanager
 async def _lock_ssh_key_update_instances(
     session: AsyncSession, fleet_model: FleetModel, ssh_config: Optional[SSHParams]
-) -> AsyncIterator[list[tuple[InstanceModel, str]]]:
+) -> AsyncGenerator[list[tuple[InstanceModel, str]], None]:
     """Let instance processing finish before atomically updating SSH keys.
 
     `_update_fleet` already holds the fleet row lock. If keys change, reserve the

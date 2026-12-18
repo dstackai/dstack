@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import pytest
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 
 from dstack._internal import settings
 

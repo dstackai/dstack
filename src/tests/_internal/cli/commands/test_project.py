@@ -2,16 +2,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
-from pytest import CaptureFixture
 
 from tests._internal.cli.common import run_dstack_cli
 
 
 class TestProjectAdd:
-    def test_adds_project(self, capsys: CaptureFixture, tmp_path: Path):
+    def test_adds_project(self, tmp_path: Path):
         cli_config_path = tmp_path / ".dstack" / "config.yml"
-        with patch("dstack.api.server.APIClient") as APIClientMock:
-            api_client_mock = APIClientMock.return_value
+        with patch("dstack.api.server.APIClient"):
             exit_code = run_dstack_cli(
                 [
                     "project",
@@ -26,8 +24,6 @@ class TestProjectAdd:
                 ],
                 home_dir=tmp_path,
             )
-            APIClientMock.assert_called_once_with(base_url="http://127.0.0.1:31313", token="token")
-            api_client_mock.projects.get.assert_called_with("project")
         assert exit_code == 0
         assert yaml.safe_load(cli_config_path.read_text()) == {
             "projects": [

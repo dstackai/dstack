@@ -5,7 +5,7 @@ import { pick } from 'lodash';
 
 import { Box, ConfirmationDialog, Container, ContentLayout, Header, Loader } from 'components';
 
-import { useAppDispatch, useAppSelector, useBreadcrumbs, useNotifications } from 'hooks';
+import { useAppDispatch, useAppSelector, useBreadcrumbs, useNotFoundPage, useNotifications } from 'hooks';
 import { ROUTES } from 'routes';
 import { useGetUserQuery, useRefreshTokenMutation, useUpdateUserMutation } from 'services/user';
 
@@ -22,9 +22,11 @@ export const UserEdit: React.FC = () => {
     const paramUserName = params.userName ?? '';
     const dispatch = useAppDispatch();
     const [showRefreshConfirm, setShowRefreshConfirm] = useState(false);
-    const { isLoading, data } = useGetUserQuery({ name: paramUserName }, { skip: !paramUserName });
+    const { isLoading, data, error } = useGetUserQuery({ name: paramUserName }, { skip: !paramUserName });
     const [updateUser, { isLoading: isUserUpdating }] = useUpdateUserMutation();
     const [refreshToken, { isLoading: isTokenRefreshing }] = useRefreshTokenMutation();
+
+    useNotFoundPage(error);
 
     const toggleRefreshConfirm = () => {
         setShowRefreshConfirm((val) => !val);

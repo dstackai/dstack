@@ -15,13 +15,17 @@ jobs:
     needs: [build-docs]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+        with:
+          # Otherwise the checkout's credentials take precedence over the deploy action's `token`,
+          # and the push to the Pages repo is denied.
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
         with:
           name: site
           path: site
       - name: Deploy
-        uses: JamesIves/github-pages-deploy-action@v4.6.4
+        uses: JamesIves/github-pages-deploy-action@v4.9.0
         with:
           repository-name: dstackai/dstackai.github.io
           branch: gh-pages

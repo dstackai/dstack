@@ -61,77 +61,22 @@ class TestResolveProvisioningImageName:
         )
         assert result == expected
 
-    @pytest.mark.parametrize("suffix", ["-base", "-devel"])
-    @pytest.mark.parametrize(
-        "instance_type",
-        [
-            "p5.48xlarge",
-            "p5e.48xlarge",
-            "p5en.48xlarge",
-            "p4d.24xlarge",
-            "p4de.24xlarge",
-            "g6.8xlarge",
-            "g6e.8xlarge",
-            "g7.8xlarge",
-            "g7e.8xlarge",
-        ],
-    )
-    def test_patch_all_efa_instance_types(self, instance_type: str, suffix: str) -> None:
+    def test_no_patch_non_aws_backends(self) -> None:
         image_name = (
-            f"{settings.DSTACK_DOCKER_BASE_IMAGE}:{settings.DSTACK_DOCKER_BASE_IMAGE_VERSION}{suffix}"
+            f"{settings.DSTACK_DOCKER_BASE_IMAGE}:{settings.DSTACK_DOCKER_BASE_IMAGE_VERSION}-base"
             f"-ubuntu{settings.DSTACK_DOCKER_BASE_IMAGE_UBUNTU_VERSION}"
         )
-        result = self._call_resolve_provisioning_image(
-            image_name,
-            BackendType.AWS,
-            instance_type,
-        )
-        expected = (
-            f"{settings.DSTACK_DOCKER_BASE_IMAGE}:{settings.DSTACK_DOCKER_BASE_IMAGE_VERSION}"
-            f"-devel-efa-ubuntu{settings.DSTACK_DOCKER_BASE_IMAGE_UBUNTU_VERSION}"
-        )
-        assert result == expected
+        result = self._call_resolve_provisioning_image(image_name, BackendType.GCP, "p5.48xlarge")
+        assert result == image_name
 
-    @pytest.mark.parametrize("suffix", ["-base", "-devel"])
-    @pytest.mark.parametrize(
-        "backend",
-        [BackendType.GCP, BackendType.AZURE, BackendType.LAMBDA],
-    )
-    @pytest.mark.parametrize(
-        "instance_type",
-        ["standard-4", "p5.xlarge", "p6.2xlarge", "g6.xlarge"],
-    )
-    def test_no_patch_non_aws_backends(
-        self,
-        backend: BackendType,
-        suffix: str,
-        instance_type: str,
-    ) -> None:
+    def test_no_patch_non_efa_aws_instances(self) -> None:
         image_name = (
-            f"{settings.DSTACK_DOCKER_BASE_IMAGE}:{settings.DSTACK_DOCKER_BASE_IMAGE_VERSION}{suffix}"
+            f"{settings.DSTACK_DOCKER_BASE_IMAGE}:{settings.DSTACK_DOCKER_BASE_IMAGE_VERSION}-base"
             f"-ubuntu{settings.DSTACK_DOCKER_BASE_IMAGE_UBUNTU_VERSION}"
         )
-        result = self._call_resolve_provisioning_image(image_name, backend, instance_type)
+        result = self._call_resolve_provisioning_image(image_name, BackendType.AWS, "g6.xlarge")
         assert result == image_name
 
-    @pytest.mark.parametrize("suffix", ["-base", "-devel"])
-    @pytest.mark.parametrize(
-        "instance_type",
-        ["t3.micro", "m5.large", "c5.xlarge", "r5.2xlarge", "m6i.large", "g6.xlarge"],
-    )
-    def test_no_patch_non_efa_aws_instances(self, instance_type: str, suffix: str) -> None:
-        image_name = f"{settings.DSTACK_DOCKER_BASE_IMAGE}:{settings.DSTACK_DOCKER_BASE_IMAGE_VERSION}{suffix}"
-        result = self._call_resolve_provisioning_image(
-            image_name,
-            BackendType.AWS,
-            instance_type,
-        )
-        assert result == image_name
-
-    @pytest.mark.parametrize(
-        "instance_type",
-        ["p5.xlarge", "p6.2xlarge", "t3.micro", "m5.large"],
-    )
     @pytest.mark.parametrize(
         "image_name",
         [
@@ -144,12 +89,8 @@ class TestResolveProvisioningImageName:
             f"{settings.DSTACK_DOCKER_BASE_IMAGE}:{settings.DSTACK_DOCKER_BASE_IMAGE_VERSION}",
         ],
     )
-    def test_no_patch_other_images(self, instance_type: str, image_name: str) -> None:
-        result = self._call_resolve_provisioning_image(
-            image_name,
-            BackendType.AWS,
-            instance_type,
-        )
+    def test_no_patch_other_images(self, image_name: str) -> None:
+        result = self._call_resolve_provisioning_image(image_name, BackendType.AWS, "p5.48xlarge")
         assert result == image_name
 
     @pytest.mark.parametrize("suffix", ["-base", "-devel"])

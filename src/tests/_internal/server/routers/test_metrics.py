@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 import pytest
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
@@ -14,9 +14,7 @@ from dstack._internal.server.testing.common import (
     create_run,
     create_user,
     get_auth_headers,
-    get_instance_offer_with_availability,
     get_job_provisioning_data,
-    get_job_runtime_data,
 )
 
 pytestmark = pytest.mark.usefixtures("image_config_mock")
@@ -55,17 +53,12 @@ class TestGetJobMetrics:
             user=user,
         )
         jpd = get_job_provisioning_data(
-            cpu_count=128, memory_gib=256, gpu_count=2, gpu_memory_gib=32
-        )
-        offer = get_instance_offer_with_availability(
             cpu_count=64, memory_gib=128, gpu_count=1, gpu_memory_gib=32
         )
-        jrd = get_job_runtime_data(offer=offer)
         job = await create_job(
             session=session,
             run=run,
             job_provisioning_data=jpd,
-            job_runtime_data=jrd,
         )
         await create_job_metrics_point(
             session=session,
@@ -196,3 +189,53 @@ class TestGetJobMetrics:
         # job_num=0 is taken from active_run
         assert response_job_0.status_code == 200
         assert response_job_0.json() == {"metrics": []}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_metrics_of_requested_submission(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session=session, global_role=GlobalRole.USER)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.USER
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        # A deleted run, to check that job_submission_id makes deleted runs eligible
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_name="test-run",
+            deleted=True,
+        )
+        submissions = [
+            await create_job(
+                session=session,
+                run=run,
+                replica_num=1,
+                job_num=1,
+                submission_num=submission_num,
+                job_provisioning_data=get_job_provisioning_data(),
+            )
+            for submission_num in range(2)
+        ]
+        for memory_usage_bytes, submission in enumerate(submissions, start=1):
+            # Two points per submission, since at least two are needed to return metrics
+            for second in (5, 15):
+                await create_job_metrics_point(
+                    session=session,
+                    job_model=submission,
+                    timestamp=datetime(2023, 1, 2, 3, 4, second, tzinfo=timezone.utc),
+                    memory_usage_bytes=memory_usage_bytes,
+                )
+        response = await client.get(
+            f"/api/project/{project.name}/metrics/job/test-run",
+            # replica_num and job_num default to 0 and are ignored
+            params={"job_submission_id": str(submissions[0].id)},
+            headers=get_auth_headers(user.token),
+        )
+        assert response.status_code == 200
+        metrics = {m["name"]: m["values"] for m in response.json()["metrics"]}
+        assert metrics["memory_usage_bytes"] == [1]

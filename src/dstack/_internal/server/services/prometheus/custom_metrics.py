@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, joinedload, load_only
 
 from dstack._internal.core.models.instances import InstanceStatus
-from dstack._internal.core.models.runs import JobStatus, RunStatus
+from dstack._internal.core.models.runs import JobStatus, RunStatus, get_job_instance_type
 from dstack._internal.server.models import (
     FleetModel,
     InstanceModel,
@@ -24,7 +24,7 @@ from dstack._internal.server.models import (
     RunModel,
     UserModel,
 )
-from dstack._internal.server.services.instances import get_instance_offer
+from dstack._internal.server.services.instances import get_instance_effective_offer
 from dstack._internal.server.services.jobs import get_job_provisioning_data, get_job_runtime_data
 from dstack._internal.server.services.metrics import load_gpus_power
 from dstack._internal.server.services.runs import get_run_spec
@@ -60,9 +60,9 @@ async def get_instance_metrics(session: AsyncSession) -> Iterable[Metric]:
             load_only(
                 InstanceModel.name,
                 InstanceModel.created_at,
-                InstanceModel.price,
                 InstanceModel.backend,
                 InstanceModel.offer,
+                InstanceModel.job_provisioning_data,
             ),
             joinedload(InstanceModel.project).load_only(ProjectModel.name),
             joinedload(InstanceModel.fleet).load_only(FleetModel.name),
@@ -73,7 +73,7 @@ async def get_instance_metrics(session: AsyncSession) -> Iterable[Metric]:
     now = get_current_datetime()
     for instance in instances:
         fleet = instance.fleet
-        offer = get_instance_offer(instance)
+        offer = get_instance_effective_offer(instance)
         gpu = ""
         gpu_count = 0
         if offer is not None and len(offer.instance.resources.gpus) > 0:
@@ -91,7 +91,8 @@ async def get_instance_metrics(session: AsyncSession) -> Iterable[Metric]:
         }
         duration = (now - instance.created_at).total_seconds()
         metrics.add_sample(_INSTANCE_DURATION, labels, duration)
-        metrics.add_sample(_INSTANCE_PRICE, labels, instance.price or 0.0)
+        price = offer.price if offer is not None else 0.0
+        metrics.add_sample(_INSTANCE_PRICE, labels, price)
         metrics.add_sample(_INSTANCE_GPU_COUNT, labels, gpu_count)
     return metrics.values()
 
@@ -154,12 +155,8 @@ async def get_job_metrics(session: AsyncSession) -> Iterable[Metric]:
         jpd = get_job_provisioning_data(job)
         if jpd is None:
             continue
-        jrd = get_job_runtime_data(job)
-        resources = jpd.instance_type.resources
+        resources = get_job_instance_type(jpd, get_job_runtime_data(job)).resources
         price = jpd.price
-        if jrd is not None and jrd.offer is not None:
-            resources = jrd.offer.instance.resources
-            price = jrd.offer.price
         gpus = resources.gpus
         cpus = resources.cpus
         run_spec = get_run_spec(job.run)

@@ -35,6 +35,7 @@ from dstack._internal.cli.utils.run import (
     get_runs_table,
     print_run_plan,
 )
+from dstack._internal.cli.utils.ssh import resolve_private_ssh_key
 from dstack._internal.core.errors import (
     CLIError,
     ConfigurationError,
@@ -75,7 +76,6 @@ from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.nested_list import NestedList, NestedListItem
 from dstack._internal.utils.nodes_interpolator import is_valid_groups_ip_ref
 from dstack._internal.utils.path import is_absolute_posix_path
-from dstack._internal.utils.ssh import resolve_ssh_key
 from dstack.api._public.runs import Run
 
 _BIND_ADDRESS_ARG = "bind_address"
@@ -245,7 +245,7 @@ class BaseRunConfigurator(
                 with MultiItemStatus(_get_apply_status(run), console=console) as live:
                     ready_wait_attempt = 0
                     while not _is_ready_to_attach(run):
-                        table = get_runs_table([run])
+                        table = get_runs_table([run], verbose=command_args.verbose)
                         live.update(
                             table,
                             *_get_apply_wait_renderables(run),
@@ -258,7 +258,7 @@ class BaseRunConfigurator(
                 console.print(
                     get_runs_table(
                         [run],
-                        verbose=run.status == RunStatus.FAILED,
+                        verbose=command_args.verbose or run.status == RunStatus.FAILED,
                         format_date=local_time,
                     )
                 )
@@ -560,15 +560,8 @@ class BaseRunConfigurator(
         ssh_identity_file: Optional[Path] = configurator_args.ssh_identity_file
         if ssh_identity_file is None:
             return None, None
-        try:
-            public_key, _, _, private_key_path = resolve_ssh_key(ssh_identity_file)
-        except OSError as e:
-            raise CLIError(f"Unable to read the SSH key at {ssh_identity_file}") from e
-        except ValueError as e:
-            raise CLIError(f"Unsupported or invalid SSH key at {ssh_identity_file}") from e
-        if private_key_path is None:
-            raise CLIError(f"Expected a private key at {ssh_identity_file}, got a public key")
-        return public_key, private_key_path
+        key = resolve_private_ssh_key(ssh_identity_file)
+        return key.public, key.private_path
 
 
 class RunWithPortsConfiguratorMixin:
@@ -860,24 +853,17 @@ def _print_dev_environment_connection_info(run: Run) -> None:
 
 
 def print_finished_message(run: Run):
-    status_message = (
-        run._run.latest_job_submission.status_message
-        if run._run.latest_job_submission
-        else run._run.status_message
-    )
-    error = (
-        run._run.latest_job_submission.error if run._run.latest_job_submission else run._run.error
-    )
-    termination_reason = (
-        run._run.latest_job_submission.termination_reason
-        if run._run.latest_job_submission
-        else None
-    )
-    termination_reason_message = (
-        run._run.latest_job_submission.termination_reason_message
-        if run._run.latest_job_submission
-        else None
-    )
+    job_submission = run._run.latest_job_submission
+    if job_submission is None or run._run.termination_reason_message is not None:
+        status_message = run._run.status_message
+        error = run._run.error
+        termination_reason = None
+        termination_reason_message = run._run.termination_reason_message
+    else:
+        status_message = job_submission.status_message
+        error = job_submission.error
+        termination_reason = job_submission.termination_reason
+        termination_reason_message = job_submission.termination_reason_message
     if run.status == RunStatus.DONE:
         console.print(f"[code]{status_message.capitalize()}[/code]")
         return

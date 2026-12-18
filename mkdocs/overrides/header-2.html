@@ -6,6 +6,19 @@
 {% endif %}
 <header class="{{ class }}" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="{{ lang.t('header') }}">
+    {# The current docs product is the one whose path is the longest prefix of the page's path on
+       the site: the site_url path plus the page URL, so it also holds in a product's own build.
+       Pages outside the product docs (blog, terms, privacy, 404) fall back to the first product. #}
+    {% set products = config.extra.products %}
+    {% set page_path = config.site_url.split('/', 3)[3] ~ (page.url if page else '') %}
+    {% set current = namespace(product=products | first, in_docs=false, length=0) %}
+    {% for product in products %}
+      {% if page_path.startswith(product.path) and product.path | length > current.length %}
+        {% set current.product = product %}
+        {% set current.in_docs = true %}
+        {% set current.length = product.path | length %}
+      {% endif %}
+    {% endfor %}
     {# Two distinct nav controls (note: blog posts carry `hide: navigation` in their meta, but
        blog-post.html still renders the site nav for the MOBILE drawer — so they're treated separately
        from genuinely nav-less pages like /terms, /privacy):
@@ -36,6 +49,9 @@
           <a href="{{ config.extra.homepage | d(nav.homepage.url, true) | url }}" class="md-ellipsis">
             {{ config.site_name }}
           </a>
+          {% if current.in_docs %}
+            <a href="/{{ current.product.path }}" class="cs-header-docs">Docs</a>
+          {% endif %}
         </div>
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
@@ -45,6 +61,32 @@
               {{ page.title }}
             {% endif %}
           </span>
+        </div>
+      </div>
+    </div>
+    {# Docs switcher: lists config.extra.products. #}
+    <div class="cs-products-menu">
+      <button type="button" class="cs-products-menu__trigger" id="cs-products-trigger" aria-label="Docs: {{ current.product.name }}" aria-haspopup="menu" aria-expanded="false" aria-controls="cs-products-popup">
+        {{ current.product.name }}
+        <span class="cs-products-menu__icon">
+          <svg class="cs-products-menu__caret" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5 8 10.5 12 6.5"/></svg>
+        </span>
+      </button>
+      <div class="cs-products-menu__popup" id="cs-products-popup" role="menu" aria-labelledby="cs-products-trigger">
+        <div class="gs-rail">
+          {% for product in products %}
+            {% if loop.first or product.group != loop.previtem.group %}
+              <div class="gs-rail__group">{{ product.group }}</div>
+            {% endif %}
+            {% set is_current = product == current.product %}
+            <a class="gs-opt {{ 'gs-opt--feat' if loop.first else 'gs-opt--row' }}{{ ' gs-opt--on' if is_current }}" role="menuitem" tabindex="-1" href="/{{ product.path }}"{% if is_current %} aria-current="true"{% endif %}>
+              <span class="gs-opt__ic" aria-hidden="true">{% include ".icons/" ~ product.icon ~ ".svg" %}</span>
+              <span class="gs-opt__body">
+                <span class="gs-opt__name">{{ product.name }}</span>
+                <span class="gs-opt__desc">{{ product.description }}</span>
+              </span>
+            </a>
+          {% endfor %}
         </div>
       </div>
     </div>
@@ -73,49 +115,6 @@
       </label>
       {% include "partials/search.html" %}
     {% endif %}
-
-    {# Keep menu descriptions in sync with SiteNavigation.tsx. GetStartedSection.tsx uses a longer dstack description. #}
-    <div class="cs-products-menu">
-      <button type="button" class="cs-products-menu__trigger" id="cs-products-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="cs-products-popup">
-        Products
-        <span class="cs-products-menu__icon">
-          <svg class="cs-products-menu__caret" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5 8 10.5 12 6.5"/></svg>
-        </span>
-      </button>
-      <div class="cs-products-menu__popup" id="cs-products-popup" role="menu" aria-labelledby="cs-products-trigger">
-        <div class="gs-rail">
-          <div class="gs-rail__group">Self-hosted</div>
-          <a class="gs-opt gs-opt--feat" role="menuitem" tabindex="-1" href="/docs/installation">
-            <span class="gs-opt__ic" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
-            </span>
-            <span class="gs-opt__body">
-              <span class="gs-opt__name">dstack</span>
-              <span class="gs-opt__desc">A unified orchestration interface across GPU clouds, Kubernetes, VMs, and bare-metal.</span>
-            </span>
-          </a>
-          <a class="gs-opt gs-opt--row external-skip" role="menuitem" tabindex="-1" href="/products/factory" target="_blank" rel="noreferrer">
-            <span class="gs-opt__ic" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>
-            </span>
-            <span class="gs-opt__body">
-              <span class="gs-opt__name">dstack Factory</span>
-              <span class="gs-opt__desc">A multi-tenant orchestration stack for AI labs, data centers, and AI token factories.</span>
-            </span>
-          </a>
-          <div class="gs-rail__group">Hosted by us</div>
-          <a class="gs-opt gs-opt--row" role="menuitem" tabindex="-1" href="/products/sky" target="_blank" rel="noreferrer">
-            <span class="gs-opt__ic" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
-            </span>
-            <span class="gs-opt__body">
-              <span class="gs-opt__name">dstack Sky</span>
-              <span class="gs-opt__desc">Unified access to GPU clouds. Better prices and one billing.</span>
-            </span>
-          </a>
-        </div>
-      </div>
-    </div>
 
     {# Tabs rendered directly in the header (not relocated via JS) to avoid a load flash.
        base.html's below-header tabs block is suppressed in main.html. #}

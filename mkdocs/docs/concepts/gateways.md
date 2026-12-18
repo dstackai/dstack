@@ -247,6 +247,40 @@ $ dstack gateway list
 
 Replicated gateways do not support automatic certificate issuance via Let's Encrypt (`certificate: { type: lets-encrypt }`). For TLS termination, use an external load balancer or one of the other [certificate types](#certificate).
 
+### OpenTelemetry
+
+The gateway can export its traces, logs, and metrics via OTLP over HTTP.
+
+<div editor-title="gateway.dstack.yml">
+
+```yaml
+type: gateway
+name: example-gateway
+
+backend: aws
+region: eu-west-1
+
+domain: example.com
+
+otel:
+  endpoint: https://otlp.example.com:4318
+  headers:
+    Authorization: Bearer ${{ secrets.otlp_token }}
+  traces: true
+  logs: true
+  metrics: true
+```
+
+</div>
+
+!!! warning "Use secrets for credentials"
+    The `otel` configuration is visible to everyone who can view the gateway, including members of
+    projects the gateway is [exported](exports.md) to. Store credentials, such as authorization
+    headers, in [secrets](secrets.md) and reference them as `${{ secrets.<name> }}`. Only the
+    references are visible, not the secret values.
+
+Telemetry is reported with `service.name` set to `dstack-gateway` and resource attributes identifying the gateway and its replica.
+
 !!! info "Reference"
     For all gateway configuration options, refer to the [reference](../reference/dstack.yml/gateway.md).
 
@@ -254,6 +288,17 @@ Replicated gateways do not support automatic certificate issuance via Let's Encr
 
 Gateways can be exported to other projects, allowing those projects to use the exported gateways
 for running services. See [Exports](exports.md) for more details.
+
+## Meter tokens
+
+Gateways meter the input, cached input, and output tokens of requests to the project's
+[model endpoint](services.md#model), per user and model. Requests to
+[imported models](exports.md#imported-models) are metered under the importer project.
+Project admins can view the tokens on the `Metering` tab of the model's page.
+
+To meter cached input tokens, make sure the model reports them, e.g. by passing `--enable-cache-report` to SGLang or `--enable-prompt-tokens-details` to vLLM.
+
+> Token metering is only supported in [dstack Sky](https://dstack.ai/products/sky/) and [dstack Factory](https://dstack.ai/products/factory/).
 
 ## Manage gateways
 

@@ -1,13 +1,18 @@
 from unittest.mock import Mock
 
+import gpuhunt
 import pytest
 
 from dstack._internal.core.models.backends.base import BackendType
+from dstack._internal.core.models.instances import Disk, Gpu, InstanceType, Resources
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import Requirements
 from dstack._internal.core.models.volumes import DaytonaVolumeConfiguration
-from dstack._internal.server.services.offers import get_offers_by_requirements
+from dstack._internal.server.services.offers import (
+    get_offers_by_requirements,
+    get_shared_instance_type,
+)
 from dstack._internal.server.testing.common import (
     get_instance_offer_with_availability,
     get_kubernetes_volume_configuration,
@@ -247,3 +252,32 @@ class TestGetOffersByRequirements:
             instance_mounts=True,
         )
         assert res == []
+
+
+class TestGetSharedInstanceType:
+    def test_returns_share_of_resources(self):
+        instance_type = InstanceType(
+            name="arm-instance",
+            resources=Resources(
+                cpu_arch=gpuhunt.CPUArchitecture.ARM,
+                cpus=72,
+                memory_mib=480 * 1024,
+                gpus=[Gpu(name="GH200", memory_mib=96 * 1024)] * 4,
+                spot=True,
+                disk=Disk(size_mib=500 * 1024),
+            ),
+        )
+
+        shared_instance_type = get_shared_instance_type(instance_type, blocks=2, total_blocks=4)
+
+        assert shared_instance_type == InstanceType(
+            name="arm-instance",
+            resources=Resources(
+                cpu_arch=gpuhunt.CPUArchitecture.ARM,
+                cpus=36,
+                memory_mib=240 * 1024,
+                gpus=[Gpu(name="GH200", memory_mib=96 * 1024)] * 2,
+                spot=True,
+                disk=Disk(size_mib=500 * 1024),
+            ),
+        )

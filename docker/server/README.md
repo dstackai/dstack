@@ -19,6 +19,9 @@ The dstack server is running at http://0.0.0.0:3000
 The admin user token is 'bbae0f28-d3dd-4820-bf61-8f4bb40815da'
 ```
 
+To run the server as the non-root `dstack` user (UID `1000`), pass `--user 1000:1000` and mount the volume at
+`/home/dstack/.dstack/server` instead. Running as any other UID is not supported.
+
 For more details on server configuration options, see the
 [server deployment](https://dstack.ai/docs/guides/server-deployment.md) guide.
 

@@ -69,6 +69,11 @@ There are two ways to configure AWS: using an access key or using the default cr
     
     </div>
 
+Hyderabad (`ap-south-2`) and Jakarta (`ap-southeast-3`) are also supported. These are
+[opt-in AWS regions](https://docs.aws.amazon.com/accounts/latest/reference/manage-acct-regions.html):
+enable them in your AWS account, then add them to the backend's `regions` list.
+They are not included when `regions` is omitted.
+
 ??? info "Required permissions"
     The following AWS policy permissions are sufficient for `dstack` to work:
 
@@ -608,6 +613,9 @@ gcloud projects list --format="json(projectId)"
     compute.regionTargetHttpsProxies.use
     ```
 
+    Grant `compute.zoneOperations.list` to let `dstack` detect Spot preemptions during VM startup
+    and apply an `interruption` retry policy.
+
     If you plan to use TPUs, additional permissions are required:
 
     ```
@@ -870,13 +878,16 @@ projects:
 
 
 ??? info "Capacity advisor"
-    By default, dstack does not check GPU availability or quota. To show these statuses in
-    offers and skip unavailable offers or those with no quota, enable
+    By default, dstack uses
     [Nebius Capacity Advisor](https://docs.nebius.com/compute/virtual-machines/capacity-advisor)
-    with `capacity_advisor: true`.
+    to check GPU availability and quota. This shows availability statuses in offers and
+    lets dstack skip offers that are unavailable or have no quota.
 
-    Fetching availability and quota adds roughly 1–3 seconds to getting offers.
-    Both are cached for 10 minutes.
+    Set `capacity_advisor: false` in the Nebius backend configuration to disable these checks.
+
+    Advice is cached for 10 minutes. Fetching fresh advice can increase the total offer-response
+    time when Nebius is the last backend to finish. If advice is missing or the API request
+    fails, offers remain eligible with unknown availability.
 
 ### Crusoe
 
@@ -961,6 +972,7 @@ projects:
     * `regions` - read
     * `sizes` - read
     * `ssh_key` - create, read, update, delete
+    * `tag` - create, read (optional, needed for orphan cleanup)
 
 
 ### Digital Ocean
@@ -995,6 +1007,7 @@ projects:
     * `regions` - read
     * `sizes` - read
     * `ssh_key` - create, read, update,delete
+    * `tag` - create, read (optional, needed for orphan cleanup)
 
 ### Hot Aisle
 
@@ -1086,6 +1099,28 @@ projects:
 ```
 
 </div>
+
+### MassedCompute
+
+Create a full-access API key in [MassedCompute settings](https://vm-docs.massedcompute.com/docs/settings/api-settings)
+and configure the backend in the server configuration.
+
+<div editor-title="~/.dstack/server/config.yml">
+
+```yaml
+projects:
+  - name: main
+    backends:
+      - type: massedcompute
+        creds:
+          type: api_key
+          api_key: YOUR_MASSEDCOMPUTE_API_KEY
+```
+
+</div>
+
+The backend supports single-node, on-demand CPU and GPU VMs.
+MassedCompute chooses the region for each VM.
 
 ### Vultr
 
@@ -1276,7 +1311,7 @@ projects:
         memory: 2Gi
     ```
 
-    Each SSH session through the jump pod takes about 2 MiB of memory. Each `dstack` server replica keeps at least one session open per running job, and each `dstack attach` adds one more. If the jump pod exceeds its memory limit, Kubernetes restarts it.
+    With the default image, each SSH session through the jump pod takes about 2 MiB of memory. Each `dstack` server replica keeps at least one session open per running job, and each `dstack attach` adds one more. If the jump pod exceeds its memory limit, Kubernetes restarts it.
 
     When the jump pod restarts or is recreated, its SSH sessions drop. The `dstack` server reconnects automatically, but `dstack attach` may fail for runs submitted before that. If reliable SSH access to runs is important, deploy [`dstack-sshproxy`](../guides/server-deployment.md#ssh-proxy).
 
@@ -1296,13 +1331,33 @@ projects:
 
     Each `tolerations` item is `key[=value][:effect]`, the `kubectl taint` format, so a taint added with `kubectl taint` can be copied as is. Without `=value`, any value is tolerated; without `:effect`, any effect. If `tolerations` isn't set, `dstack` tolerates the GPU node taints when every node is tainted, but not if `node_selector` is set.
 
-    !!! warning "Changing `cpu`, `memory`, `node_selector`, and `tolerations`"
+    By default, the jump pod runs `testcontainers/sshd`. To run your own image instead, e.g., one built on your organization's base image, scanned by your registry, or with your SSH policy, set `proxy_jump.image`:
+
+    ```yaml
+    contexts:
+    - name: gpu-cluster-a
+      proxy_jump:
+        image: registry.example.com/sshd:1.0@sha256:...
+    ```
+
+    `dstack` runs the jump pod's container as root, writes root's authorized keys, regenerates the host keys with `ssh-keygen -A`, and starts `sshd` with `PermitRootLogin`, `PasswordAuthentication`, and `AllowTcpForwarding` overridden. The server then connects as root and runs a shell script that adds users' keys. Other `sshd_config` settings, e.g., ciphers and MACs, apply as set in the image. The image must provide:
+
+    - a `root` user with a POSIX login shell, e.g., `sh` or `bash`
+    - OpenSSH `sshd` at `/usr/sbin/sshd`
+    - `/bin/sh`, `ssh-keygen`, `mkdir`, `chmod`, `rm`, `touch`, `tail`, and `grep`
+
+    `dstack` doesn't pass registry credentials for the jump pod's image, so a private image can be pulled only if the nodes have credentials for the registry or the namespace's `default` service account has `imagePullSecrets`.
+
+    !!! warning "Changing `image`, `cpu`, `memory`, `node_selector`, and `tolerations`"
         New values don't apply to an existing jump pod. To apply them, update the jump pod's ReplicaSet in the context's namespace and delete the pod so that Kubernetes recreates it:
 
         ```shell
         # cpu and memory
         kubectl -n <namespace> set resources replicaset dstack-<project>-ssh-jump-pod \
           --requests=cpu=1,memory=2Gi --limits=cpu=1,memory=2Gi
+        # image
+        kubectl -n <namespace> set image replicaset dstack-<project>-ssh-jump-pod \
+          dstack-<project>-ssh-jump-pod-container=registry.example.com/sshd:1.0@sha256:...
         # node_selector and tolerations: edit spec.template.spec.affinity and .tolerations
         kubectl -n <namespace> edit replicaset dstack-<project>-ssh-jump-pod
         # Recreate the pod
@@ -1611,6 +1666,11 @@ projects:
     * Creating volumes: `read:volumes`, `write:volumes`, and `delete:volumes`
     * Registering existing volumes: `read:volumes`
 
+!!! warning "Limitations"
+    Runs using the Daytona backend are limited to approximately 24 hours. After that,
+    `dstack` terminates the instance, and the run fails by default. With `retry: true`,
+    `dstack` resubmits the run.
+
 ### Lium
 
 Create an API key under **Access → API Keys** in the
@@ -1650,43 +1710,6 @@ projects:
 ```
 
 </div>
-
-??? info "Community Cloud"
-    By default, `dstack` considers instance offers only from the Secure Cloud.
-    To also include the
-    [Community Cloud](https://docs.runpod.io/references/faq/#secure-cloud-vs-community-cloud),
-    set `community_cloud: true` in the backend settings.
-
-    <div editor-title="~/.dstack/server/config.yml">
-
-    ```yaml
-    projects:
-      - name: main
-        backends:
-          - type: runpod
-            creds:
-              type: api_key
-              api_key: US9XTPDIV8AR42MMINY8TCKRB8S4E7LNRQ6CAUQ9
-            community_cloud: true
-    ```
-
-    </div>
-
-    You can tell Secure Cloud and Community Cloud apart by their regions.
-    Secure Cloud regions contain datacenter IDs such as `CA-MTL-3`.
-    Community Cloud regions contain country codes such as `CA`.
-
-    <div class="termy">
-
-    ```shell
-    $ dstack apply -f .dstack.yml -b runpod
-
-     #  BACKEND  REGION    INSTANCE               SPOT  PRICE
-     1  runpod   CA        NVIDIA A100 80GB PCIe  yes   $0.6
-     2  runpod   CA-MTL-3  NVIDIA A100 80GB PCIe  yes   $0.82
-    ```
-
-    </div>
 
 ### Vast.ai
 

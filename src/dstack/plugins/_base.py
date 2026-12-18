@@ -25,14 +25,15 @@ class ApplyPolicy:
 
         It's safe to modify and return `spec` without copying.
         """
+        # ty does not narrow the constrained `ApplySpec` type variable with `isinstance()`.
         if isinstance(spec, RunSpec):
-            return self.on_run_apply(user=user, project=project, spec=spec)
+            return self.on_run_apply(user=user, project=project, spec=spec)  # ty: ignore[invalid-explicit-return]
         if isinstance(spec, FleetSpec):
-            return self.on_fleet_apply(user=user, project=project, spec=spec)
+            return self.on_fleet_apply(user=user, project=project, spec=spec)  # ty: ignore[invalid-explicit-return]
         if isinstance(spec, VolumeSpec):
-            return self.on_volume_apply(user=user, project=project, spec=spec)
+            return self.on_volume_apply(user=user, project=project, spec=spec)  # ty: ignore[invalid-explicit-return]
         if isinstance(spec, GatewaySpec):
-            return self.on_gateway_apply(user=user, project=project, spec=spec)
+            return self.on_gateway_apply(user=user, project=project, spec=spec)  # ty: ignore[invalid-explicit-return]
         raise ValueError(f"Unknown spec type {type(spec)}")
 
     def on_run_apply(self, user: str, project: str, spec: RunSpec) -> RunSpec:

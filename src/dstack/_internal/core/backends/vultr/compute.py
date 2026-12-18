@@ -3,7 +3,7 @@ import re
 from typing import List, Optional
 
 import gpuhunt
-import requests
+import httpx2
 from gpuhunt.providers.vultr import VultrProvider
 
 from dstack._internal.core.backends.base.backend import Compute
@@ -52,6 +52,9 @@ class VultrCompute(
         self.catalog.add_provider(
             VultrProvider(api_key=config.creds.api_key, regions=config.regions)
         )
+
+    def close(self) -> None:
+        self.api_client.close()
 
     def get_all_offers_with_availability(
         self, unallocated_resources: bool
@@ -126,8 +129,8 @@ class VultrCompute(
         plan_type = json.loads(backend_data)["plan_type"]
         try:
             self.api_client.terminate_instance(instance_id=instance_id, plan_type=plan_type)
-        except requests.HTTPError as e:
-            raise BackendError(e.response.text if e.response is not None else str(e))
+        except httpx2.HTTPStatusError as e:
+            raise BackendError(e.response.text)
 
     def update_provisioning_data(
         self,

@@ -1,0 +1,5 @@
+.popover {
+    // Popover resets `white-space` to `normal` on its root, which lets the progress
+    // break off the status message, or break in the middle, in narrow columns
+    white-space: nowrap !important;
+}

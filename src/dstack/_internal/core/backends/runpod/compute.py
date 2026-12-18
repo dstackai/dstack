@@ -1,15 +1,15 @@
-import json
 import re
 import uuid
 from datetime import datetime, timedelta
-from typing import Callable, List, Optional
+from typing import List, Optional
+
+import gpuhunt
+from gpuhunt.providers.runpod import RunpodProvider
 
 from dstack._internal.core.backends.base.authorized_keys import build_authorized_keys
 from dstack._internal.core.backends.base.backend import Compute
 from dstack._internal.core.backends.base.compute import (
-    ComputeWithAllOffersCached,
-    ComputeWithGroupProvisioningSupport,
-    ComputeWithMultinodeSupport,
+    ComputeWithFilteredOffersCached,
     ComputeWithResourceListingSupport,
     ComputeWithVolumeSupport,
     generate_unique_instance_name,
@@ -19,8 +19,7 @@ from dstack._internal.core.backends.base.compute import (
     get_job_provider_ref,
     parse_provider_ref_from_name,
 )
-from dstack._internal.core.backends.base.models import JobConfiguration
-from dstack._internal.core.backends.base.offers import get_catalog_offers
+from dstack._internal.core.backends.base.offers import OfferDiskFitter, get_catalog_offers
 from dstack._internal.core.backends.runpod.api_client import RunpodApiClient, V2Pod
 from dstack._internal.core.backends.runpod.models import RunpodConfig
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
@@ -31,12 +30,12 @@ from dstack._internal.core.models.backends.orphans import (
     OwnerType,
     ResourceListing,
 )
-from dstack._internal.core.models.common import CoreModel, RegistryAuth, validate_extra_ignore
-from dstack._internal.core.models.compute_groups import ComputeGroup, ComputeGroupProvisioningData
+from dstack._internal.core.models.common import RegistryAuth
 from dstack._internal.core.models.instances import (
     InstanceAvailability,
     InstanceConfiguration,
     InstanceOfferWithAvailability,
+    InstanceType,
 )
 from dstack._internal.core.models.placement import PlacementGroup
 from dstack._internal.core.models.resources import Memory, Range
@@ -56,26 +55,22 @@ MAX_RESOURCE_NAME_LEN = 60
 
 CONTAINER_REGISTRY_AUTH_CLEANUP_INTERVAL = 60 * 60 * 24  # 24 hour
 
-# Runpod does not seem to have any limits on the disk size.
+# GPU pods do not seem to have any limits on the container disk size.
 CONFIGURABLE_DISK_SIZE = Range[Memory](min=Memory.parse("1GB"), max=None)
 
-# gpuhunt, as of 0.1.30, builds CPU instance type names as
+# The API does not expose storage prices. The docs (https://docs.runpod.io/pods/pricing) list
+# $0.10/GB/month, which the console converts to an hourly price assuming 30-day months.
+CONTAINER_DISK_PRICE_PER_GB_PER_HOUR = 0.10 / (30 * 24)
+
+# gpuhunt builds CPU instance type names as
 # {CPU flavor (aka type) identifier}-{vCPU count}-{memory in GB}, e.g., cpu3c-2-4
-# The deprecated GraphQL API (used by old dstack servers) accepts the whole string as
-# `instanceId` field; REST API v2, which we currently use, accepts separate `id` and `vcpuCount`
-# fields (memory is inferred)
+# REST API v2 accepts separate `id` and `vcpuCount` fields (memory is inferred)
 CPU_INSTANCE_ID_REGEX = re.compile(r"(?P<flavor_id>.+)-(?P<vcpu>\d+)-(?P<memory>\d+)")
 
 
-class RunpodOfferBackendData(CoreModel):
-    pod_counts: Optional[list[int]] = None
-
-
 class RunpodCompute(
-    ComputeWithAllOffersCached,
+    ComputeWithFilteredOffersCached,
     ComputeWithVolumeSupport,
-    ComputeWithMultinodeSupport,
-    ComputeWithGroupProvisioningSupport,
     ComputeWithResourceListingSupport,
     Compute,
 ):
@@ -85,44 +80,33 @@ class RunpodCompute(
         super().__init__()
         self.config = config
         self.api_client = RunpodApiClient(config.creds.api_key)
+        self.catalog = gpuhunt.Catalog(balance_resources=False, auto_reload=False)
+        self.catalog.add_provider(RunpodProvider(api_key=config.creds.api_key))
 
-    def get_all_offers_with_availability(
-        self, unallocated_resources: bool
+    def close(self) -> None:
+        self.api_client.close()
+
+    def get_offers_by_requirements(
+        self, requirements: Requirements, full_offers: bool, unallocated_resources: bool
     ) -> List[InstanceOfferWithAvailability]:
+        # Offers depend on requirements: the catalog lists data centers with hosts that fit
+        # the required vCPU and RAM and reports the minimum vCPU and RAM of such hosts
         offers = get_catalog_offers(
             backend=BackendType.RUNPOD,
             locations=self.config.regions or None,
-            requirements=None,
-            extra_filter=lambda o: _is_secure_cloud(o.region) or self.config.allow_community_cloud,
+            requirements=requirements,
+            catalog=self.catalog,
+            check_disk=False,
         )
-        offers = [
-            offer.with_availability(availability=InstanceAvailability.AVAILABLE)
-            for offer in offers
-        ]
-        return offers
-
-    def get_offer_disk_size_range(
-        self, offer: InstanceOfferWithAvailability
-    ) -> Optional[Range[Memory]]:
-        if len(offer.instance.resources.gpus) > 0:
-            return CONFIGURABLE_DISK_SIZE
-        # For Runpod CPU offers, gpuhunt disk is the per-flavor max.
-        return Range[Memory](
-            min=Memory.parse("1GB"),
-            max=Memory(offer.instance.resources.disk.size_mib / 1024),
-        )
-
-    def get_offers_post_filter(
-        self, requirements: Requirements
-    ) -> Optional[Callable[[InstanceOfferWithAvailability], bool]]:
-        def offers_post_filter(offer: InstanceOfferWithAvailability) -> bool:
-            pod_counts = _get_offer_pod_counts(offer)
-            is_cluster_offer = len(pod_counts) > 0 and any(pc != 1 for pc in pod_counts)
-            if requirements.multinode:
-                return is_cluster_offer
-            return not is_cluster_offer
-
-        return offers_post_filter
+        disk_fitter = OfferDiskFitter(requirements)
+        offers_with_availability = []
+        for offer in offers:
+            # The catalog only lists data centers where the offer is available
+            offer = offer.with_availability(availability=InstanceAvailability.AVAILABLE)
+            fitted_offer = disk_fitter.fit(offer, _get_offer_disk_size_range(offer))
+            if fitted_offer is not None:
+                offers_with_availability.append(_add_container_disk_price(fitted_offer))
+        return offers_with_availability
 
     def run_job(
         self,
@@ -164,12 +148,7 @@ class RunpodCompute(
         offer_gpu_count = len(instance_offer.instance.resources.gpus)
         offer_cpu_count = instance_offer.instance.resources.cpus
         offer_memory_gib = round(instance_offer.instance.resources.memory_mib / 1024)
-        offer_disk_gib = round(instance_offer.instance.resources.disk.size_mib / 1024)
-
-        is_gpu_offer = offer_gpu_count > 0
-        is_secure_cloud = _is_secure_cloud(instance_offer.region)
-        if not is_gpu_offer and not is_secure_cloud:
-            raise ComputeError("Runpod CPU offers are only supported in secure cloud regions")
+        offer_disk_gib = _get_offer_container_disk_gib(instance_offer)
 
         gpu_type_id: Optional[str] = None
         gpu_count: Optional[int] = None
@@ -177,11 +156,11 @@ class RunpodCompute(
         min_memory_in_gb_per_gpu: Optional[int] = None
         cpu_type_id: Optional[str] = None
         cpu_count: Optional[int] = None
-        if is_gpu_offer:
+        if offer_gpu_count > 0:
             gpu_type_id = instance_offer.instance.name
             gpu_count = offer_gpu_count
-            # Offer resources are host totals. Round down, since these are lower bounds, and
-            # rounding up may exclude the host the offer is based on
+            # Offer resources are the minimum host totals that fit the requirements.
+            # Round down, since rounding up may exclude the hosts the offer is based on
             min_cpu_count_per_gpu = offer_cpu_count // gpu_count
             min_memory_in_gb_per_gpu = offer_memory_gib // gpu_count
         else:
@@ -192,55 +171,27 @@ class RunpodCompute(
             job.job_spec.registry_auth
         )
 
-        if is_secure_cloud:
-            # API v2 is used by default; its unified method supports both CPU and GPU pods
-            pod = self.api_client.create_pod(
-                name=pod_name,
-                cloud="SECURE",
-                data_center_ids=[instance_offer.region],
-                gpu_type_id=gpu_type_id,
-                gpu_count=gpu_count,
-                min_cpu_count_per_gpu=min_cpu_count_per_gpu,
-                min_memory_in_gb_per_gpu=min_memory_in_gb_per_gpu,
-                cpu_type_id=cpu_type_id,
-                cpu_count=cpu_count,
-                container_disk_in_gb=offer_disk_gib,
-                network_volume_id=network_volume_id,
-                volume_mount_path=volume_mount_path,
-                image_name=job.job_spec.image_name,
-                container_registry_credentials_id=container_registry_credentials_id,
-                entrypoint=["/bin/sh"],
-                cmd=["-c", " && ".join(get_docker_commands(authorized_keys))],
-                ports=[f"{DSTACK_RUNNER_SSH_PORT}/tcp"],
-                env={"RUNPOD_POD_USER": "0"},
-            )
-            instance_id = pod["id"]
-        else:
-            # Deprecated GraphQL API is used for Community Cloud, as API v2 does not support
-            # country codes
-            assert gpu_type_id is not None
-            assert gpu_count is not None
-            resp = self.api_client.create_gpu_pod_graphql(
-                name=pod_name,
-                cloud_type="COMMUNITY",
-                data_center_id=None,
-                country_code=instance_offer.region,
-                bid_per_gpu=None,
-                support_public_ip=True,
-                gpu_type_id=gpu_type_id,
-                gpu_count=gpu_count,
-                min_vcpu_count=offer_cpu_count,
-                min_memory_in_gb=offer_memory_gib,
-                container_disk_in_gb=offer_disk_gib,
-                network_volume_id=network_volume_id,
-                volume_mount_path=volume_mount_path,
-                image_name=job.job_spec.image_name,
-                container_registry_auth_id=container_registry_credentials_id,
-                docker_args=_get_docker_args(authorized_keys),
-                ports=f"{DSTACK_RUNNER_SSH_PORT}/tcp",
-                env={"RUNPOD_POD_USER": "0"},
-            )
-            instance_id = resp["id"]
+        pod = self.api_client.create_pod(
+            name=pod_name,
+            cloud="SECURE",
+            data_center_ids=[instance_offer.region],
+            gpu_type_id=gpu_type_id,
+            gpu_count=gpu_count,
+            min_cpu_count_per_gpu=min_cpu_count_per_gpu,
+            min_memory_in_gb_per_gpu=min_memory_in_gb_per_gpu,
+            cpu_type_id=cpu_type_id,
+            cpu_count=cpu_count,
+            container_disk_in_gb=offer_disk_gib,
+            network_volume_id=network_volume_id,
+            volume_mount_path=volume_mount_path,
+            image_name=job.job_spec.image_name,
+            container_registry_credentials_id=container_registry_credentials_id,
+            entrypoint=["/bin/sh"],
+            cmd=["-c", " && ".join(get_docker_commands(authorized_keys))],
+            ports=[f"{DSTACK_RUNNER_SSH_PORT}/tcp"],
+            env={"RUNPOD_POD_USER": "0"},
+        )
+        instance_id = pod["id"]
 
         if (
             self._last_cleanup_time is None
@@ -260,7 +211,7 @@ class RunpodCompute(
 
         return JobProvisioningData(
             backend=instance_offer.backend,
-            instance_type=instance_offer.instance,
+            instance_type=_get_pod_instance_type(pod, instance_offer),
             instance_id=instance_id,
             hostname=None,
             internal_ip=None,
@@ -273,121 +224,12 @@ class RunpodCompute(
             backend_data=None,
         )
 
-    def run_jobs(
-        self,
-        run: Run,
-        job_configurations: List[JobConfiguration],
-        instance_offer: InstanceOfferWithAvailability,
-        project_name: str,
-        project_ssh_public_key: str,
-        project_ssh_private_key: str,
-        placement_group: Optional[PlacementGroup],
-        requirements: Requirements,
-        extra_authorized_keys: list[str],
-    ) -> ComputeGroupProvisioningData:
-        master_job_configuration = job_configurations[0]
-        master_job = master_job_configuration.job
-        if master_job.job_spec.registry_auth is not None:
-            raise ComputeError("Runpod clusters with private registries are not supported")
-        master_job_volumes = master_job_configuration.volumes
-        all_volumes_names = set(v.name for jc in job_configurations for v in jc.volumes)
-        instance_config = InstanceConfiguration(
-            project_name=project_name,
-            instance_name=get_job_instance_name(run, master_job),
-            ssh_keys=[],
-            user=run.user,
-        )
-
-        cluster_name = generate_unique_instance_name(
-            instance_config, max_length=MAX_RESOURCE_NAME_LEN
-        )
-        authorized_keys = build_authorized_keys(project_ssh_public_key, extra_authorized_keys)
-        disk_size = round(instance_offer.instance.resources.disk.size_mib / 1024)
-
-        network_volume_id = None
-        volume_mount_path = None
-        if len(master_job_volumes) > 1:
-            raise ComputeError("Mounting more than one network volume is not supported in runpod")
-        if len(all_volumes_names) > 1:
-            raise ComputeError(
-                "Mounting different volumes to different jobs is not supported in runpod"
-            )
-        if len(master_job_volumes) == 1:
-            network_volume_id = master_job_volumes[0].volume_id
-            volume_mount_path = run.run_spec.configuration.volumes[0].path
-
-        offer_pod_counts = _get_offer_pod_counts(instance_offer)
-        pod_count = len(job_configurations)
-        gpu_count = len(instance_offer.instance.resources.gpus)
-        data_center_id = instance_offer.region
-
-        if pod_count not in offer_pod_counts:
-            raise ComputeError(
-                f"Failed to provision {pod_count} pods. Available pod counts: {offer_pod_counts}"
-            )
-
-        cluster = self.api_client.create_cluster(
-            name=cluster_name,
-            cluster_type="TRAINING",
-            gpu_type_id=instance_offer.instance.name,
-            gpu_count_per_pod=gpu_count,
-            pod_count=pod_count,
-            data_center_ids=[data_center_id],
-            container_disk_in_gb=disk_size,
-            network_volume_id=network_volume_id,
-            volume_mount_path=volume_mount_path,
-            image_name=master_job.job_spec.image_name,
-            entrypoint=["/bin/sh"],
-            cmd=["-c", " && ".join(get_docker_commands(authorized_keys))],
-            ports=[f"{DSTACK_RUNNER_SSH_PORT}/tcp"],
-            env={"RUNPOD_POD_USER": "0"},
-        )
-        try:
-            pods = self.api_client.list_cluster_pods(cluster["id"])
-            if len(pods) != pod_count:
-                raise ComputeError(
-                    f"Expected {pod_count} pods in cluster {cluster['id']}, got {len(pods)}"
-                )
-        except Exception:
-            # dstack does not track the cluster until run_jobs() returns
-            self._delete_cluster_after_failed_provisioning(cluster["id"])
-            raise
-
-        jpds = [
-            JobProvisioningData(
-                backend=instance_offer.backend,
-                instance_type=instance_offer.instance,
-                instance_id=pod["id"],
-                hostname=None,
-                # May not be assigned yet, see update_provisioning_data()
-                internal_ip=_get_pod_cluster_ip(pod),
-                region=instance_offer.region,
-                price=instance_offer.price,
-                username="root",
-                dockerized=False,
-            )
-            for pod in pods
-        ]
-        return ComputeGroupProvisioningData(
-            compute_group_id=cluster["id"],
-            compute_group_name=cluster["name"],
-            backend=BackendType.RUNPOD,
-            region=instance_offer.region,
-            job_provisioning_datas=jpds,
-        )
-
     def terminate_instance(
         self, instance_id: str, region: str, backend_data: Optional[str] = None
     ):
         terminated = self.api_client.terminate_pod(instance_id)
         if not terminated:
             logger.debug("The instance %s not found. Skipping deletion.", instance_id)
-
-    def terminate_compute_group(self, compute_group: ComputeGroup):
-        cluster_id = compute_group.provisioning_data.compute_group_id
-        deleted = self.api_client.delete_cluster(cluster_id)
-        if not deleted:
-            logger.debug("The cluster %s not found. Skipping deletion.", cluster_id)
 
     def update_provisioning_data(
         self,
@@ -402,13 +244,6 @@ class RunpodCompute(
         ports = pod["runtime"].get("ports")
         if ports is None:
             return
-        if "cluster" in pod:
-            # The job copies the instance's provisioning data only until the hostname is set,
-            # so the internal IP must be set no later than the hostname
-            internal_ip = _get_pod_cluster_ip(pod)
-            if internal_ip is None:
-                return
-            provisioning_data.internal_ip = internal_ip
         for port in ports:
             if port.get("private") == DSTACK_RUNNER_SSH_PORT:
                 provisioning_data.hostname = port.get("ip")
@@ -513,45 +348,33 @@ class RunpodCompute(
             except Exception:
                 break
 
-    def _delete_cluster_after_failed_provisioning(self, cluster_id: str) -> None:
-        try:
-            self.api_client.delete_cluster(cluster_id)
-        except Exception as e:
-            logger.error(
-                "Failed to delete cluster %s after failed provisioning."
-                " Please delete it manually to avoid unexpected charges. Error: %r",
-                cluster_id,
-                e,
-                exc_info=not isinstance(e, BackendError),
-            )
+
+def _get_offer_disk_size_range(offer: InstanceOfferWithAvailability) -> Range[Memory]:
+    if len(offer.instance.resources.gpus) > 0:
+        return CONFIGURABLE_DISK_SIZE
+    # For Runpod CPU offers, gpuhunt disk is the per-flavor max.
+    return Range[Memory](
+        min=Memory.parse("1GB"),
+        max=Memory(offer.instance.resources.disk.size_mib / 1024),
+    )
 
 
-def _get_docker_args(authorized_keys: List[str]) -> str:
-    commands = get_docker_commands(authorized_keys)
-    command = " && ".join(commands)
-    docker_args = {"cmd": [command], "entrypoint": ["/bin/sh", "-c"]}
-    docker_args_escaped = json.dumps(json.dumps(docker_args)).strip('"')
-    return docker_args_escaped
+def _add_container_disk_price(
+    offer: InstanceOfferWithAvailability,
+) -> InstanceOfferWithAvailability:
+    # Catalog prices only include compute
+    disk_price = _get_offer_container_disk_gib(offer) * CONTAINER_DISK_PRICE_PER_GB_PER_HOUR
+    return offer.model_copy(update={"price": offer.price + disk_price})
+
+
+def _get_offer_container_disk_gib(offer: InstanceOfferWithAvailability) -> int:
+    return round(offer.instance.resources.disk.size_mib / 1024)
 
 
 def _get_volume_price(size: int) -> float:
     if size < 1000:
         return 0.07 * size
     return 0.05 * size
-
-
-def _is_secure_cloud(region: str) -> bool:
-    """
-    Secure cloud regions are datacenter IDs: CA-MTL-1, EU-NL-1, etc.
-    Community cloud regions are country codes: CA, NL, etc.
-    """
-    return "-" in region
-
-
-def _get_offer_pod_counts(offer: InstanceOfferWithAvailability) -> list[int]:
-    backend_data = validate_extra_ignore(RunpodOfferBackendData, offer.backend_data)
-    pod_counts = backend_data.pod_counts or []
-    return pod_counts
 
 
 def _get_cpu_type_id(offer: InstanceOfferWithAvailability) -> str:
@@ -561,11 +384,24 @@ def _get_cpu_type_id(offer: InstanceOfferWithAvailability) -> str:
     return match.group("flavor_id")
 
 
-def _get_pod_cluster_ip(pod: V2Pod) -> Optional[str]:
-    cluster = pod.get("cluster")
-    if cluster is None:
-        return None
-    return cluster.get("ip")
+def _get_pod_instance_type(pod: V2Pod, offer: InstanceOfferWithAvailability) -> InstanceType:
+    """
+    Returns the offer's instance type with the vCPU count and RAM allocated to the pod.
+    A GPU pod may get more than the offer, as the offer has the minimums of the hosts that fit
+    the requirements, and the pod is placed on any of them.
+    """
+    # The pod is placed synchronously, so the create response reports the allocation
+    config = pod.get("gpu") or pod.get("cpu")
+    vcpu_count = config.get("vcpuCount") if config is not None else None
+    memory_gb = config.get("memory") if config is not None else None
+    if not vcpu_count or not memory_gb:
+        # Not expected, but the pod is already created, so it must not fail provisioning
+        logger.warning("Pod %s does not report allocated vCPU and RAM", pod["id"])
+        return offer.instance
+    instance_type = offer.instance.model_copy(deep=True)
+    instance_type.resources.cpus = int(vcpu_count)
+    instance_type.resources.memory_mib = round(memory_gb * 1024)
+    return instance_type
 
 
 def _parse_pod_created_at(pod: V2Pod) -> Optional[datetime]:

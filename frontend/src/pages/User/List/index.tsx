@@ -129,8 +129,6 @@ export const UserList: React.FC = () => {
                 {...collectionProps}
                 variant="full-page"
                 isItemDisabled={getIsTableItemDisabled}
-                // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-                // @ts-expect-error
                 columnDefinitions={columns}
                 items={items}
                 loading={isLoading}
@@ -173,7 +171,6 @@ export const UserList: React.FC = () => {
                         onChange={({ detail }) => setFilteringText(detail.filteringText)}
                         onDelayedChange={() => setNamePattern(filteringText)}
                         filteringPlaceholder={t('users.search_placeholder')}
-                        disabled={isLoading}
                     />
                 }
                 footer={<Loader show={isLoadingMore} padding={{ vertical: 'm' }} />}

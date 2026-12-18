@@ -33,7 +33,13 @@ class GCPBackendConfig(CoreModel):
     type: Annotated[Literal["gcp"], Field(description="The type of backend")] = "gcp"
     project_id: Annotated[str, Field(description="The project ID")]
     regions: Annotated[
-        Optional[List[str]], Field(description="The list of GCP regions. Omit to use all regions")
+        Optional[List[str]],
+        Field(
+            description=(
+                "The list of GCP regions. Omit to use all regions except those without GPUs:"
+                " `europe-southwest1`, `southamerica-west1`, and `asia-northeast2`"
+            )
+        ),
     ] = None
     tpu: Annotated[
         Optional[bool],
@@ -41,6 +47,16 @@ class GCPBackendConfig(CoreModel):
             description=(
                 "Whether TPU offers can be suggested in addition to CPU and GPU VMs (experimental)."
                 f" Defaults to `{str(GCP_TPU_DEFAULT).lower()}`"
+            )
+        ),
+    ] = None
+    experimental_instance_types: Annotated[
+        Optional[List[str]],
+        Field(
+            description=(
+                "The list of instance type names to allow provisioning in addition to"
+                " the standard supported instance families. Only works for instance types"
+                " included in `dstack`'s pricing catalog (`gpuhunt`)"
             )
         ),
     ] = None

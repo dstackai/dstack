@@ -34,6 +34,7 @@ from dstack._internal.server.routers import (
     gpus,
     imports,
     instances,
+    jobs,
     logs,
     metrics,
     projects,
@@ -159,7 +160,7 @@ async def lifespan(app: FastAPI):
                         logger.info(
                             "Initializing the default configuration...", {"show_path": False}
                         )
-                        await server_config_manager.init_config(session=session)
+                        server_config_manager.init_config()
                         logger.info(
                             f"Initialized the default configuration at [link=file://{server_config_file_path}]{server_config_dir}[/link]",
                             {"show_path": False},
@@ -270,6 +271,7 @@ def register_routes(app: FastAPI, statics_package: Optional[str] = "dstack._inte
     app.include_router(repos.router)
     app.include_router(runs.root_router)
     app.include_router(runs.project_router)
+    app.include_router(jobs.project_router)
     app.include_router(gpus.project_router)
     app.include_router(metrics.router)
     app.include_router(logs.router)

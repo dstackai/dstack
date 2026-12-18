@@ -24,6 +24,7 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
     ```yaml
     type: service
     name: qwen36
+    fleets: [my-fleet]
 
     image: lmsysorg/sglang:v0.5.10.post1
     commands:
@@ -63,6 +64,7 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
     ```yaml
     type: service
     name: qwen36
+    fleets: [my-fleet]
 
     image: lmsysorg/sglang:v0.5.10-rocm720-mi30x
 
@@ -101,6 +103,9 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 
     The first startup on MI300X can take longer while SGLang compiles ROCm
     kernels.
+
+> Explicitly specify the fleets to consider for the run, either with `fleets` in the configuration
+> or `--fleet` in `dstack apply` (see [Fleets](#fleets)).
 
 <span id="replicas"></span>
 <span id="replicas-and-scaling"></span>
@@ -301,6 +306,61 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
     ```
 
     </div>
+
+??? info "No CPU-node fleets"
+    When your fleet does not have a dedicated CPU-only node to host a standalone router, you can co-locate the router with
+    a worker in a GPU replica group. If you are using the SMG router and the router and a worker are in the same replica
+    group, that worker must be registered with the router manually using `--worker-urls`. To register the worker manually,
+    pass its URL when launching the router:
+
+    ```yaml
+    groups:
+      - replicas: 1
+        commands:
+          - pip install smg
+          # Worker
+          - |
+            python -m sglang.launch_server \
+              --model-path $MODEL_ID \
+              --host 0.0.0.0 \
+              --port 30000 &
+          # Router
+          - |
+            smg launch \
+              --worker-urls http://localhost:30000 \
+              --host 0.0.0.0 \
+              --port 8000
+        router:
+          type: smg
+
+      - replicas: 2
+        # ...
+
+    port: 8000
+    ```
+
+??? info "SMG workers"
+    With the SMG router, `dstack` registers replicas of the other groups with every router replica as workers, and unregisters them once they stop.
+    A worker replica is ready only once every router replica routes requests to it, so a [rolling deployment](#rolling-deployment) stops an old worker only after the router routes requests to its replacement.
+
+    If some groups don't run workers, for example a cache, set `worker: true` on the groups that do. `dstack` then registers only these groups:
+
+    ```yaml
+    groups:
+      - name: router
+        router:
+          type: smg
+        # ...
+
+      - name: worker
+        worker: true
+        # ...
+
+      - name: cache
+        # ...
+    ```
+
+    A rolling deployment cannot change whether an existing group is a worker. Note that setting `worker` on any group, including a new one, makes the groups that don't set it non-workers.
 
 [`groups`](../reference/dstack.yml/service.md#groups) and top-level [`replicas`](../reference/dstack.yml/service.md#replicas) are mutually exclusive. If `groups` is set, top-level `resources` is ignored. Set `resources` in each group.
 
@@ -595,6 +655,7 @@ Here are cases where a service may need a [gateway](gateways.md):
 
 * To use [auto-scaling](#scaling) or [rate limits](#rate-limits)
 * To enable HTTPS for the endpoint and map it to your domain
+* To [export](exports.md#export-models) models to other projects or [meter tokens](gateways.md#meter-tokens)
 * If your service requires WebSockets
 * If your service cannot work with a [path prefix](#path-prefix)
 
@@ -754,6 +815,12 @@ See the [reference](../reference/dstack.yml/service.md#probes) for more probe co
 If the service runs a model with an OpenAI-compatible interface, you can set the [`model`](#model) property to make the model accessible through `dstack`'s chat UI on the `Models` page.
 In this case, `dstack` will use the service's `/v1/chat/completions` service.
 
+If you have a [gateway](gateways.md) created, the model is also accessible at the project's OpenAI-compatible model endpoint, `https://gateway.<gateway domain>/<project name>`, with a `dstack` user token as the API key.
+
+??? info "Limitations"
+    The model endpoint supports only `/models` and `/chat/completions`, and requests of up to 1MB.
+    For other routes or larger requests (e.g. with images), use the service endpoint.
+
 When `model` is set, `dstack` automatically configures [`probes`](#probes) to verify model health.
 To customize or disable this, set `probes` explicitly.
 
@@ -817,6 +884,8 @@ rate_limits:
 The rps limit sets the max requests per second, tracked in milliseconds (e.g., `rps: 4` means 1 request every 250 ms). Use `burst` to allow short spikes while keeping the average within `rps`.
 
 Limits apply to the whole service (all replicas) and per client (by IP). Clients exceeding the limit get a 429 error.
+
+Requests to the project's [model endpoint](#model) are not limited per client.
 
 ??? info "Partitioning key"
     Instead of partitioning requests by client IP address,
@@ -1306,8 +1375,8 @@ If vendor is omitted, `dstack` infers it from the model or defaults to `nvidia`.
     If you are using parallel communicating processes (e.g., dataloaders in PyTorch), you may need to configure
     `shm_size`, e.g. set it to `16GB`.
 
-> If you’re unsure which offers (hardware configurations) are available from the configured backends, use the
-> [`dstack offer`](../reference/cli/dstack/offer.md#list-gpu-offers) command to list them.
+> To inspect offers (hardware configurations) available through the fleets you are considering for the run,
+> use [`dstack offer`](../reference/cli/dstack/offer.md#fleet-offers) with `--fleet NAME` (repeatable).
 
 
 ### Spot policy
@@ -1539,7 +1608,7 @@ Update the run? [y/n]:
 
 </div>
 
-If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. This process is repeated for each replica, one at a time.
+If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. For a worker behind an [SMG router](#router), `dstack` also waits until every router replica routes requests to the new replica. This process is repeated for each replica, one at a time.
 
 You can track the progress of rolling deployment in both `dstack apply` and `dstack ps`.
 Older replicas have lower `deployment` numbers; newer ones have higher.

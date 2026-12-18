@@ -2,7 +2,6 @@ import itertools
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -30,7 +29,6 @@ from dstack._internal.core.models.runs import (
     JobStatus,
     JobSubmission,
     JobTerminationReason,
-    ProbeSpec,
     Run,
     RunFleet,
     RunPlan,
@@ -48,15 +46,16 @@ from dstack._internal.server.models import (
     GatewayReplicaModel,
     JobModel,
     MemberModel,
-    ProbeModel,
     ProjectModel,
     RepoModel,
     RunModel,
     UserModel,
 )
+from dstack._internal.server.schemas.jobs import GetJobResponse
 from dstack._internal.server.services import events, services
 from dstack._internal.server.services import projects as projects_services
 from dstack._internal.server.services import repos as repos_services
+from dstack._internal.server.services.exported_models import check_can_update_service
 from dstack._internal.server.services.gateways import get_gateway_replica_models
 from dstack._internal.server.services.jobs import (
     check_can_attach_job_volumes,
@@ -70,7 +69,6 @@ from dstack._internal.server.services.jobs import (
 from dstack._internal.server.services.locking import get_locker, string_to_lock_id
 from dstack._internal.server.services.pipelines import PipelineHinterProtocol
 from dstack._internal.server.services.plugins import apply_plugin_policies
-from dstack._internal.server.services.probes import is_probe_ready
 from dstack._internal.server.services.runs.plan import get_job_plans
 from dstack._internal.server.services.runs.service_router_worker_sync import (
     ensure_service_router_worker_sync_row,
@@ -133,6 +131,7 @@ def emit_run_status_change_event(
             old_status=old_status,
             new_status=new_status,
             termination_reason=run_model.termination_reason,
+            termination_reason_message=run_model.termination_reason_message,
         ),
         actor=actor,
         targets=[events.Target.from_model(run_model)],
@@ -143,12 +142,15 @@ def get_run_status_change_message(
     old_status: RunStatus,
     new_status: RunStatus,
     termination_reason: Optional[RunTerminationReason],
+    termination_reason_message: Optional[str],
 ) -> str:
     msg = f"Run status changed {old_status.upper()} -> {new_status.upper()}"
     if new_status == RunStatus.TERMINATING:
         if termination_reason is None:
             raise ValueError("termination_reason must be set when switching to TERMINATING status")
         msg += f". Termination reason: {termination_reason.upper()}"
+        if termination_reason_message:
+            msg += f" ({termination_reason_message})"
     return msg
 
 
@@ -507,6 +509,35 @@ async def get_run_by_id(
     return run_model_to_run(run_model, return_in_api=True, include_job_connection_info=True)
 
 
+async def get_job_by_submission_id(
+    session: AsyncSession,
+    project: ProjectModel,
+    job_submission_id: uuid.UUID,
+) -> Optional[GetJobResponse]:
+    """
+    Returns the job with only the given submission. Includes jobs of deleted runs.
+    """
+    res = await session.execute(
+        select(JobModel)
+        .where(
+            JobModel.project_id == project.id,
+            JobModel.id == job_submission_id,
+        )
+        .options(joinedload(JobModel.run).load_only(RunModel.id, RunModel.run_spec))
+        .options(joinedload(JobModel.probes))
+    )
+    job_model = res.unique().scalar_one_or_none()
+    if job_model is None:
+        return None
+    job = _job_models_to_job(
+        run_spec=get_run_spec(job_model.run),
+        job_models=[job_model],
+        return_in_api=True,
+        include_job_connection_info=True,
+    )
+    return GetJobResponse(run_id=job_model.run_id, run_name=job_model.run_name, job=job)
+
+
 async def get_plan(
     session: AsyncSession,
     project: ProjectModel,
@@ -531,6 +562,8 @@ async def get_plan(
         user=user,
         run_spec=effective_run_spec,
         legacy_repo_dir=legacy_repo_dir,
+        # Offers without fleets are fetched once from project backends regardless of fleets.
+        require_fleets=not for_offers_only,
     )
 
     current_resource = None
@@ -641,11 +674,19 @@ async def apply_plan(
         and current_resource.run_spec.configuration.type == "service"
         and run_spec.configuration.gateway != current_resource.run_spec.configuration.gateway
     ):
+        # Load the gateway to compare where the service runs before and after the update
+        await session.refresh(current_resource_model, attribute_names=["gateway"])
+        previous_gateway = current_resource_model.gateway
         await services.assign_service(
             session=session,
             run_model=current_resource_model,
             run_spec=run_spec,
             is_new_service_submission=False,
+        )
+        await check_can_update_service(
+            session=session,
+            run_model=current_resource_model,
+            previous_gateway=previous_gateway,
         )
     new_deployment_num = current_resource.deployment_num + 1
     # FIXME: potentially long write transaction
@@ -657,6 +698,12 @@ async def apply_plan(
             run_spec=run_spec.model_dump_json(),
             priority=run_spec.configuration.priority,
             deployment_num=new_deployment_num,
+            # The new configuration may fix the failure, e.g. registry credentials.
+            # A pipeline pass that loaded the run before this update may still count
+            # a failure from the old spec and delay the next attempt. That is acceptable:
+            # the pass after the delay uses the new spec.
+            job_submission_failures=0,
+            job_submission_failed_at=None,
         )
     )
     await ensure_service_router_worker_sync_row(session, current_resource_model, run_spec)
@@ -899,6 +946,7 @@ async def stop_runs(
                 run_model.termination_reason = RunTerminationReason.ABORTED_BY_USER
             else:
                 run_model.termination_reason = RunTerminationReason.STOPPED_BY_USER
+            run_model.termination_reason_message = None
             switch_run_status(
                 session, run_model, RunStatus.TERMINATING, actor=events.UserActor.from_user(user)
             )
@@ -1001,6 +1049,7 @@ def run_model_to_run(
         termination_reason=run_model.termination_reason.value
         if run_model.termination_reason
         else None,
+        termination_reason_message=run_model.termination_reason_message,
         run_spec=run_spec,
         jobs=jobs,
         latest_job_submission=latest_job_submission,
@@ -1029,44 +1078,64 @@ def _get_run_jobs_with_submissions(
     ):
         for job_num, job_group in itertools.groupby(replica_submissions, key=lambda j: j.job_num):
             job_submissions = list(job_group)
-            submissions = []
-            job_model = None
+            include_submissions = True
             if job_submissions_limit is not None:
                 if job_submissions_limit == 0:
                     # Take latest job submission to return its job_spec
                     job_submissions = job_submissions[-1:]
+                    include_submissions = False
                 else:
                     job_submissions = job_submissions[-job_submissions_limit:]
-            for job_model in job_submissions:
-                if job_submissions_limit != 0:
-                    job_submission = job_model_to_job_submission(
-                        job_model, include_probes=return_in_api
-                    )
-                    if return_in_api:
-                        # Set default non-None values for 0.18 backward-compatibility
-                        # Remove in 0.19
-                        if job_submission.job_provisioning_data is not None:
-                            if job_submission.job_provisioning_data.hostname is None:
-                                job_submission.job_provisioning_data.hostname = ""
-                            if job_submission.job_provisioning_data.ssh_port is None:
-                                job_submission.job_provisioning_data.ssh_port = 22
-                    submissions.append(job_submission)
-            if job_model is not None:
-                # Use the spec from the latest submission. Submissions can have different specs
-                job_spec = get_job_spec(job_model)
-                if not include_sensitive:
-                    remove_job_spec_sensitive_info(job_spec)
-                job_connection_info: Optional[JobConnectionInfo] = None
-                if include_job_connection_info and job_model.status == JobStatus.RUNNING:
-                    job_connection_info = get_job_connection_info(job_model, run_spec)
-                jobs.append(
-                    Job(
-                        job_spec=job_spec,
-                        job_submissions=submissions,
-                        job_connection_info=job_connection_info,
-                    )
+            jobs.append(
+                _job_models_to_job(
+                    run_spec=run_spec,
+                    job_models=job_submissions,
+                    include_submissions=include_submissions,
+                    return_in_api=return_in_api,
+                    include_sensitive=include_sensitive,
+                    include_job_connection_info=include_job_connection_info,
                 )
+            )
     return jobs
+
+
+def _job_models_to_job(
+    run_spec: RunSpec,
+    job_models: List[JobModel],
+    include_submissions: bool = True,
+    return_in_api: bool = False,
+    include_sensitive: bool = False,
+    include_job_connection_info: bool = False,
+) -> Job:
+    """
+    Builds a `Job` from submissions of the same job ordered by `submission_num`.
+    """
+    submissions = []
+    if include_submissions:
+        for job_model in job_models:
+            job_submission = job_model_to_job_submission(job_model, include_probes=return_in_api)
+            if return_in_api:
+                # Set default non-None values for 0.18 backward-compatibility
+                # Remove in 0.19
+                if job_submission.job_provisioning_data is not None:
+                    if job_submission.job_provisioning_data.hostname is None:
+                        job_submission.job_provisioning_data.hostname = ""
+                    if job_submission.job_provisioning_data.ssh_port is None:
+                        job_submission.job_provisioning_data.ssh_port = 22
+            submissions.append(job_submission)
+    # Use the spec from the latest submission. Submissions can have different specs
+    job_model = job_models[-1]
+    job_spec = get_job_spec(job_model)
+    if not include_sensitive:
+        remove_job_spec_sensitive_info(job_spec)
+    job_connection_info: Optional[JobConnectionInfo] = None
+    if include_job_connection_info and job_model.status == JobStatus.RUNNING:
+        job_connection_info = get_job_connection_info(job_model, run_spec)
+    return Job(
+        job_spec=job_spec,
+        job_submissions=submissions,
+        job_connection_info=job_connection_info,
+    )
 
 
 def _get_run_status_message(run_model: RunModel, job_models: List[JobModel]) -> str:
@@ -1222,10 +1291,6 @@ def _get_job_submission_cost(job_submission: JobSubmission) -> float:
         return 0
     duration_hours = job_submission.duration.total_seconds() / 3600
     return job_submission.job_provisioning_data.price * duration_hours
-
-
-def is_job_ready(probes: Iterable[ProbeModel], probe_specs: Iterable[ProbeSpec]) -> bool:
-    return all(is_probe_ready(probe, probe_spec) for probe, probe_spec in zip(probes, probe_specs))
 
 
 def _get_next_triggered_at(run_spec: RunSpec) -> Optional[datetime]:

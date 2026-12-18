@@ -12,6 +12,7 @@
         "delete": "Delete",
         "remove": "Remove",
         "apply": "Apply",
+        "select": "Select",
         "next": "Next",
         "previous": "Back",
         "settings": "Settings",
@@ -30,6 +31,7 @@
         "stop": "Stop",
         "abort": "Abort",
         "close": "Close",
+        "clear": "Clear",
         "clearFilter": "Clear filter",
         "server_error": "Server error: {{error}}",
         "login": "Sign in",
@@ -41,6 +43,8 @@
         "test": "Test",
         "local_storage_unavailable": "Local Storage is unavailable",
         "local_storage_unavailable_message": "Your browser doesn't support local storage",
+        "not_found": "Not found",
+        "not_found_message": "The requested resource does not exist or was deleted",
         "object": "Object",
         "objects_other": "Objects",
         "continue": "Continue",
@@ -240,6 +244,9 @@
             "templates_repo": "Templates",
             "override_project_templates": "Templates",
             "transfer_ownership": "Ownership",
+            "update_owner_confirm_title": "Change owner",
+            "update_owner_confirm_message": "Are you sure you want to change the project owner to {{username}}?",
+            "update_owner_success": "Project owner updated successfully",
             "templates_repo_description": "Set a project-level templates repository URL",
             "templates_repo_placeholder": "https://github.com/org/templates.git",
             "templates_repo_not_set": "not set",
@@ -357,7 +364,7 @@
                 "not_permissions_title": "No permissions",
                 "not_permissions_description": "You don't have permissions for managing secrets",
                 "validation": {
-                    "secret_name_format": "Invalid secret name"
+                    "secret_name_format": "Use only letters, digits, and underscores, and don't start with a digit"
                 }
             },
             "error_notification": "Update project error",
@@ -429,6 +436,11 @@
             "provider_name": "Provider",
             "status": "Status",
             "probe": "Probes",
+            "image_pull_progress": {
+                "extracted": "{{value}} {{unit}} extracted",
+                "downloaded": "{{value}} {{unit}} downloaded",
+                "total": "{{value}} {{unit}} total"
+            },
             "submitted_at": "Submitted",
             "finished_at": "Finished",
             "metrics": {
@@ -603,9 +615,9 @@
 
     "models": {
         "model_name": "Name",
-        "url": "URL",
+        "status": "Status",
+        "project": "Project",
         "gateway": "Gateway",
-        "type": "Type",
         "run": "Run",
         "resources": "Resources",
         "price": "Price",
@@ -613,7 +625,8 @@
         "user": "User",
         "repository": "Repository",
         "backend": "Backend",
-        "code": "Code",
+        "endpoint": "Endpoint",
+        "active_only": "Active models",
         "empty_message_title": "No models",
         "empty_message_text": "No models to display.",
         "nomatch_message_title": "No matches",
@@ -621,14 +634,35 @@
         "nomatch_message_button_label": "Clear filter",
 
         "details": {
-            "instructions": "System",
-            "instructions_description": "Specify system",
+            "title": "Details",
             "message_placeholder": "Enter your question",
             "chat_empty_title": "No messages yet",
             "chat_empty_message": "Please start a chat",
-            "run_name": "Run name",
-            "view_code": "View code",
+            "thinking": "Thinking",
+            "reply_cut": "The reply was cut at the limit of {{limit}} tokens.",
             "view_code_description": "You can use the following code to start integrating your current prompt and settings into your application."
+        },
+
+        "exports": {
+            "title": "Exports",
+            "name": "Name",
+            "empty_message_title": "No exports",
+            "empty_message_text": "No exports to display."
+        },
+
+        "metering": {
+            "title": "Metering",
+            "tokens": "Tokens",
+            "day": "Day",
+            "month": "Month",
+            "day_utc": "Day (UTC)",
+            "month_utc": "Month (UTC)",
+            "input_tokens": "Input tokens",
+            "cached_input_tokens": "Cached input tokens",
+            "output_tokens": "Output tokens",
+            "total": "Total",
+            "empty_message_title": "No usage",
+            "empty_message_text": "No usage to display."
         }
     },
 
@@ -720,8 +754,11 @@
         "nomatch_message_text": "We can't find a match.",
         "delete_volumes_confirm_title": "Delete volumes",
         "delete_volumes_confirm_message": "Are you sure you want to delete these volumes?",
+        "delete_volume_confirm_title": "Delete volume",
+        "delete_volume_confirm_message": "Are you sure you want to delete this volume?",
         "active_only": "Active volumes",
         "filter_property_placeholder": "Filter by properties",
+        "inspect": "Inspect",
 
         "name": "Name",
         "project": "Project name",
@@ -732,6 +769,13 @@
         "finished": "Finished",
         "price": "Price (per month)",
         "cost": "Cost",
+        "user": "User",
+        "availability_zone": "Availability zone",
+        "size": "Size",
+        "volume_id": "Volume ID",
+        "external": "External",
+        "auto_cleanup_duration": "Auto-cleanup",
+        "status_message": "Status message",
         "statuses": {
             "failed": "Failed",
             "submitted": "Submitted",
@@ -851,7 +895,20 @@
         "amount_description": "Minimum: ${{value}}",
         "make_payment": "Make a payment",
         "min_amount_error_message": "The amount is allowed to be more than {{value}}",
-        "payment_success_message": "Payment succeeded. There can be a short delay before the balance is updated."
+        "max_amount_error_message": "The amount can't be more than {{value}}",
+        "payment_success_message": "Payment succeeded. There can be a short delay before the balance is updated.",
+        "auto_top_up": "Automatic top-up",
+        "auto_top_up_enable": "Enable automatic top-up",
+        "auto_top_up_card": "Charged to {{brand}} •••• {{last4}}",
+        "threshold": "Threshold",
+        "threshold_description": "A payment is made when the balance falls below it",
+        "auto_top_up_saved_message": "Automatic top-up settings saved.",
+        "auto_top_up_disabled_header": "Automatic top-up was disabled",
+        "auto_top_up_confirm_title": "Enable automatic top-up",
+        "auto_top_up_confirm_button": "Enable",
+        "auto_top_up_amount_description": "From ${{min}} to ${{max}}",
+        "auto_top_up_amount_below_threshold_error_message": "The amount must be at least the threshold",
+        "auto_top_up_confirm_message": "When your balance falls below ${{threshold}}, ${{amount}} plus tax is charged to your saved card, at most once per hour. If the balance is already below ${{threshold}}, the first payment is made at once."
     },
     "validation": {
         "required": "This is required field"
@@ -883,8 +940,7 @@
         "empty_message_text": "Presets are created and pushed with the CLI.",
         "documentation": "Documentation",
         "nomatch_message_title": "No matches",
-        "nomatch_message_text": "We can't find a match. Try to change project or clear filter",
-        "filter_property_placeholder": "Filter by properties",
+        "nomatch_message_text": "Try another model or clear the filters.",
         "name": "Name",
         "id": "ID",
         "project": "Project",
@@ -895,29 +951,34 @@
         "benchmark": "Benchmark",
         "details": "Details",
         "inspect": "Inspect",
-        "delete_confirm_title": "Delete presets",
-        "delete_confirm_message": "Are you sure you want to delete these presets?",
+        "delete_confirm_title": "Delete preset",
+        "delete_confirm_message": "Delete {{reference}}?",
         "verified_on": "Verified on",
         "replica_group": "Replica group {{name}}",
-        "step_pull": "Pull",
-        "step_pull_description": "Pull the preset to your machine.",
-        "step_export": "Export",
-        "step_export_description": "Export it as a service configuration, along with the files it references.",
-        "step_apply": "Apply",
-        "step_apply_description": "Deploy the service to any cloud, Kubernetes cluster, or on-prem fleet.",
         "replica": "Replica {{index}}",
         "deploy": "Deploy",
-        "no_cli": "No CLI installed?",
-        "no_cli_description": "To use dstack, install the CLI on your local machine.",
+        "deploy_cli": "Deploy with the CLI",
+        "deploy_agents": "Deploy with agents",
+        "select_project": "Select a project to see the deployment commands.",
+        "pull": "2. Pull the preset",
+        "export": "3. Export the configuration",
+        "pull_export": "3. Pull and export the preset",
+        "registry_hint": "Configure {{project}} for {{url}} with dstack project add before pulling from this registry.",
+        "required_env": "Export {{keys}} in your shell.",
+        "select_fleet": "Select fleet",
+        "fleet_prompt": "Specify which fleets dstack should consider for this deployment.",
+        "fleet_cli_hint": "Use <code>--fleet</code> or set <code>fleets</code> in <code>{{file}}</code>.",
         "constraints": "Constraints",
         "concurrency": "Concurrency",
+        "metric": "Metric",
+        "no_benchmark_data": "No data",
         "dataset": "Dataset",
         "input_tokens": "Input tokens",
         "output_tokens": "Output tokens",
         "shared_prefix": "Shared prefix",
-        "no_fleet_description": "Deploying the service requires a fleet with matching resources.",
-        "no_fleet": "No fleet?",
         "superseded_alert": "A later push took this preset's name. It stays available by ID.",
-        "fleets_link": "How to create a fleet"
+        "base_model": "Base model",
+        "search": "Filter by project, repo, base model, or user",
+        "hardware_unavailable": "Hardware unavailable"
     }
 }

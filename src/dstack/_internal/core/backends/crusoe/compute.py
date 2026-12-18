@@ -138,6 +138,9 @@ class CrusoeCompute(
             )
         )
 
+    def close(self) -> None:
+        self._client.close()
+
     def get_all_offers_with_availability(
         self, unallocated_resources: bool
     ) -> List[InstanceOfferWithAvailability]:

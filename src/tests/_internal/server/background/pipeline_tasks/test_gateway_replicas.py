@@ -1,11 +1,13 @@
 import asyncio
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from unittest.mock import ANY, AsyncMock, MagicMock, Mock, patch
 
 import pytest
-from sqlalchemy import select
+from httpx2 import HTTPStatusError, Request, Response
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.backends.base.compute import ComputeWithGatewaySupport
@@ -13,6 +15,7 @@ from dstack._internal.core.errors import BackendError, GatewayError
 from dstack._internal.core.models.configurations import ServiceConfiguration
 from dstack._internal.core.models.gateways import (
     ACMGatewayCertificate,
+    GatewayOTelConfig,
     GatewayReplicaProvisioningData,
     GatewayReplicaStatus,
     GatewayStatus,
@@ -24,23 +27,40 @@ from dstack._internal.core.models.instances import (
     SSHKey,
 )
 from dstack._internal.core.models.runs import JobStatus, RunStatus, ServiceSpec
+from dstack._internal.core.models.services import OpenAIChatModel
+from dstack._internal.proxy.gateway.schemas.registry import ImportListItem
 from dstack._internal.proxy.gateway.schemas.services import ServiceListItem, ServiceListReplicaItem
+from dstack._internal.proxy.gateway.schemas.state import StateSummaryResponse
 from dstack._internal.server import settings
+from dstack._internal.server.background.pipeline_tasks import gateway_replicas
 from dstack._internal.server.background.pipeline_tasks.gateway_replicas import (
     GatewayReplicaFetcher,
     GatewayReplicaPipeline,
     GatewayReplicaPipelineItem,
     GatewayReplicaWorker,
+    register_process_running_gateway_replica_hook,
 )
 from dstack._internal.server.models import (
+    ExportedModelModel,
+    GatewayModel,
     GatewayReplicaModel,
+    ImportModel,
+    JobModel,
+    ProjectModel,
+    RunModel,
     ServiceRegistrationModel,
     ServiceReplicaRegistrationModel,
+    UserModel,
+)
+from dstack._internal.server.services import exports as exports_service
+from dstack._internal.server.services.gateways import (
+    build_gateway_config,
+    get_gateway_configuration,
 )
 from dstack._internal.server.testing.common import (
-    AsyncContextManager,
     ComputeMockSpec,
     create_backend,
+    create_export,
     create_fleet,
     create_gateway,
     create_gateway_replica,
@@ -49,6 +69,8 @@ from dstack._internal.server.testing.common import (
     create_project,
     create_repo,
     create_run,
+    create_secret,
+    create_service_run,
     create_user,
     get_gateway_replica_configuration,
     get_job_provisioning_data,
@@ -755,9 +777,98 @@ class TestGatewayReplicaWorkerRunning:
         assert replica.active is False
         assert replica.status_message == "Scaled in"
 
+    async def test_calls_hooks_and_processes_replica_if_hook_fails(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.RUNNING,
+        )
+        _lock_replica(replica)
+        await session.commit()
+        _get_client_mock(
+            mock_gateway_connection
+        ).get_state_summary.return_value = _get_state_summary(replica, [])
+        failing_hook = AsyncMock(side_effect=RuntimeError("hook failed"))
+        hook = AsyncMock()
+        monkeypatch.setattr(
+            gateway_replicas, "_PROCESS_RUNNING_GATEWAY_REPLICA_HOOKS", [failing_hook, hook]
+        )
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        connection = mock_gateway_connection.return_value
+        failing_hook.assert_awaited_once_with(replica.id, connection)
+        hook.assert_awaited_once_with(replica.id, connection)
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.RUNNING
+        assert replica.lock_token is None
+
+    async def test_calls_hooks_in_the_order_they_were_registered(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.RUNNING,
+        )
+        _lock_replica(replica)
+        await session.commit()
+        _get_client_mock(
+            mock_gateway_connection
+        ).get_state_summary.return_value = _get_state_summary(replica, [])
+        monkeypatch.setattr(gateway_replicas, "_PROCESS_RUNNING_GATEWAY_REPLICA_HOOKS", [])
+        calls = []
+        for name in ("first", "second", "third"):
+            register_process_running_gateway_replica_hook(
+                AsyncMock(side_effect=lambda *_, name=name: calls.append(name))
+            )
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        assert calls == ["first", "second", "third"]
+
 
 def _get_client_mock(mock_gateway_connection: AsyncMock) -> AsyncMock:
     return mock_gateway_connection.return_value.client.return_value.__aenter__.return_value
+
+
+def _get_state_summary(
+    replica: GatewayReplicaModel, services: list[ServiceListItem], config_synced: bool = True
+) -> StateSummaryResponse:
+    config_hash = None
+    if config_synced:
+        config_hash = build_gateway_config(None, hash_key=replica.ssh_private_key).config_hash
+    return StateSummaryResponse(services=services, config_hash=config_hash)
 
 
 @pytest.mark.asyncio
@@ -830,7 +941,7 @@ class TestGatewayReplicaWorkerRunningStateSync:
             replicas=list(reported.values()),
         )
         client = _get_client_mock(mock_gateway_connection)
-        client.list_services.return_value = [service]
+        client.get_state_summary.return_value = _get_state_summary(replica, [service])
 
         async def update(updates):
             if failure == "update":
@@ -955,7 +1066,9 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = []
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica, [], config_synced=False
+        )
 
         await worker.process(_replica_to_pipeline_item(replica))
 
@@ -1052,7 +1165,9 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = []
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica, [], config_synced=False
+        )
         client_mock.submit_gateway_config.side_effect = RuntimeError("gateway unavailable")
 
         await worker.process(_replica_to_pipeline_item(replica))
@@ -1064,6 +1179,151 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.refresh(replica)
         assert replica.status == GatewayReplicaStatus.RUNNING
         assert replica.lock_token is None
+
+    async def test_resubmits_outdated_config_and_postpones_sync(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.RUNNING,
+        )
+        await self._create_service_run_and_job(
+            session, project, repo, user, gateway, run_name="test-service"
+        )
+        _lock_replica(replica)
+        await session.commit()
+
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = StateSummaryResponse(
+            services=[], config_hash="outdated"
+        )
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.submit_gateway_config.assert_awaited_once()
+        config = client_mock.submit_gateway_config.await_args.args[0]
+        assert config.config_hash == _get_state_summary(replica, []).config_hash
+        # The gateway may be restarting to apply the config
+        client_mock.register_service.assert_not_called()
+        await session.refresh(replica)
+        assert replica.lock_token is None
+
+    async def test_submits_otel_settings(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        project = await create_project(session=session, name="main")
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            name="my-gateway",
+            status=GatewayStatus.RUNNING,
+        )
+        configuration = get_gateway_configuration(gateway)
+        configuration.otel = GatewayOTelConfig(
+            endpoint="https://otlp",
+            headers={"Authorization": "Bearer ${{ secrets.token }}"},
+            traces=True,
+        )
+        gateway.configuration = configuration.model_dump_json()
+        await create_secret(session=session, project=project, name="token", value="s3cret")
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.RUNNING,
+            replica_num=1,
+        )
+        _lock_replica(replica)
+        await session.commit()
+
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica, [], config_synced=False
+        )
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.submit_gateway_config.assert_awaited_once()
+        config = client_mock.submit_gateway_config.await_args.args[0]
+        otel_settings = config.otel_settings
+        assert otel_settings.traces_enabled
+        assert otel_settings.headers == {"Authorization": "Bearer s3cret"}
+        attributes = otel_settings.resource_attributes
+        assert attributes["service.instance.id"] == str(replica.id)
+        assert attributes["dstack.project.name"] == "main"
+        assert attributes["dstack.gateway.name"] == "my-gateway"
+        assert attributes["dstack.backend"] == backend.type.value
+
+        client_mock.reset_mock()
+        client_mock.get_state_summary.return_value = StateSummaryResponse(
+            services=[], config_hash=config.config_hash
+        )
+        await session.refresh(replica)
+        _lock_replica(replica)
+        await session.commit()
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.submit_gateway_config.assert_not_called()
+
+    async def test_skips_config_sync_for_older_gateways(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.RUNNING,
+        )
+        run, _ = await self._create_service_run_and_job(
+            session, project, repo, user, gateway, run_name="test-service"
+        )
+        _lock_replica(replica)
+        await session.commit()
+
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = None
+        client_mock.list_services.return_value = []
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.list_services.assert_awaited_once()
+        client_mock.submit_gateway_config.assert_not_called()
+        assert client_mock.register_service.call_args.kwargs["run_id"] == run.id
 
     async def test_unregisters_dangling_service_and_stale_replica(
         self,
@@ -1116,23 +1376,26 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = [
-            ServiceListItem(
-                id=run1.id.hex,
-                project_name=project.name,
-                run_name="live-service",
-                replicas=[
-                    ServiceListReplicaItem(id=job1.id.hex),
-                    ServiceListReplicaItem(id=stale_job.id.hex),
-                ],
-            ),
-            ServiceListItem(
-                id=run2.id.hex,
-                project_name=project.name,
-                run_name="dangling-service",
-                replicas=[],
-            ),
-        ]
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica,
+            [
+                ServiceListItem(
+                    id=run1.id.hex,
+                    project_name=project.name,
+                    run_name="live-service",
+                    replicas=[
+                        ServiceListReplicaItem(id=job1.id.hex),
+                        ServiceListReplicaItem(id=stale_job.id.hex),
+                    ],
+                ),
+                ServiceListItem(
+                    id=run2.id.hex,
+                    project_name=project.name,
+                    run_name="dangling-service",
+                    replicas=[],
+                ),
+            ],
+        )
 
         await worker.process(_replica_to_pipeline_item(replica))
 
@@ -1252,23 +1515,26 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = [
-            ServiceListItem(
-                id=run1.id.hex,
-                project_name=project.name,
-                run_name="live-service",
-                replicas=[
-                    ServiceListReplicaItem(id=job1.id.hex),
-                    ServiceListReplicaItem(id=stale_job.id.hex),
-                ],
-            ),
-            ServiceListItem(
-                id=run2.id.hex,
-                project_name=project.name,
-                run_name="dangling-service",
-                replicas=[],
-            ),
-        ]
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica,
+            [
+                ServiceListItem(
+                    id=run1.id.hex,
+                    project_name=project.name,
+                    run_name="live-service",
+                    replicas=[
+                        ServiceListReplicaItem(id=job1.id.hex),
+                        ServiceListReplicaItem(id=stale_job.id.hex),
+                    ],
+                ),
+                ServiceListItem(
+                    id=run2.id.hex,
+                    project_name=project.name,
+                    run_name="dangling-service",
+                    replicas=[],
+                ),
+            ],
+        )
 
         await worker.process(_replica_to_pipeline_item(replica))
 
@@ -1372,14 +1638,17 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = [
-            ServiceListItem(
-                id=run.id.hex,
-                project_name=project.name,
-                run_name="dangling-service",
-                replicas=[ServiceListReplicaItem(id=job.id.hex)],
-            ),
-        ]
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica,
+            [
+                ServiceListItem(
+                    id=run.id.hex,
+                    project_name=project.name,
+                    run_name="dangling-service",
+                    replicas=[ServiceListReplicaItem(id=job.id.hex)],
+                ),
+            ],
+        )
 
         await worker.process(_replica_to_pipeline_item(replica))
 
@@ -1444,14 +1713,17 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = [
-            ServiceListItem(
-                id=run.id.hex,
-                project_name=project.name,
-                run_name="synced-service",
-                replicas=[ServiceListReplicaItem(id=job.id.hex)],
-            ),
-        ]
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica,
+            [
+                ServiceListItem(
+                    id=run.id.hex,
+                    project_name=project.name,
+                    run_name="synced-service",
+                    replicas=[ServiceListReplicaItem(id=job.id.hex)],
+                ),
+            ],
+        )
 
         await worker.process(_replica_to_pipeline_item(replica))
 
@@ -1516,15 +1788,18 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = [
-            # Pre-0.21.0 gateways report services without an id.
-            ServiceListItem(
-                id=None,
-                project_name=project.name,
-                run_name="legacy-service",
-                replicas=[ServiceListReplicaItem(id=job.id.hex)],
-            ),
-        ]
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica,
+            [
+                # Pre-0.21.0 gateways report services without an id.
+                ServiceListItem(
+                    id=None,
+                    project_name=project.name,
+                    run_name="legacy-service",
+                    replicas=[ServiceListReplicaItem(id=job.id.hex)],
+                ),
+            ],
+        )
 
         await worker.process(_replica_to_pipeline_item(replica))
 
@@ -1566,17 +1841,20 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = [
-            # A legacy entry with no ID and no replicas: there's nothing to match
-            # it against, so it cannot be told apart from genuine garbage and must
-            # be unregistered. The real, still-expected run gets registered fresh.
-            ServiceListItem(
-                id=None,
-                project_name=project.name,
-                run_name="legacy-service",
-                replicas=[],
-            ),
-        ]
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica,
+            [
+                # A legacy entry with no ID and no replicas: there's nothing to match
+                # it against, so it cannot be told apart from genuine garbage and must
+                # be unregistered. The real, still-expected run gets registered fresh.
+                ServiceListItem(
+                    id=None,
+                    project_name=project.name,
+                    run_name="legacy-service",
+                    replicas=[],
+                ),
+            ],
+        )
 
         await worker.process(_replica_to_pipeline_item(replica))
 
@@ -1680,14 +1958,17 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = [
-            ServiceListItem(
-                id=run.id.hex,
-                project_name=project.name,
-                run_name="synced-service",
-                replicas=[ServiceListReplicaItem(id=job.id.hex)],
-            ),
-        ]
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica,
+            [
+                ServiceListItem(
+                    id=run.id.hex,
+                    project_name=project.name,
+                    run_name="synced-service",
+                    replicas=[ServiceListReplicaItem(id=job.id.hex)],
+                ),
+            ],
+        )
 
         await worker.process(_replica_to_pipeline_item(replica))
 
@@ -1779,14 +2060,17 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = [
-            ServiceListItem(
-                id=run.id.hex,
-                project_name=project.name,
-                run_name="drifted-service",
-                replicas=[ServiceListReplicaItem(id=job.id.hex)],
-            ),
-        ]
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica,
+            [
+                ServiceListItem(
+                    id=run.id.hex,
+                    project_name=project.name,
+                    run_name="drifted-service",
+                    replicas=[ServiceListReplicaItem(id=job.id.hex)],
+                ),
+            ],
+        )
 
         await worker.process(_replica_to_pipeline_item(replica))
 
@@ -1876,7 +2160,7 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = []
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
 
         async def register_service_side_effect(**kwargs):
             if kwargs["run_name"] == "service-fails":
@@ -1991,7 +2275,7 @@ class TestGatewayReplicaWorkerRunningStateSync:
         )
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = []
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
         client_mock.register_replica.side_effect = GatewayError("boom replica")
 
         # First tick: the replica registration fails, recording the error and
@@ -2101,23 +2385,26 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = [
-            ServiceListItem(
-                id=run.id.hex,
-                project_name=project.name,
-                run_name="live-service",
-                replicas=[
-                    ServiceListReplicaItem(id=job.id.hex),
-                    ServiceListReplicaItem(id=stale_job.id.hex),
-                ],
-            ),
-            ServiceListItem(
-                id=dangling_run.id.hex,
-                project_name=project.name,
-                run_name="dangling-service",
-                replicas=[],
-            ),
-        ]
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica,
+            [
+                ServiceListItem(
+                    id=run.id.hex,
+                    project_name=project.name,
+                    run_name="live-service",
+                    replicas=[
+                        ServiceListReplicaItem(id=job.id.hex),
+                        ServiceListReplicaItem(id=stale_job.id.hex),
+                    ],
+                ),
+                ServiceListItem(
+                    id=dangling_run.id.hex,
+                    project_name=project.name,
+                    run_name="dangling-service",
+                    replicas=[],
+                ),
+            ],
+        )
         client_mock.unregister_service.side_effect = make_error("boom service")
         client_mock.unregister_replica.side_effect = make_error("boom replica")
 
@@ -2194,17 +2481,20 @@ class TestGatewayReplicaWorkerRunningStateSync:
         await session.commit()
 
         client_mock = _get_client_mock(mock_gateway_connection)
-        client_mock.list_services.return_value = [
-            ServiceListItem(
-                id=run.id.hex,
-                project_name=project.name,
-                run_name="live-service",
-                replicas=[
-                    ServiceListReplicaItem(id=job.id.hex),
-                    ServiceListReplicaItem(id=stale_job.id.hex),
-                ],
-            ),
-        ]
+        client_mock.get_state_summary.return_value = _get_state_summary(
+            replica,
+            [
+                ServiceListItem(
+                    id=run.id.hex,
+                    project_name=project.name,
+                    run_name="live-service",
+                    replicas=[
+                        ServiceListReplicaItem(id=job.id.hex),
+                        ServiceListReplicaItem(id=stale_job.id.hex),
+                    ],
+                ),
+            ],
+        )
         client_mock.unregister_replica.side_effect = GatewayError("boom replica")
 
         # First tick: unregistering the stale replica fails, recording the error
@@ -2244,7 +2534,544 @@ class TestGatewayReplicaWorkerRunningStateSync:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+class TestGatewayReplicaWorkerRunningImportsSync:
+    """
+    Covers `_process_running_item`'s sync of imports: registering/unregistering imports
+    so the gateway has one for each exported model that its services serve
+    and each importer project, and one global import for each such model of a global export.
+    """
+
+    @pytest.fixture(autouse=True)
+    def enable_exports(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(exports_service, "_EXPORTS_ENABLED", True)
+
+    async def _create_gateway_and_replica(
+        self, session: AsyncSession, project: ProjectModel, domain: str = "example.com"
+    ) -> tuple[GatewayModel, GatewayReplicaModel]:
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            wildcard_domain=domain,
+            status=GatewayStatus.RUNNING,
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.RUNNING,
+        )
+        _lock_replica(replica)
+        await session.commit()
+        return gateway, replica
+
+    async def _create_service_run(
+        self,
+        session: AsyncSession,
+        project: ProjectModel,
+        user: UserModel,
+        gateway: GatewayModel,
+        run_name: str,
+        model_name: str,
+    ) -> RunModel:
+        repo = await create_repo(session=session, project_id=project.id, repo_name=run_name)
+        return await create_service_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            gateway=gateway,
+            run_name=run_name,
+            model=OpenAIChatModel(name=model_name, format="openai"),
+        )
+
+    async def test_registers_imports_of_exported_models_that_services_serve(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="Exporter")
+        importer_projects = [
+            await create_project(session=session, owner=user, name=name)
+            for name in ("Importer-1", "Importer-2")
+        ]
+        deleted_importer_project = await create_project(
+            session=session, owner=user, name="Deleted-Importer", deleted=True
+        )
+        other_project = await create_project(session=session, owner=user, name="Other")
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "exported-service", "exported-model"
+        )
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "other-service", "not-exported-model"
+        )
+        # The export holds this model, but only another project serves a model with this name.
+        await self._create_service_run(
+            session, other_project, user, gateway, "other-project-service", "not-served-model"
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[*importer_projects, deleted_importer_project],
+            exported_fleets=[],
+            exported_models=["exported-model", "not-served-model"],
+        )
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        client_mock.list_imports.return_value = []
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        for importer_project_name in ("importer-1", "importer-2"):
+            client_mock.register_import.assert_any_call(
+                importer_project=importer_project_name,
+                export_id=export.id,
+                exporter_project="exporter",
+                name="exported-model",
+            )
+        assert client_mock.register_import.call_count == 2
+        client_mock.unregister_import.assert_not_called()
+
+    @pytest.mark.parametrize("change", [None, "export", "importer_project", "model", "run"])
+    async def test_unregisters_import_when_export_importer_project_model_or_run_changes(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        change: Optional[str],
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        run = await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[],
+            exported_models=["test-model"],
+        )
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        client_mock.list_imports.return_value = [
+            ImportListItem(
+                importer_project="importer",
+                export_id=export.id.hex,
+                exporter_project="exporter",
+                name="test-model",
+            )
+        ]
+        if change == "export":
+            await session.delete(export)
+        elif change == "importer_project":
+            await session.execute(delete(ImportModel).where(ImportModel.export_id == export.id))
+        elif change == "model":
+            await session.execute(
+                delete(ExportedModelModel).where(ExportedModelModel.export_id == export.id)
+            )
+        elif change == "run":
+            run.status = RunStatus.TERMINATING
+        await session.commit()
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_import.assert_not_called()
+        if change is None:
+            client_mock.unregister_import.assert_not_called()
+        else:
+            client_mock.unregister_import.assert_called_once_with(
+                importer_project="importer", export_id=export.id, name="test-model"
+            )
+
+    async def test_registers_import_from_older_export_and_moves_it_once_export_is_deleted(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        newer_export, older_export = [
+            await create_export(
+                session=session,
+                exporter_project=exporter_project,
+                importer_projects=[importer_project],
+                exported_fleets=[],
+                exported_models=["test-model"],
+                name=name,
+            )
+            for name in ("newer-export", "older-export")
+        ]
+        newer_export.created_at = datetime(2026, 2, 1, tzinfo=timezone.utc)
+        older_export.created_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        await session.commit()
+        newer_export_id, older_export_id = newer_export.id, older_export.id
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        client_mock.list_imports.return_value = []
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_import.assert_called_once_with(
+            importer_project="importer",
+            export_id=older_export_id,
+            exporter_project="exporter",
+            name="test-model",
+        )
+        client_mock.unregister_import.assert_not_called()
+
+        # Second tick: the older export is deleted, so the import moves to the newer one.
+        client_mock.reset_mock()
+        client_mock.list_imports.return_value = [
+            ImportListItem(
+                importer_project="importer",
+                export_id=older_export_id.hex,
+                exporter_project="exporter",
+                name="test-model",
+            )
+        ]
+        await session.delete(older_export)
+        await session.refresh(replica)
+        _lock_replica(replica)
+        await session.commit()
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_import.assert_called_once_with(
+            importer_project="importer",
+            export_id=newer_export_id,
+            exporter_project="exporter",
+            name="test-model",
+        )
+        client_mock.unregister_import.assert_called_once_with(
+            importer_project="importer", export_id=older_export_id, name="test-model"
+        )
+        # Registering replaces the import on the gateway, and unregistering the previous one
+        # then changes nothing, so the model stays imported.
+        called = [c[0] for c in client_mock.method_calls]
+        assert called.index("register_import") < called.index("unregister_import")
+
+    async def test_unregisters_imports_on_gateway_with_project_name_in_domain(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        gateway, replica = await self._create_gateway_and_replica(
+            session, exporter_project, domain="${{ run.project_name }}.example.com"
+        )
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[],
+            exported_models=["test-model"],
+        )
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        # Registered while the gateway had a fixed domain.
+        client_mock.list_imports.return_value = [
+            ImportListItem(
+                importer_project="importer",
+                export_id=export.id.hex,
+                exporter_project="exporter",
+                name="test-model",
+            )
+        ]
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_import.assert_not_called()
+        client_mock.unregister_import.assert_called_once_with(
+            importer_project="importer", export_id=export.id, name="test-model"
+        )
+
+    async def test_registers_and_unregisters_global_import(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="Exporter")
+        importer_projects = [
+            await create_project(session=session, owner=user, name=name)
+            for name in ("importer-1", "importer-2")
+        ]
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=importer_projects,
+            exported_fleets=[],
+            exported_models=["test-model"],
+            is_global=True,
+        )
+        export_id = export.id
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        client_mock.list_imports.return_value = []
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        # Once per model, whatever the number of projects that import the global export
+        client_mock.register_global_import.assert_called_once_with(
+            export_id=export_id, exporter_project="exporter", name="test-model"
+        )
+        client_mock.register_import.assert_not_called()
+        client_mock.unregister_global_import.assert_not_called()
+
+        # Second tick: the export is deleted.
+        client_mock.reset_mock()
+        client_mock.list_imports.return_value = [
+            ImportListItem(
+                importer_project=None,
+                export_id=export_id.hex,
+                exporter_project="exporter",
+                name="test-model",
+            )
+        ]
+        await session.delete(export)
+        await session.refresh(replica)
+        _lock_replica(replica)
+        await session.commit()
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.unregister_global_import.assert_called_once_with(
+            export_id=export_id, name="test-model"
+        )
+        client_mock.unregister_import.assert_not_called()
+        client_mock.register_global_import.assert_not_called()
+
+    async def test_registers_global_import_before_unregistering_import_of_export_made_global(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[],
+            exported_models=["test-model"],
+            is_global=True,
+        )
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        # Registered while the export named its importer project.
+        client_mock.list_imports.return_value = [
+            ImportListItem(
+                importer_project="importer",
+                export_id=export.id.hex,
+                exporter_project="exporter",
+                name="test-model",
+            )
+        ]
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_global_import.assert_called_once_with(
+            export_id=export.id, exporter_project="exporter", name="test-model"
+        )
+        client_mock.unregister_import.assert_called_once_with(
+            importer_project="importer", export_id=export.id, name="test-model"
+        )
+        client_mock.register_import.assert_not_called()
+        client_mock.unregister_global_import.assert_not_called()
+        # The importer project has the model all along.
+        called = [c[0] for c in client_mock.method_calls]
+        assert called.index("register_global_import") < called.index("unregister_import")
+
+    async def test_keeps_import_of_export_made_global_if_global_import_is_not_registered(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[],
+            exported_models=["test-model"],
+            is_global=True,
+        )
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        client_mock.list_imports.return_value = [
+            ImportListItem(
+                importer_project="importer",
+                export_id=export.id.hex,
+                exporter_project="exporter",
+                name="test-model",
+            )
+        ]
+        # The gateway is not updated yet.
+        request = Request("POST", "http://gateway/api/registry/global-imports/register")
+        client_mock.register_global_import.side_effect = HTTPStatusError(
+            "Not Found", request=request, response=Response(404, request=request)
+        )
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_global_import.assert_called_once()
+        client_mock.unregister_import.assert_not_called()
+
+    async def test_syncs_services_but_not_imports_if_gateway_has_no_import_routes(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        caplog.set_level(logging.WARNING)
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[],
+            exported_models=["test-model"],
+        )
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        request = Request("GET", "http://gateway/api/registry/imports/list")
+        client_mock.list_imports.side_effect = HTTPStatusError(
+            "Not Found", request=request, response=Response(404, request=request)
+        )
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_service.assert_called_once()
+        client_mock.register_import.assert_not_called()
+        client_mock.unregister_import.assert_not_called()
+        # The gateway is not updated yet, which is not worth a warning on every sync.
+        assert "imports" not in caplog.text
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.RUNNING
+        assert replica.lock_token is None
+
+    async def test_does_not_sync_imports_if_exports_are_disabled(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        monkeypatch.setattr(exports_service, "_EXPORTS_ENABLED", False)
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[],
+            exported_models=["test-model"],
+        )
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_service.assert_called_once()
+        client_mock.list_imports.assert_not_called()
+        client_mock.register_import.assert_not_called()
+        client_mock.unregister_import.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
 class TestGatewayReplicaWorkerProvisioning:
+    @pytest.fixture
+    def client_mock(self, mock_gateway_connection: AsyncMock) -> AsyncMock:
+        """The client of a freshly installed gateway app, with no services and no config."""
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = StateSummaryResponse(
+            services=[], config_hash=None
+        )
+        return client_mock
+
+    async def _create_service_run_and_job(
+        self, session: AsyncSession, project: ProjectModel, gateway: GatewayModel
+    ) -> tuple[RunModel, JobModel]:
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_service_run(
+            session=session, project=project, repo=repo, user=user, gateway=gateway
+        )
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session, project=project, status=InstanceStatus.BUSY, fleet=fleet
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+            registered=True,
+            ready=True,
+        )
+        return run, job
+
     @pytest.mark.parametrize("legacy_replica", [False, True])
     @pytest.mark.parametrize("populate_configuration", [True, False])
     async def test_provisioning_to_running(
@@ -2252,6 +3079,8 @@ class TestGatewayReplicaWorkerProvisioning:
         test_db,
         session: AsyncSession,
         worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        client_mock: AsyncMock,
         legacy_replica: bool,
         populate_configuration: bool,
     ):
@@ -2283,20 +3112,16 @@ class TestGatewayReplicaWorkerProvisioning:
         _lock_replica(replica)
         await session.commit()
 
-        with patch(
-            "dstack._internal.server.services.gateways.gateway_connections_pool.get_or_add"
-        ) as pool_add:
-            pool_add.return_value = MagicMock()
-            pool_add.return_value.client.return_value = MagicMock(AsyncContextManager())
-            await worker.process(_replica_to_pipeline_item(replica))
-            pool_add.assert_called_once()
+        await worker.process(_replica_to_pipeline_item(replica))
 
+        mock_gateway_connection.assert_called_once()
+        client_mock.submit_gateway_config.assert_awaited_once()
         await session.refresh(replica)
         assert replica.status == GatewayReplicaStatus.RUNNING
         assert replica.active is True
 
     async def test_provisioning_to_running_registers_with_load_balancer(
-        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
     ):
         project = await create_project(session=session)
         backend = await create_backend(session=session, project_id=project.id)
@@ -2319,17 +3144,10 @@ class TestGatewayReplicaWorkerProvisioning:
         await session.commit()
 
         backend_mock = Mock()
-        with (
-            patch(
-                "dstack._internal.server.services.gateways.gateway_connections_pool.get_or_add"
-            ) as pool_add,
-            patch(
-                "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
-                mock_lease(backend_mock),
-            ),
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
+            mock_lease(backend_mock),
         ):
-            pool_add.return_value = MagicMock()
-            pool_add.return_value.client.return_value = MagicMock(AsyncContextManager())
             backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
 
             await worker.process(_replica_to_pipeline_item(replica))
@@ -2348,7 +3166,7 @@ class TestGatewayReplicaWorkerProvisioning:
         assert replica.active is True
 
     async def test_provisioning_skips_load_balancer_registration_without_hostname(
-        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
     ):
         project = await create_project(session=session)
         backend = await create_backend(session=session, project_id=project.id)
@@ -2367,17 +3185,9 @@ class TestGatewayReplicaWorkerProvisioning:
         _lock_replica(replica)
         await session.commit()
 
-        with (
-            patch(
-                "dstack._internal.server.services.gateways.gateway_connections_pool.get_or_add"
-            ) as pool_add,
-            patch(
-                "dstack._internal.server.services.backends.cache.lease_project_backend_by_id"
-            ) as get_backends_mock,
-        ):
-            pool_add.return_value = MagicMock()
-            pool_add.return_value.client.return_value = MagicMock(AsyncContextManager())
-
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id"
+        ) as get_backends_mock:
             await worker.process(_replica_to_pipeline_item(replica))
 
             get_backends_mock.assert_not_called()
@@ -2387,7 +3197,7 @@ class TestGatewayReplicaWorkerProvisioning:
         assert replica.active is True
 
     async def test_provisioning_to_terminating_when_load_balancer_registration_fails(
-        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
     ):
         project = await create_project(session=session)
         backend = await create_backend(session=session, project_id=project.id)
@@ -2410,17 +3220,10 @@ class TestGatewayReplicaWorkerProvisioning:
         await session.commit()
 
         backend_mock = Mock()
-        with (
-            patch(
-                "dstack._internal.server.services.gateways.gateway_connections_pool.get_or_add"
-            ) as pool_add,
-            patch(
-                "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
-                mock_lease(backend_mock),
-            ),
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
+            mock_lease(backend_mock),
         ):
-            pool_add.return_value = MagicMock()
-            pool_add.return_value.client.return_value = MagicMock(AsyncContextManager())
             backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
             backend_mock.compute.return_value.register_gateway_replica_with_load_balancer.side_effect = Exception(
                 "boom"
@@ -2434,7 +3237,7 @@ class TestGatewayReplicaWorkerProvisioning:
         assert replica.status_message == "Error registering with load balancer"
 
     async def test_provisioning_to_terminating_when_backend_does_not_support_load_balancer(
-        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
     ):
         project = await create_project(session=session)
         backend = await create_backend(session=session, project_id=project.id)
@@ -2457,17 +3260,10 @@ class TestGatewayReplicaWorkerProvisioning:
         await session.commit()
 
         backend_mock = Mock()
-        with (
-            patch(
-                "dstack._internal.server.services.gateways.gateway_connections_pool.get_or_add"
-            ) as pool_add,
-            patch(
-                "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
-                mock_lease(backend_mock),
-            ),
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
+            mock_lease(backend_mock),
         ):
-            pool_add.return_value = MagicMock()
-            pool_add.return_value.client.return_value = MagicMock(AsyncContextManager())
             backend_mock.compute.return_value = Mock(spec=ComputeWithGatewaySupport)
 
             await worker.process(_replica_to_pipeline_item(replica))
@@ -2476,6 +3272,217 @@ class TestGatewayReplicaWorkerProvisioning:
         assert replica.status == GatewayReplicaStatus.TERMINATING
         assert replica.active is False
         assert replica.status_message == "Backend does not support load balancer operations"
+
+    @pytest.mark.usefixtures("image_config_mock")
+    async def test_provisioning_registers_services_before_registering_with_load_balancer(
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+            wildcard_domain="example.com",
+            certificate=ACMGatewayCertificate(arn="arn:aws:acm:us:1:certificate/x"),
+            hostname="gateway-lb.example.com",
+            backend_data="lb-backend-data",
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.PROVISIONING,
+        )
+        run, job = await self._create_service_run_and_job(session, project, gateway)
+        _lock_replica(replica)
+        await session.commit()
+
+        calls = []
+        client_mock.register_service.side_effect = lambda **_: calls.append("register_service")
+        client_mock.register_replica.side_effect = lambda **_: calls.append("register_replica")
+        backend_mock = Mock()
+        backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+        backend_mock.compute.return_value.register_gateway_replica_with_load_balancer.side_effect = (
+            lambda *_: calls.append("register_with_load_balancer")
+        )
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
+            mock_lease(backend_mock),
+        ):
+            await worker.process(_replica_to_pipeline_item(replica))
+
+        # The load balancer sends traffic only to a replica that serves the services
+        assert calls == ["register_service", "register_replica", "register_with_load_balancer"]
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.RUNNING
+        assert replica.active is True
+        service_registration = (
+            await session.execute(
+                select(ServiceRegistrationModel).where(
+                    ServiceRegistrationModel.run_id == run.id,
+                    ServiceRegistrationModel.gateway_replica_id == replica.id,
+                )
+            )
+        ).scalar_one()
+        assert service_registration.is_registered is True
+        replica_registration = (
+            await session.execute(
+                select(ServiceReplicaRegistrationModel).where(
+                    ServiceReplicaRegistrationModel.job_id == job.id,
+                    ServiceReplicaRegistrationModel.gateway_replica_id == replica.id,
+                )
+            )
+        ).scalar_one()
+        assert replica_registration.is_registered is True
+        events = await list_events(session)
+        assert {"Service registered", "Service replica registered"} <= {e.message for e in events}
+
+    async def test_provisioning_calls_hooks_before_first_state_sync(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        client_mock: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        monkeypatch.setattr(exports_service, "_EXPORTS_ENABLED", True)
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+            wildcard_domain="example.com",
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.PROVISIONING,
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        await create_service_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            gateway=gateway,
+            model=OpenAIChatModel(name="test-model", format="openai"),
+        )
+        await create_export(
+            session=session,
+            exporter_project=project,
+            importer_projects=[importer_project],
+            exported_fleets=[],
+            exported_models=["test-model"],
+        )
+        _lock_replica(replica)
+        await session.commit()
+        client_mock.list_imports.return_value = []
+        calls = []
+        hook = AsyncMock(side_effect=lambda *_: calls.append("hook"))
+        monkeypatch.setattr(gateway_replicas, "_PROCESS_RUNNING_GATEWAY_REPLICA_HOOKS", [hook])
+        client_mock.submit_gateway_config.side_effect = lambda *_: calls.append(
+            "submit_gateway_config"
+        )
+        client_mock.register_service.side_effect = lambda **_: calls.append("register_service")
+        client_mock.register_import.side_effect = lambda **_: calls.append("register_import")
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        hook.assert_awaited_once_with(replica.id, mock_gateway_connection.return_value)
+        # A new replica has what the hooks give it before it gets its services and imports
+        assert calls == ["hook", "submit_gateway_config", "register_service", "register_import"]
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.RUNNING
+
+    @pytest.mark.parametrize("failing_method", ["get_state_summary", "submit_gateway_config"])
+    async def test_provisioning_to_terminating_if_state_sync_fails(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        client_mock: AsyncMock,
+        failing_method: str,
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+            certificate=ACMGatewayCertificate(arn="arn:aws:acm:us:1:certificate/x"),
+            hostname="gateway-lb.example.com",
+            backend_data="lb-backend-data",
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.PROVISIONING,
+        )
+        _lock_replica(replica)
+        await session.commit()
+        getattr(client_mock, failing_method).side_effect = RuntimeError("gateway unavailable")
+
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_id"
+        ) as get_backends_mock:
+            await worker.process(_replica_to_pipeline_item(replica))
+
+            get_backends_mock.assert_not_called()
+
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.TERMINATING
+        assert replica.active is False
+        assert replica.status_message == "Failed to sync gateway replica state"
+
+    @pytest.mark.usefixtures("image_config_mock")
+    async def test_provisioning_to_running_if_service_registration_fails(
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, client_mock: AsyncMock
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+            wildcard_domain="example.com",
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.PROVISIONING,
+        )
+        run, _ = await self._create_service_run_and_job(session, project, gateway)
+        _lock_replica(replica)
+        await session.commit()
+        client_mock.register_service.side_effect = GatewayError("registration failed")
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        # Failed registrations are retried by later syncs, as on any running replica
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.RUNNING
+        service_registration = (
+            await session.execute(
+                select(ServiceRegistrationModel).where(
+                    ServiceRegistrationModel.run_id == run.id,
+                    ServiceRegistrationModel.gateway_replica_id == replica.id,
+                )
+            )
+        ).scalar_one()
+        assert service_registration.is_registered is False
+        assert service_registration.register_status_message == "registration failed"
 
     async def test_provisioning_waits_for_pending_acm_gateway_migration(
         self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
@@ -2554,7 +3561,7 @@ class TestGatewayReplicaWorkerProvisioning:
         assert replica.status_message == "Failed to connect to gateway replica"
 
     @pytest.mark.parametrize("legacy_replica", [False, True])
-    async def test_provisioning_to_terminating_if_configure_fails(
+    async def test_provisioning_to_terminating_if_app_not_available(
         self, test_db, session: AsyncSession, worker: GatewayReplicaWorker, legacy_replica: bool
     ):
         project = await create_project(session=session)
@@ -2587,19 +3594,19 @@ class TestGatewayReplicaWorkerProvisioning:
                 "dstack._internal.server.services.gateways.connect_to_gateway_replica_with_retry"
             ) as connect_mock,
             patch(
-                "dstack._internal.server.services.gateways.configure_gateway_replica"
-            ) as configure_mock,
+                "dstack._internal.server.services.gateways.wait_for_gateway_replica_app"
+            ) as wait_mock,
         ):
             connect_mock.return_value = MagicMock()
-            configure_mock.side_effect = Exception("Configure failed")
+            wait_mock.side_effect = Exception("App not available")
             await worker.process(_replica_to_pipeline_item(replica))
             connect_mock.assert_called_once()
-            configure_mock.assert_called_once()
+            wait_mock.assert_called_once()
 
         await session.refresh(replica)
         assert replica.status == GatewayReplicaStatus.TERMINATING
         assert replica.active is False
-        assert replica.status_message == "Failed to configure gateway replica"
+        assert replica.status_message == "Gateway replica app is not available"
 
     @pytest.mark.parametrize(
         "gateway_status,to_be_deleted",
@@ -2645,7 +3652,7 @@ class TestGatewayReplicaWorkerProvisioning:
         await session.commit()
 
         with patch(
-            "dstack._internal.server.background.pipeline_tasks.gateway_replicas._connect_and_configure_gateway_replica"
+            "dstack._internal.server.background.pipeline_tasks.gateway_replicas._connect_to_gateway_replica"
         ) as connect_mock:
             await worker.process(_replica_to_pipeline_item(replica))
             connect_mock.assert_not_called()

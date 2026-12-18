@@ -18,7 +18,9 @@ from dstack._internal.utils.logging import get_logger
 logger = get_logger(__name__)
 
 DSTACK_ACCOUNT_ID = "142421590066"
-DLAMI_OWNER_ACCOUNT_ID = "898082745236"
+# The owner alias, not an account ID: AWS publishes the DLAMIs from a different
+# account in opt-in regions (e.g. eu-south-2), and the alias matches all of them.
+DLAMI_OWNER = "amazon"
 
 
 def get_image_id_and_username(
@@ -40,7 +42,7 @@ def get_image_id_and_username(
         # dstack's cuda AMI is still built but not used.
         # It may be used again in case some instance types are not supported by DLAMI.
         image_name = "Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) *"
-        image_owner = DLAMI_OWNER_ACCOUNT_ID
+        image_owner = DLAMI_OWNER
         username = "ubuntu"
     else:
         image_name = (

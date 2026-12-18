@@ -23,16 +23,26 @@ class GatewayConnectionsPool:
             connection = self._connections.get(hostname)
             if connection is not None:
                 return connection
-            self._connections[hostname] = GatewayConnection(hostname, id_rsa, SERVER_PORT)
-            open_task = self._connections[hostname].open(
-                close_existing_tunnel=close_existing_tunnel,
-            )
+            connection = GatewayConnection(hostname, id_rsa, SERVER_PORT)
+            self._connections[hostname] = connection
+            open_task = connection.open(close_existing_tunnel=close_existing_tunnel)
         try:
             await open_task
-            return self._connections[hostname]
+            return connection
         except Exception:
             async with self._lock:
-                self._connections.pop(hostname, None)
+                # The connection may have been removed (and closed) while opening.
+                removed_here = self._connections.get(hostname) is connection
+                if removed_here:
+                    del self._connections[hostname]
+            if removed_here:
+                # Opening may have failed after starting the SSH tunnel. Only close it here
+                # if nothing else removed it: connections to the same gateway share their
+                # SSH control socket, so closing twice can close a replacement's tunnel.
+                try:
+                    await connection.close()
+                except Exception:
+                    logger.exception("Failed to close the gateway connection to %s", hostname)
             raise
 
     async def remove(self, hostname: str) -> bool:

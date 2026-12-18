@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 from weakref import WeakValueDictionary
 
-import httpx
+import httpx2
 
 from dstack._internal.core.consts import DSTACK_RUN_SERVER_SOCKET_PATH
 from dstack._internal.core.errors import SSHError
@@ -22,6 +22,7 @@ from dstack._internal.core.services.ssh.tunnel import (
 from dstack._internal.server import settings
 from dstack._internal.server.models import JobModel
 from dstack._internal.server.services.ssh import get_container_ssh_credentials
+from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import make_tmp_symlink_to_dir
 
@@ -152,14 +153,14 @@ class JobServerConnection:
         shutil.rmtree(self._connection_dir, ignore_errors=True)
 
     async def _server_is_reachable(self) -> bool:
-        transport = httpx.AsyncHTTPTransport(uds=str(self._probe_socket_path))
+        transport = make_async_uds_transport(str(self._probe_socket_path))
         try:
-            async with httpx.AsyncClient(
+            async with AsyncHTTPClient(
                 transport=transport,
                 timeout=_PROBE_TIMEOUT,
             ) as client:
                 response = await client.get("http://localhost/healthcheck")
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             return False
         return response.status_code == 200
 

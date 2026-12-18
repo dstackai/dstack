@@ -28,13 +28,15 @@ A run can spawn one or multiple jobs, depending on the configuration. A task tha
     6. Otherwise, if no active replicas remain and the run should be retried, the run becomes `PENDING`.
   - `stop_criteria` applies within a replica. With `MASTER_DONE`, once the replica's master job (`job_num == 0`) is `DONE` or `TERMINATING` with `DONE_BY_RUNNER`, the whole replica counts as `DONE`: the other jobs are neither waited for nor retried, and their failures are ignored.
   - Retryable replica failures are handled before the final transition is applied:
-    - If a replica fails with a retryable reason while other replicas are still active, `RunPipeline` creates a new `SUBMITTED` submission for that replica and terminates the old jobs in that replica.
+    - If a replica fails with a retryable reason while other replicas are still active, `RunPipeline` creates a new `SUBMITTED` submission for that replica and terminates the old jobs in that replica. If the new jobs cannot be built, the retry is skipped and attempted again after the job submission backoff (see below) until the retry duration is exceeded.
     - If all remaining work is retryable, the run ends up in `PENDING`.
 - STEP 3: If the run is `PENDING`, `RunPipeline` processes it in the pending phase.
   - For retrying runs, it waits for an exponential backoff before resubmitting.
   - For scheduled runs, it waits until `next_triggered_at`.
   - For scaled-to-zero services, it can keep the run in `PENDING` until autoscaling wants replicas again.
   - Once the run is ready to continue, `RunPipeline` creates new `SUBMITTED` jobs and moves the run back to `SUBMITTED`.
+  - If new jobs cannot be built from the run spec, e.g. the image config cannot be fetched from the registry, a transient error keeps the run `PENDING` and starts the job submission backoff (see below). A permanent error terminates the run with `SERVER_ERROR` and `termination_reason_message`.
+- Job submission backoff: whenever `RunPipeline` fails to build new jobs, in pending or active processing, it increments `job_submission_failures`, sets `job_submission_failed_at`, and emits a run event with the next retry delay. Building jobs is skipped until that delay passes, using the same exponential delays as resubmission. Active processing counts at most one failure per pass and skips the remaining job builds in that pass. The count is reset once jobs are built, when a scheduled run returns to `PENDING`, and when the run configuration is updated.
 - STEP 4: If the run is `TERMINATING`, `RunPipeline` marks active jobs as `TERMINATING` and assigns the corresponding `JobTerminationReason`.
 - STEP 5: Once all jobs are finished, the terminating phase of `RunPipeline` either:
   - assigns the final run status (`TERMINATED`, `DONE`, or `FAILED`), or
@@ -85,4 +87,5 @@ Services' run lifecycle has some modifications:
 Services' jobs lifecycle has some modifications:
 
 - During STEP 3, once the primary job of a replica is `RUNNING` and ready to receive traffic, `JobRunningPipeline` registers that replica on the gateway. If the gateway is not accessible, the job fails with a gateway-related termination reason.
-- During STEP 5, `JobTerminatingPipeline` unregisters the replica from receiving requests before the job is fully cleaned up.
+- During STEP 4, `JobRunningPipeline` also creates readiness gates: server-side conditions that must be opened, in addition to the probes passing, before the replica is `ready`. A worker replica behind an SMG router gets the `dstack.ai/routable` gate, which `ServiceRouterWorkerSyncPipeline` opens once every running router replica lists the worker as ready. A gate is never closed again. Rolling deployment and scale-down count a replica as receiving requests only once it is `ready`, so a new worker counts only once the router routes requests to it.
+- During STEP 5, `JobTerminatingPipeline` does not stop the replica until every running gateway replica has unregistered it, so that requests stop arriving first. Gateway replicas unregister replicas that are no longer `RUNNING` when they sync, and the pipeline asks them to sync right away. The wait is capped at a minute, since a gateway replica that cannot be reached never unregisters anything. Aborted jobs are not waited for. The in-server proxy stops routing requests to a replica as soon as it is no longer `RUNNING`, so it needs no wait.

@@ -1,10 +1,25 @@
+import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
 import pytest
 
-from dstack._internal.core.compatibility.runs import get_get_plan_excludes
+from dstack._internal.core.backends.vastai.profile_options import VastAIProfileOptions
+from dstack._internal.core.compatibility.runs import (
+    get_get_plan_excludes,
+    get_job_spec_excludes,
+    get_job_submission_excludes,
+    get_run_spec_excludes,
+)
+from dstack._internal.core.models.configurations import (
+    ServiceConfiguration,
+    TaskConfiguration,
+)
+from dstack._internal.core.models.profiles import Profile
+from dstack._internal.core.models.resources import ResourcesSpec
+from dstack._internal.core.models.runs import JobSpec, JobStatus, JobSubmission, Requirements
 from dstack._internal.server.schemas.runs import GetRunPlanRequest
-from dstack._internal.server.testing.common import get_run_spec
+from dstack._internal.server.testing.common import get_job_runtime_data, get_run_spec
 
 
 class TestGetGetPlanExcludes:
@@ -21,3 +36,104 @@ class TestGetGetPlanExcludes:
             assert body["reverse_offers"] is True
         else:
             assert "reverse_offers" not in body
+
+
+class TestGetRunSpecExcludes:
+    @pytest.mark.parametrize("min_inet_down", [None, 8000])
+    def test_omits_unset_vastai_min_inet_down(self, min_inet_down: Optional[int]):
+        backend_options = [VastAIProfileOptions(min_score=100, min_inet_down=min_inet_down)]
+        run_spec = get_run_spec(
+            repo_id="test-repo",
+            profile=Profile(name="default", backend_options=backend_options),
+            configuration=TaskConfiguration(commands=["echo"], backend_options=backend_options),
+        )
+
+        body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
+
+        for options in [
+            body["profile"]["backend_options"][0],
+            body["configuration"]["backend_options"][0],
+        ]:
+            assert options["min_score"] == 100
+            if min_inet_down is None:
+                assert "min_inet_down" not in options
+            else:
+                assert options["min_inet_down"] == min_inet_down
+
+    @pytest.mark.parametrize("worker", [None, True])
+    def test_omits_unset_replica_group_worker(self, worker: Optional[bool]):
+        worker_fields = {} if worker is None else {"worker": worker}
+        configuration = ServiceConfiguration.model_validate(
+            {
+                "port": 8000,
+                "groups": [
+                    {
+                        "name": "router",
+                        "replicas": 1,
+                        "commands": ["smg"],
+                        "router": {"type": "smg"},
+                    },
+                    {"name": "worker", "replicas": 1, "commands": ["worker"], **worker_fields},
+                ],
+            }
+        )
+        run_spec = get_run_spec(repo_id="test-repo", configuration=configuration)
+
+        body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
+
+        router_group, worker_group = body["configuration"]["groups"]
+        if worker is None:
+            assert "worker" not in router_group
+            assert "worker" not in worker_group
+        else:
+            assert worker_group["worker"] is True
+        # The rest of the groups is sent
+        assert router_group["router"] is not None
+
+
+class TestGetJobSpecExcludes:
+    @pytest.mark.parametrize("min_inet_down", [None, 8000])
+    def test_omits_unset_vastai_min_inet_down(self, min_inet_down: Optional[int]):
+        job_spec = JobSpec(
+            job_num=0,
+            job_name="test-run-0-0",
+            commands=["echo"],
+            env={},
+            image_name="dstackai/base",
+            requirements=Requirements(
+                resources=ResourcesSpec(),
+                backend_options=[VastAIProfileOptions(min_inet_down=min_inet_down)],
+            ),
+        )
+
+        body = job_spec.model_dump(exclude=get_job_spec_excludes([job_spec]))
+
+        options = body["requirements"]["backend_options"][0]
+        if min_inet_down is None:
+            assert "min_inet_down" not in options
+        else:
+            assert options["min_inet_down"] == min_inet_down
+
+
+class TestGetJobSubmissionExcludes:
+    @pytest.mark.parametrize("blocks", [None, 2])
+    def test_omits_unset_job_blocks(self, blocks: Optional[int]):
+        total_blocks = None if blocks is None else 4
+        submission = JobSubmission(
+            id=uuid.uuid4(),
+            submission_num=0,
+            submitted_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            last_processed_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            status=JobStatus.RUNNING,
+            job_runtime_data=get_job_runtime_data(blocks=blocks, total_blocks=total_blocks),
+        )
+
+        body = submission.model_dump(exclude=get_job_submission_excludes([submission]))
+
+        runtime_data = body["job_runtime_data"]
+        if blocks is None:
+            assert "blocks" not in runtime_data
+            assert "total_blocks" not in runtime_data
+        else:
+            assert runtime_data["blocks"] == 2
+            assert runtime_data["total_blocks"] == 4

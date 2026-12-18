@@ -1,6 +1,5 @@
 import logging
 import re
-import time
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Sequence
 from collections.abc import Container as ContainerT
@@ -31,10 +30,14 @@ from nebius.api.nebius.capacity.v1 import (
     ResourceAdvice,
     ResourceAdviceServiceClient,
 )
-from nebius.api.nebius.common.v1 import Operation, ResourceMetadata
+from nebius.api.nebius.common.v1 import (
+    GetByNameRequest,
+    GetOperationRequest,
+    Operation,
+    ResourceMetadata,
+)
 from nebius.api.nebius.compute.v1 import (
     AttachedDiskSpec,
-    CreateDiskRequest,
     CreateGpuClusterRequest,
     CreateInstanceRequest,
     DeleteDiskRequest,
@@ -43,8 +46,8 @@ from nebius.api.nebius.compute.v1 import (
     Disk,
     DiskServiceClient,
     DiskSpec,
-    ExistingDisk,
     FollowsSpotPriceSpec,
+    GetDiskRequest,
     GetInstanceRequest,
     GpuClusterServiceClient,
     GpuClusterSpec,
@@ -56,6 +59,7 @@ from nebius.api.nebius.compute.v1 import (
     IPAddress,
     ListDisksRequest,
     ListInstancesRequest,
+    ManagedDisk,
     NetworkInterfaceSpec,
     PreemptibleSpec,
     PublicIPAddress,
@@ -106,7 +110,7 @@ LIST_PAGE_SIZE = 100
 SDK_CLOSE_TIMEOUT = 10
 # The SDK's own `Operation` does not satisfy the `OperationMessage` bound of `SDKOperation`:
 # the protocol declares a mutable `id: str`, while the `Operation` setter accepts `str | None`
-NebiusOperation = SDKOperation[Operation]  # pyright: ignore[reportInvalidTypeArguments]
+NebiusOperation = SDKOperation[Operation]
 
 # disables log messages about errors such as invalid creds or expired timeouts
 logging.getLogger("nebius").setLevel(logging.CRITICAL)
@@ -151,23 +155,9 @@ def close_sdk(sdk: SDK) -> None:
         logger.warning("Failed to close Nebius SDK", exc_info=True)
 
 
-def wait_for_operation(
-    op: NebiusOperation,
-    timeout: float,
-    interval: float = 1,
-) -> None:
-    # Re-implementation of SDKOperation.wait() to avoid https://github.com/nebius/pysdk/issues/74
-    deadline = time.monotonic() + timeout
-    while not op.done():
-        if time.monotonic() + interval > deadline:
-            raise TimeoutError(f"Operation {op.id} wait timeout")
-        time.sleep(interval)
-        op.sync_update(per_retry_timeout=REQUEST_TIMEOUT, auth_options=REQUEST_AUTH_OPTIONS)
-
-
 def get_operation_error(op: NebiusOperation) -> str:
-    status = get_or_error(op.raw().status)
-    return f"Message: {status.message}. Details: {status.details}"
+    # The reason is in the status' service errors. Its message is usually empty
+    return str(get_or_error(op.status()))
 
 
 def get_region_to_project_id_map(
@@ -343,26 +333,16 @@ def get_all_infiniband_fabrics() -> set[str]:
     return result
 
 
-def create_disk(
-    sdk: SDK, name: str, project_id: str, size_mib: int, image_family: str, labels: Dict[str, str]
-) -> NebiusOperation:
-    client = DiskServiceClient(sdk)
-    request = CreateDiskRequest(
-        metadata=ResourceMetadata(
-            name=name,
-            parent_id=project_id,
-            labels=labels,
-        ),
-        spec=DiskSpec(
-            size_mebibytes=size_mib,
-            type=DiskSpec.DiskType.NETWORK_SSD,
-            source_image_family=SourceImageFamily(image_family=image_family),
-        ),
+def get_disk(sdk: SDK, disk_id: str) -> Disk:
+    return (
+        DiskServiceClient(sdk)
+        .get(
+            GetDiskRequest(id=disk_id),
+            per_retry_timeout=REQUEST_TIMEOUT,
+            auth_options=REQUEST_AUTH_OPTIONS,
+        )
+        .wait()
     )
-    with wrap_capacity_errors():
-        return client.create(
-            request, per_retry_timeout=REQUEST_TIMEOUT, auth_options=REQUEST_AUTH_OPTIONS
-        ).wait()
 
 
 def delete_disk(sdk: SDK, disk_id: str) -> None:
@@ -414,6 +394,18 @@ def get_pricing_policy(sdk: SDK, pricing_policy_id: str) -> PricingPolicy:
     )
 
 
+def get_pricing_policy_by_name(sdk: SDK, project_id: str, name: str) -> PricingPolicy:
+    return (
+        PricingPolicyServiceClient(sdk)
+        .get_by_name(
+            GetByNameRequest(parent_id=project_id, name=name),
+            per_retry_timeout=REQUEST_TIMEOUT,
+            auth_options=REQUEST_AUTH_OPTIONS,
+        )
+        .wait()
+    )
+
+
 def delete_pricing_policy(sdk: SDK, pricing_policy_id: str) -> None:
     PricingPolicyServiceClient(sdk).delete(
         DeletePricingPolicyRequest(id=pricing_policy_id),
@@ -443,7 +435,8 @@ def create_instance(
     platform: str,
     preset: str,
     cluster_id: Optional[str],
-    disk_id: str,
+    disk_size_mib: int,
+    image_family: str,
     subnet_id: str,
     preemptible: bool,
     pricing_policy_id: Optional[str],
@@ -460,9 +453,18 @@ def create_instance(
             cloud_init_user_data=user_data,
             resources=ResourcesSpec(platform=platform, preset=preset),
             gpu_cluster=InstanceGpuClusterSpec(id=cluster_id) if cluster_id is not None else None,
+            # Nebius creates a managed disk with the instance and deletes it with the instance
             boot_disk=AttachedDiskSpec(
                 attach_mode=AttachedDiskSpec.AttachMode.READ_WRITE,
-                existing_disk=ExistingDisk(id=disk_id),
+                managed_disk=ManagedDisk(
+                    name=name,
+                    labels=labels,
+                    spec=DiskSpec(
+                        size_mebibytes=disk_size_mib,
+                        type=DiskSpec.DiskType.NETWORK_SSD,
+                        source_image_family=SourceImageFamily(image_family=image_family),
+                    ),
+                ),
             ),
             network_interfaces=[
                 NetworkInterfaceSpec(
@@ -504,6 +506,22 @@ def get_instance(sdk: SDK, instance_id: str) -> Instance:
         )
         .wait()
     )
+
+
+def get_instance_operation(sdk: SDK, operation_id: str) -> NebiusOperation:
+    op = (
+        InstanceServiceClient(sdk)
+        .operation_service()
+        .get(
+            GetOperationRequest(id=operation_id),
+            per_retry_timeout=REQUEST_TIMEOUT,
+            auth_options=REQUEST_AUTH_OPTIONS,
+        )
+        .wait()
+    )
+    # The SDK declares the result as the `Operation` message but returns it wrapped
+    assert isinstance(op, SDKOperation)
+    return op
 
 
 def delete_instance(sdk: SDK, instance_id: str) -> NebiusOperation:

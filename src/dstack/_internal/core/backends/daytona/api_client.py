@@ -2,10 +2,11 @@ import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlsplit
 
-import requests
+import httpx2
 from gpuhunt.providers.daytona import API_URL
 
 from dstack._internal.core.errors import BackendError, BackendInvalidCredentialsError
+from dstack._internal.utils.http import HTTPClient
 
 REQUEST_TIMEOUT_SECONDS = 30
 
@@ -23,6 +24,10 @@ class DaytonaNotFoundError(DaytonaAPIError):
 class DaytonaAPIClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
+        self._client = HTTPClient(timeout=REQUEST_TIMEOUT_SECONDS)
+
+    def close(self) -> None:
+        self._client.close()
 
     def get_current_api_key(self) -> Dict[str, Any]:
         return _object(self._make_request("GET", "/api-keys/current"))
@@ -186,18 +191,17 @@ class DaytonaAPIClient:
         params: Optional[Dict[str, Any]] = None,
     ) -> Any:
         try:
-            response = requests.request(
+            response = self._client.request(
                 method=method,
                 url=url,
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 json=json,
                 params=params,
-                timeout=REQUEST_TIMEOUT_SECONDS,
-                allow_redirects=False,
+                follow_redirects=False,
             )
-        except requests.Timeout as e:
+        except httpx2.TimeoutException as e:
             raise DaytonaAPIError("Daytona API request timed out") from e
-        except requests.RequestException as e:
+        except httpx2.HTTPError as e:
             raise DaytonaAPIError("Daytona API request failed") from e
         if response.status_code == 401:
             raise BackendInvalidCredentialsError(fields=[["creds", "api_key"]])
@@ -250,7 +254,7 @@ def _validate_toolbox_url(url: str) -> None:
         raise DaytonaAPIError("Daytona returned an invalid toolbox proxy URL")
 
 
-def _response_message(response: requests.Response) -> str:
+def _response_message(response: httpx2.Response) -> str:
     message = f"Daytona API returned HTTP {response.status_code}"
     try:
         data = response.json()

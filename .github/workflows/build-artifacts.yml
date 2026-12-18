@@ -17,42 +17,49 @@ jobs:
   code-lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: 3.11
+          prune-cache: true
       - run: uv tool install pre-commit
       - run: pre-commit run -a --show-diff-on-failure
 
   frontend-build:
     runs-on: ubuntu-latest
+    env:
+      NODE_VERSION: "24"
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Restore cached build
         id: cache-build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: frontend/build
-          key: frontend-build-${{ hashFiles('frontend/**') }}
+          # The Node version is part of the key so that changing it rebuilds the frontend.
+          key: frontend-build-node${{ env.NODE_VERSION }}-${{ hashFiles('frontend/**') }}
           restore-keys: |
-            frontend-build-
+            frontend-build-node${{ env.NODE_VERSION }}-
       - name: Set up Node
         if: steps.cache-build.outputs.cache-hit != 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 18
+          node-version: ${{ env.NODE_VERSION }}
       - name: Install packages
         if: steps.cache-build.outputs.cache-hit != 'true'
         run: npm ci
+      - name: Check types
+        if: steps.cache-build.outputs.cache-hit != 'true'
+        run: npm run typecheck
       - name: Build dist
         if: steps.cache-build.outputs.cache-hit != 'true'
         run: npm run build
       - name: Upload dist
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frontend-build
           path: frontend/build
@@ -66,22 +73,18 @@ jobs:
         os: [macos-latest, ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Python ${{ matrix.python-version }}
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
+          prune-cache: true
       - name: Install dependencies
         run: uv sync --all-extras
-      - name: Run pyright
-        uses: jakebailey/pyright-action@v3
-        env:
-          # The default Node heap on the macOS runners (~2 GB) is not enough for pyright
-          NODE_OPTIONS: --max-old-space-size=4096
-        with:
-          pylance-version: latest-release
+      - name: Run ty
+        run: uv run ty check
       - name: Download frontend build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: frontend-build
           path: src/dstack/_internal/server/statics
@@ -95,9 +98,9 @@ jobs:
         working-directory: runner
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: runner/go.mod
           cache-dependency-path: runner/go.sum
@@ -135,9 +138,9 @@ jobs:
           - { runs-on: "ubuntu-24.04-arm", goos: "linux", goarch: "arm64" }
     runs-on: ${{ matrix.runs-on }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: runner/go.mod
           cache-dependency-path: runner/go.sum
@@ -148,7 +151,7 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -ldflags "-X 'main.Version=${{ inputs.version }}' -extldflags '-static'" -o dstack-runner-$GOOS-$GOARCH $REPO_NAME/runner/cmd/runner
           CGO_ENABLED=1 go build -ldflags "-X 'main.Version=${{ inputs.version }}'" -o dstack-shim-$GOOS-$GOARCH $REPO_NAME/runner/cmd/shim
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dstack-runner-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
@@ -160,13 +163,14 @@ jobs:
     needs: [code-lint, frontend-build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: 3.11
+          prune-cache: true
       - name: Download frontend build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: frontend-build
           path: src/dstack/_internal/server/statics
@@ -192,7 +196,7 @@ jobs:
           echo $VM_BASE_IMAGE >> src/dstack/version.py
           cp README.md src
           uv build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: python-build
           path: dist
@@ -202,10 +206,11 @@ jobs:
     needs: [code-lint]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: 3.11
+          prune-cache: true
       - name: Install dstack
         run: uv sync
       - name: Generate json schema
@@ -213,7 +218,7 @@ jobs:
           mkdir /tmp/json-schemas
           uv run python -c "from dstack._internal.core.models.configurations import DstackConfiguration; import json; print(json.dumps(DstackConfiguration.model_json_schema()))" > /tmp/json-schemas/configuration.json
           uv run python -c "from dstack._internal.core.models.profiles import ProfilesConfig; import json; print(json.dumps(ProfilesConfig.model_json_schema()))" > /tmp/json-schemas/profiles.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: json-schemas
           path: /tmp/json-schemas

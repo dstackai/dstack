@@ -5,7 +5,7 @@ import { capitalize } from 'libs';
 import { formatResources } from 'libs/resources';
 
 import { finishedRunStatuses } from '../pages/Runs/constants';
-import { getJobProbesStatuses } from '../pages/Runs/Details/Jobs/List/helpers';
+import { getJobImagePullProgress, getJobProbesStatuses } from '../pages/Runs/Details/Jobs/List/helpers';
 
 import { IModelExtended } from '../pages/Models/List/types';
 
@@ -65,8 +65,24 @@ export const getStatusIconColor = (
     }
 };
 
+/**
+ * A finished run shows the status and the termination reason of its latest job submission.
+ */
+export const getRunStatus = (run: IRun) => {
+    const isFinished = finishedRunStatuses.includes(run.status);
+
+    return {
+        status: isFinished ? (run.latest_job_submission?.status ?? run.status) : run.status,
+        terminationReason: isFinished ? run.latest_job_submission?.termination_reason : null,
+    };
+};
+
 export const getRunStatusMessage = (run: IRun): string => {
-    if (finishedRunStatuses.includes(run.status) && run.latest_job_submission?.status_message) {
+    if (
+        finishedRunStatuses.includes(run.status) &&
+        !run.termination_reason_message &&
+        run.latest_job_submission?.status_message
+    ) {
         return capitalize(run.latest_job_submission.status_message);
     } else {
         return capitalize(run.status_message || run.status);
@@ -88,27 +104,63 @@ export const getRunProbeStatuses = (run: IRun): StatusIndicatorProps.Type[] => {
     return getJobProbesStatuses(run.jobs[0]);
 };
 
+export const getRunImagePullProgress = (run: IRun): IImagePullProgress | null => {
+    if (run.jobs?.length !== 1) {
+        return null;
+    }
+
+    return getJobImagePullProgress(run.jobs[0]);
+};
+
+export const formatImagePullProgressParts = (progress: IImagePullProgress) => {
+    const isGb = progress.total_bytes >= 2 ** 30;
+    const format = (bytes: number) => (isGb ? (bytes / 2 ** 30).toFixed(2) : (bytes / 2 ** 20).toFixed(0));
+    const totalSign = progress.is_total_bytes_final ? '' : '≥';
+
+    return {
+        extracted: format(progress.extracted_bytes),
+        downloaded: format(progress.downloaded_bytes),
+        total: `${totalSign}${format(progress.total_bytes)}`,
+        unit: isGb ? 'GB' : 'MB',
+    };
+};
+
+export const formatImagePullProgress = (progress: IImagePullProgress): string => {
+    const { extracted, downloaded, total, unit } = formatImagePullProgressParts(progress);
+    return `${extracted}/${downloaded}/${total}${unit}`;
+};
+
 export const getRunPriority = (run: IRun): number | null => {
     return run.run_spec.configuration?.priority ?? null;
 };
 
 export const getExtendedModelFromRun = (run: IRun): IModelExtended | null => {
-    if (!run?.service?.model) return null;
+    const model = run?.service?.model;
+
+    if (!model) return null;
+
+    const { status, terminationReason } = getRunStatus(run);
 
     return {
-        ...(run.service?.model ?? {}),
-        id: run.id,
+        name: model.name,
         project_name: run.project_name,
-        run_name: run?.run_spec.run_name ?? 'No run name',
-        user: run.user,
-        resources: run.latest_job_submission?.job_provisioning_data?.instance_type?.resources
-            ? formatResources(run.latest_job_submission.job_provisioning_data.instance_type.resources)
-            : null,
-        price: run.latest_job_submission?.job_provisioning_data?.price ?? null,
-        submitted_at: run.submitted_at,
-        repository: getRepoNameFromRun(run),
-        backend: run.latest_job_submission?.job_provisioning_data?.backend ?? null,
-        region: run.latest_job_submission?.job_provisioning_data?.region ?? null,
+        // A finished run keeps its URL: the model is back at it when the service is applied again
+        endpoints: [{ project_name: run.project_name, base_url: model.base_url }],
+        run: {
+            id: run.id,
+            run_name: run?.run_spec.run_name ?? 'No run name',
+            status,
+            termination_reason: terminationReason,
+            status_message: getRunStatusMessage(run),
+            user: run.user,
+            resources: run.latest_job_submission?.job_provisioning_data?.instance_type?.resources
+                ? formatResources(run.latest_job_submission.job_provisioning_data.instance_type.resources)
+                : null,
+            price: run.latest_job_submission?.job_provisioning_data?.price ?? null,
+            submitted_at: run.submitted_at,
+            repository: getRepoNameFromRun(run),
+            backend: run.latest_job_submission?.job_provisioning_data?.backend ?? null,
+        },
     };
 };
 

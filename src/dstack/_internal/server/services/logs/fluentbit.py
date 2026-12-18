@@ -1,7 +1,7 @@
-from typing import List, Optional, Protocol
+from typing import Any, List, Optional, Protocol
 from uuid import UUID
 
-import httpx
+import httpx2
 
 from dstack._internal.core.errors import ServerClientError
 from dstack._internal.core.models.logs import (
@@ -19,6 +19,7 @@ from dstack._internal.server.services.logs.base import (
     unix_time_ms_to_datetime,
 )
 from dstack._internal.utils.common import batched, parse_datetime
+from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -60,22 +61,19 @@ else:
         ) -> JobSubmissionLogs:
             sort_order = "desc" if request.descending else "asc"
 
-            query: dict = {
-                "bool": {
-                    "must": [
-                        {"term": {"stream.keyword": stream_name}},
-                    ]
-                }
+            bool_query: dict[str, Any] = {
+                "must": [
+                    {"term": {"stream.keyword": stream_name}},
+                ]
             }
-
+            filters: list[dict[str, Any]] = []
             if request.start_time:
-                query["bool"].setdefault("filter", []).append(
-                    {"range": {"@timestamp": {"gt": request.start_time.isoformat()}}}
-                )
+                filters.append({"range": {"@timestamp": {"gt": request.start_time.isoformat()}}})
             if request.end_time:
-                query["bool"].setdefault("filter", []).append(
-                    {"range": {"@timestamp": {"lt": request.end_time.isoformat()}}}
-                )
+                filters.append({"range": {"@timestamp": {"lt": request.end_time.isoformat()}}})
+            if filters:
+                bool_query["filter"] = filters
+            query = {"bool": bool_query}
 
             search_params: dict = {
                 "index": self._index,
@@ -163,7 +161,7 @@ else:
 
         def __init__(self, host: str, port: int, tag_prefix: str) -> None:
             self._endpoint = f"http://{host}:{port}"
-            self._client = httpx.Client(timeout=30.0)
+            self._client = HTTPClient(timeout=30.0)
             self._tag_prefix = tag_prefix
 
         def write(self, tag: str, records: List[dict]) -> None:
@@ -176,11 +174,11 @@ else:
                         headers={"Content-Type": "application/json"},
                     )
                     response.raise_for_status()
-                except httpx.HTTPStatusError as e:
+                except httpx2.HTTPStatusError as e:
                     raise LogStorageError(
                         f"Fluent-bit HTTP error: status {e.response.status_code}"
                     ) from e
-                except httpx.HTTPError as e:
+                except httpx2.HTTPError as e:
                     raise LogStorageError(f"Fluent-bit HTTP error: {e}") from e
 
         def close(self) -> None:

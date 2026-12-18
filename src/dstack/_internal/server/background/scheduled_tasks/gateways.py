@@ -1,6 +1,6 @@
 import asyncio
 
-import httpx
+import httpx2
 from sqlalchemy import select
 
 from dstack._internal.core.errors import SSHError
@@ -63,7 +63,7 @@ async def _process_connection(conn: GatewayConnection):
 
     try:
         await conn.try_collect_stats()
-    except httpx.HTTPError as e:
+    except httpx2.HTTPError as e:
         logger.warning("Failed to collect stats from gateway %s: %r", conn.ip_address, e)
     except Exception:
         logger.exception("Failed to collect stats from gateway %s", conn.ip_address)

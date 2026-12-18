@@ -8,6 +8,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio.session import AsyncSession
 from sqlalchemy.orm import joinedload, load_only, selectinload
 
+from dstack._internal.core.backends.base.offers import OfferMatcher
 from dstack._internal.core.models.fleets import (
     FleetSpec,
     FleetStatus,
@@ -52,6 +53,7 @@ from dstack._internal.server.services.fleets import (
     is_fleet_in_use,
 )
 from dstack._internal.server.services.instances import (
+    get_instance_offer,
     instance_matches_constraints,
     is_placeholder_instance,
 )
@@ -70,7 +72,10 @@ class FleetPipeline(Pipeline[PipelineItem]):
         workers_num: int = 10,
         queue_lower_limit_factor: float = 0.5,
         queue_upper_limit_factor: float = 2.0,
-        min_processing_interval: timedelta = timedelta(seconds=15),
+        # Most fleets are steady and their processing changes nothing, so the interval is long to
+        # avoid wasted processing. Changes that need a prompt fleet pass (master election, fleet
+        # deletion, etc.) set `FleetModel.skip_min_processing_interval` and hint the pipeline.
+        min_processing_interval: timedelta = timedelta(seconds=60),
         lock_timeout: timedelta = timedelta(seconds=20),
         heartbeat_trigger: timedelta = timedelta(seconds=10),
         *,
@@ -154,6 +159,7 @@ class FleetFetcher(Fetcher[PipelineItem]):
                         or_(
                             FleetModel.last_processed_at <= now - self._min_processing_interval,
                             FleetModel.last_processed_at == FleetModel.created_at,
+                            FleetModel.skip_min_processing_interval == True,
                         ),
                         or_(
                             FleetModel.lock_expires_at.is_(None),
@@ -172,6 +178,7 @@ class FleetFetcher(Fetcher[PipelineItem]):
                             FleetModel.id,
                             FleetModel.lock_token,
                             FleetModel.lock_expires_at,
+                            FleetModel.skip_min_processing_interval,
                         )
                     )
                 )
@@ -184,6 +191,7 @@ class FleetFetcher(Fetcher[PipelineItem]):
                     fleet_model.lock_expires_at = lock_expires_at
                     fleet_model.lock_token = lock_token
                     fleet_model.lock_owner = FleetPipeline.__name__
+                    fleet_model.skip_min_processing_interval = False
                     items.append(
                         PipelineItem(
                             __tablename__=FleetModel.__tablename__,
@@ -607,8 +615,10 @@ _MAX_CONSOLIDATION_ATTEMPTS = 15
 # We use exponentially increasing consolidation retry delays so that
 # consolidation does not happen too often. In particular, this prevents
 # retrying instance provisioning constantly in case of no offers.
+# A consolidated fleet (attempt 0) has nothing to retry, so its consolidation is not delayed
+# and a fleet woken up by a lost instance replaces it right away.
 _CONSOLIDATION_RETRY_DELAYS = [
-    timedelta(minutes=1),
+    timedelta(0),
     timedelta(minutes=2),
     timedelta(minutes=5),
     timedelta(minutes=10),
@@ -627,10 +637,11 @@ def _terminate_instances_not_matching_fleet_spec(
     fleet_spec: FleetSpec,
 ) -> dict[uuid.UUID, _InstanceUpdateMap]:
     updates: dict[uuid.UUID, _InstanceUpdateMap] = {}
+    offer_matcher = OfferMatcher(get_fleet_requirements(fleet_spec))
     for instance in instances:
         if not _can_terminate_spec_mismatched_instance(instance):
             continue
-        if not _instance_matches_fleet_spec(instance, fleet_spec):
+        if not _instance_matches_fleet_spec(instance, fleet_spec, offer_matcher):
             updates[instance.id] = {
                 "status": InstanceStatus.TERMINATING,
                 "termination_reason": InstanceTerminationReason.FLEET_SPEC_MISMATCH,
@@ -647,19 +658,26 @@ def _can_terminate_spec_mismatched_instance(instance: InstanceModel) -> bool:
     return instance.status in (InstanceStatus.IDLE, InstanceStatus.PROVISIONING)
 
 
-def _instance_matches_fleet_spec(instance: InstanceModel, fleet_spec: FleetSpec) -> bool:
-    if instance.offer is None:
+def _instance_matches_fleet_spec(
+    instance: InstanceModel, fleet_spec: FleetSpec, offer_matcher: OfferMatcher
+) -> bool:
+    offer = get_instance_offer(instance)
+    if offer is None:
         # Not yet provisioned — will be provisioned using the current (updated) spec.
         return True
+    # Match the offer here rather than via `instance_matches_constraints()`, which matches
+    # the effective offer. The backend may provision more than the offer, e.g., Runpod may give
+    # the pod more vCPUs than the spec allows, yet the offer matched the spec, and the instance
+    # would be provisioned again.
+    if not offer_matcher.matches(offer):
+        return False
     profile = fleet_spec.merged_profile
-    requirements = get_fleet_requirements(fleet_spec)
     return instance_matches_constraints(
         instance,
         backend_types=profile.backends,
         regions=profile.regions,
         instance_types=profile.instance_types,
         zones=profile.availability_zones,
-        requirements=requirements,
     )
 
 

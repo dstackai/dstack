@@ -1,5 +1,6 @@
 import asyncio
 import socket
+import sys
 import uuid
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
@@ -156,9 +157,10 @@ class TestJobServerConnection:
 
     @pytest.mark.asyncio
     async def test_stale_probe_socket_is_not_reachable(self, tunnel_mock):
+        assert sys.platform != "win32"  # Skipped on Windows, which has no AF_UNIX
         job = Mock(id=uuid.uuid4())
         connection = JobServerConnection(job, job_runtime_data=None)
-        stale_socket = socket.socket(socket.AF_UNIX)  # pyright: ignore[reportAttributeAccessIssue]
+        stale_socket = socket.socket(socket.AF_UNIX)
         stale_socket.bind(str(connection._probe_socket_path))
         stale_socket.close()
 
@@ -166,6 +168,7 @@ class TestJobServerConnection:
 
     @pytest.mark.asyncio
     async def test_healthcheck_through_probe_socket(self, tunnel_mock):
+        assert sys.platform != "win32"  # Skipped on Windows, which has no Unix socket servers
         job = Mock(id=uuid.uuid4())
         connection = JobServerConnection(job, job_runtime_data=None)
 
@@ -175,7 +178,7 @@ class TestJobServerConnection:
             await writer.drain()
             writer.close()
 
-        server = await asyncio.start_unix_server(handle, path=connection._probe_socket_path)  # pyright: ignore[reportAttributeAccessIssue]
+        server = await asyncio.start_unix_server(handle, path=connection._probe_socket_path)
         try:
             assert await connection._server_is_reachable()
         finally:

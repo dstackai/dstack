@@ -1,5 +1,5 @@
+import httpx2
 import pytest
-import requests
 
 from dstack._internal.core.backends.seeweb.api_client import API_URL, SeewebApiClient
 from dstack._internal.core.errors import (
@@ -9,35 +9,35 @@ from dstack._internal.core.errors import (
 )
 
 
-def test_validate_api_key_and_auth_header(requests_mock):
-    requests_mock.get(f"{API_URL}/regions", json={"status": "ok", "regions": []})
+def test_validate_api_key_and_auth_header(http_mock):
+    http_mock.get(f"{API_URL}/regions", json={"status": "ok", "regions": []})
 
     assert SeewebApiClient("token").validate_api_key() is True
-    assert requests_mock.last_request.headers["X-APITOKEN"] == "token"
+    assert http_mock.last_request.headers["X-APITOKEN"] == "token"
 
 
-def test_validate_api_key_returns_false_for_unauthorized(requests_mock):
-    requests_mock.get(f"{API_URL}/regions", status_code=401, json={"message": "unauthorized"})
+def test_validate_api_key_returns_false_for_unauthorized(http_mock):
+    http_mock.get(f"{API_URL}/regions", status_code=401, json={"message": "unauthorized"})
 
     assert SeewebApiClient("bad").validate_api_key() is False
 
 
-def test_request_wraps_network_errors(requests_mock):
-    requests_mock.get(f"{API_URL}/regions", exc=requests.ConnectTimeout("timed out"))
+def test_request_wraps_network_errors(http_mock):
+    http_mock.get(f"{API_URL}/regions", exc=httpx2.ConnectTimeout("timed out"))
 
     with pytest.raises(BackendError, match="Seeweb API request failed"):
         SeewebApiClient("token").validate_api_key()
 
 
-def test_forbidden_raises_invalid_credentials(requests_mock):
-    requests_mock.get(f"{API_URL}/servers/server", status_code=403, text="forbidden")
+def test_forbidden_raises_invalid_credentials(http_mock):
+    http_mock.get(f"{API_URL}/servers/server", status_code=403, text="forbidden")
 
     with pytest.raises(BackendInvalidCredentialsError):
         SeewebApiClient("bad").get_server("server")
 
 
-def test_get_available_plans_parses_regions_and_active_images(requests_mock):
-    requests_mock.get(
+def test_get_available_plans_parses_regions_and_active_images(http_mock):
+    http_mock.get(
         f"{API_URL}/plans/availables",
         json={
             "status": "ok",
@@ -73,8 +73,8 @@ def test_get_available_plans_parses_regions_and_active_images(requests_mock):
     }
 
 
-def test_get_or_create_ssh_key_reuses_key_ignoring_comment(requests_mock):
-    requests_mock.get(
+def test_get_or_create_ssh_key_reuses_key_ignoring_comment(http_mock):
+    http_mock.get(
         f"{API_URL}/sshkeys",
         json={
             "status": "ok",
@@ -90,29 +90,29 @@ def test_get_or_create_ssh_key_reuses_key_ignoring_comment(requests_mock):
     label = SeewebApiClient("token").get_or_create_ssh_key("ssh-ed25519 AAAATEST new-comment")
 
     assert label == "existing"
-    assert requests_mock.call_count == 1
+    assert http_mock.call_count == 1
 
 
-def test_get_or_create_ssh_key_creates_missing_key(requests_mock):
-    requests_mock.get(f"{API_URL}/sshkeys", json={"status": "ok", "pubkeys": []})
-    requests_mock.post(f"{API_URL}/sshkeys", json={"status": "ok"})
+def test_get_or_create_ssh_key_creates_missing_key(http_mock):
+    http_mock.get(f"{API_URL}/sshkeys", json={"status": "ok", "pubkeys": []})
+    http_mock.post(f"{API_URL}/sshkeys", json={"status": "ok"})
     public_key = "ssh-ed25519 AAAATEST comment with spaces"
 
     label = SeewebApiClient("token").get_or_create_ssh_key(public_key)
 
     assert label.startswith("dstack-")
-    assert requests_mock.last_request.json() == {"key": public_key, "label": label}
+    assert http_mock.last_request.json() == {"key": public_key, "label": label}
 
 
-def test_get_or_create_ssh_key_rejects_invalid_key(requests_mock):
+def test_get_or_create_ssh_key_rejects_invalid_key(http_mock):
     with pytest.raises(ValueError, match="Invalid SSH public key"):
         SeewebApiClient("token").get_or_create_ssh_key('invalid "key"')
 
-    assert requests_mock.call_count == 0
+    assert http_mock.call_count == 0
 
 
-def test_create_server_parses_action_id(requests_mock):
-    requests_mock.post(
+def test_create_server_parses_action_id(http_mock):
+    http_mock.post(
         f"{API_URL}/servers",
         json={
             "status": "ok",
@@ -134,8 +134,8 @@ def test_create_server_parses_action_id(requests_mock):
 
 
 @pytest.mark.parametrize("status_code", [200, 400])
-def test_create_server_maps_capacity_errors(requests_mock, status_code):
-    requests_mock.post(
+def test_create_server_maps_capacity_errors(http_mock, status_code):
+    http_mock.post(
         f"{API_URL}/servers",
         status_code=status_code,
         json={"status": "error", "message": "Plan is not available in this region"},
@@ -145,8 +145,8 @@ def test_create_server_maps_capacity_errors(requests_mock, status_code):
         SeewebApiClient("token").create_server({})
 
 
-def test_create_server_maps_other_errors(requests_mock):
-    requests_mock.post(
+def test_create_server_maps_other_errors(http_mock):
+    http_mock.post(
         f"{API_URL}/servers",
         status_code=500,
         json={"status": "error", "message": "internal failure"},
@@ -156,12 +156,12 @@ def test_create_server_maps_other_errors(requests_mock):
         SeewebApiClient("token").create_server({})
 
 
-def test_get_action_and_server(requests_mock):
-    requests_mock.get(
+def test_get_action_and_server(http_mock):
+    http_mock.get(
         f"{API_URL}/actions/35",
         json={"status": "ok", "action": {"id": 35, "status": "completed"}},
     )
-    requests_mock.get(
+    http_mock.get(
         f"{API_URL}/servers/ec-test",
         json={"status": "ok", "server": {"name": "ec-test", "ipv4": "192.0.2.1"}},
     )
@@ -175,8 +175,8 @@ def test_get_action_and_server(requests_mock):
     assert server["ipv4"] == "192.0.2.1"
 
 
-def test_delete_server_is_idempotent(requests_mock):
-    requests_mock.delete(
+def test_delete_server_is_idempotent(http_mock):
+    http_mock.delete(
         f"{API_URL}/servers/missing",
         status_code=404,
         json={"status": "error", "message": "not found"},

@@ -7,6 +7,7 @@ export { useHelpPanel } from './useHelpPanel';
 export { usePermissionGuard } from './usePermissionGuard';
 export { useInfiniteScroll } from './useInfiniteScroll';
 export { useLocalStorageState } from './useLocalStorageState';
+export { useNotFoundPage } from './useNotFoundPage';
 
 // cloudscape
 export { useCollection } from '@cloudscape-design/collection-hooks';

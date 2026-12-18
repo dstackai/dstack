@@ -33,6 +33,29 @@ export const ROUTES = {
                 FORMAT: (projectName: string) => buildRoute(ROUTES.PROJECT.DETAILS.EVENTS.TEMPLATE, { projectName }),
             },
 
+            JOBS: {
+                DETAILS: {
+                    TEMPLATE: `/projects/:projectName/jobs/:jobSubmissionId`,
+                    FORMAT: (projectName: string, jobSubmissionId: string) =>
+                        buildRoute(ROUTES.PROJECT.DETAILS.JOBS.DETAILS.TEMPLATE, { projectName, jobSubmissionId }),
+                    METRICS: {
+                        TEMPLATE: `/projects/:projectName/jobs/:jobSubmissionId/metrics`,
+                        FORMAT: (projectName: string, jobSubmissionId: string) =>
+                            buildRoute(ROUTES.PROJECT.DETAILS.JOBS.DETAILS.METRICS.TEMPLATE, { projectName, jobSubmissionId }),
+                    },
+                    LOGS: {
+                        TEMPLATE: `/projects/:projectName/jobs/:jobSubmissionId/logs`,
+                        FORMAT: (projectName: string, jobSubmissionId: string) =>
+                            buildRoute(ROUTES.PROJECT.DETAILS.JOBS.DETAILS.LOGS.TEMPLATE, { projectName, jobSubmissionId }),
+                    },
+                    EVENTS: {
+                        TEMPLATE: `/projects/:projectName/jobs/:jobSubmissionId/events`,
+                        FORMAT: (projectName: string, jobSubmissionId: string) =>
+                            buildRoute(ROUTES.PROJECT.DETAILS.JOBS.DETAILS.EVENTS.TEMPLATE, { projectName, jobSubmissionId }),
+                    },
+                },
+            },
+
             RUNS: {
                 DETAILS: {
                     TEMPLATE: `/projects/:projectName/runs/:runId`,
@@ -57,44 +80,6 @@ export const ROUTES = {
                         TEMPLATE: `/projects/:projectName/runs/:runId/inspect`,
                         FORMAT: (projectName: string, runId: string) =>
                             buildRoute(ROUTES.PROJECT.DETAILS.RUNS.DETAILS.INSPECT.TEMPLATE, { projectName, runId }),
-                    },
-                    JOBS: {
-                        DETAILS: {
-                            TEMPLATE: `/projects/:projectName/runs/:runId/jobs/:jobName`,
-                            FORMAT: (projectName: string, runId: string, jobName: string) =>
-                                buildRoute(ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.TEMPLATE, {
-                                    projectName,
-                                    runId,
-                                    jobName,
-                                }),
-                            METRICS: {
-                                TEMPLATE: `/projects/:projectName/runs/:runId/jobs/:jobName/metrics`,
-                                FORMAT: (projectName: string, runId: string, jobName: string) =>
-                                    buildRoute(ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.METRICS.TEMPLATE, {
-                                        projectName,
-                                        runId,
-                                        jobName,
-                                    }),
-                            },
-                            LOGS: {
-                                TEMPLATE: `/projects/:projectName/runs/:runId/jobs/:jobName/logs`,
-                                FORMAT: (projectName: string, runId: string, jobName: string) =>
-                                    buildRoute(ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.LOGS.TEMPLATE, {
-                                        projectName,
-                                        runId,
-                                        jobName,
-                                    }),
-                            },
-                            EVENTS: {
-                                TEMPLATE: `/projects/:projectName/runs/:runId/jobs/:jobName/events`,
-                                FORMAT: (projectName: string, runId: string, jobName: string) =>
-                                    buildRoute(ROUTES.PROJECT.DETAILS.RUNS.DETAILS.JOBS.DETAILS.EVENTS.TEMPLATE, {
-                                        projectName,
-                                        runId,
-                                        jobName,
-                                    }),
-                            },
-                        },
                     },
                 },
             },
@@ -139,10 +124,28 @@ export const ROUTES = {
 
     MODELS: {
         LIST: '/models',
+        // A model's name can have slashes, so it is the rest of the address, and the page's tab is a query parameter
         DETAILS: {
-            TEMPLATE: `/projects/:projectName/models/:runName`,
-            FORMAT: (projectName: string, runName: string) =>
-                buildRoute(ROUTES.MODELS.DETAILS.TEMPLATE, { projectName, runName }),
+            TEMPLATE: `/projects/:projectName/models/*`,
+            FORMAT: (projectName: string, modelName: string) => {
+                const segments = modelName.split('/');
+                // An empty part between slashes wouldn't survive in a path
+                const name = segments.every(Boolean)
+                    ? segments.map(encodeURIComponent).join('/')
+                    : encodeURIComponent(modelName);
+
+                return buildRoute(ROUTES.MODELS.DETAILS.TEMPLATE, { projectName }).replace('*', () => name);
+            },
+            EXPORTS: {
+                TAB: 'exports',
+                FORMAT: (projectName: string, modelName: string) =>
+                    `${ROUTES.MODELS.DETAILS.FORMAT(projectName, modelName)}?tab=${ROUTES.MODELS.DETAILS.EXPORTS.TAB}`,
+            },
+            METERING: {
+                TAB: 'metering',
+                FORMAT: (projectName: string, modelName: string) =>
+                    `${ROUTES.MODELS.DETAILS.FORMAT(projectName, modelName)}?tab=${ROUTES.MODELS.DETAILS.METERING.TAB}`,
+            },
         },
     },
 
@@ -195,6 +198,21 @@ export const ROUTES = {
 
     VOLUMES: {
         LIST: '/volumes',
+        DETAILS: {
+            TEMPLATE: `/projects/:projectName/volumes/:volumeId`,
+            FORMAT: (projectName: string, volumeId: string) =>
+                buildRoute(ROUTES.VOLUMES.DETAILS.TEMPLATE, { projectName, volumeId }),
+            EVENTS: {
+                TEMPLATE: `/projects/:projectName/volumes/:volumeId/events`,
+                FORMAT: (projectName: string, volumeId: string) =>
+                    buildRoute(ROUTES.VOLUMES.DETAILS.EVENTS.TEMPLATE, { projectName, volumeId }),
+            },
+            INSPECT: {
+                TEMPLATE: `/projects/:projectName/volumes/:volumeId/inspect`,
+                FORMAT: (projectName: string, volumeId: string) =>
+                    buildRoute(ROUTES.VOLUMES.DETAILS.INSPECT.TEMPLATE, { projectName, volumeId }),
+            },
+        },
     },
 
     PRESETS: {

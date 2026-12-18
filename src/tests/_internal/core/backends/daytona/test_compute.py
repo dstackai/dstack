@@ -239,7 +239,7 @@ class TestRunJob:
         _update(compute, data)
         compute.api_client.get_sandbox.assert_called_with("dstack-test-unique")
         compute.api_client.create_ssh_access.assert_called_once_with(
-            "sandbox-id", expires_in_minutes=3650 * 24 * 60
+            "sandbox-id", expires_in_minutes=24 * 60
         )
         with pytest.raises(NotYetTerminated):
             compute.terminate_instance(data.instance_id, data.region)
@@ -527,7 +527,7 @@ class TestUpdateProvisioningData:
         compute.api_client.execute_session_command.assert_called_once()
         compute.api_client.create_session.assert_called_once()
         compute.api_client.create_ssh_access.assert_called_once_with(
-            "sandbox-id", expires_in_minutes=3650 * 24 * 60
+            "sandbox-id", expires_in_minutes=24 * 60
         )
 
     def test_executes_an_existing_empty_session_after_interrupted_bootstrap(self, compute):
@@ -702,7 +702,7 @@ class TestTerminateInstance:
 
 
 class TestGetOffersByRequirements:
-    def test_offer_queries_use_only_api_key_accessible_endpoints(self, requests_mock):
+    def test_offer_queries_use_only_api_key_accessible_endpoints(self, http_mock):
         # Organization details require dashboard authentication, even for a valid API key.
         # No organization-details mock is registered so using that endpoint fails this test.
         paths = [
@@ -710,9 +710,9 @@ class TestGetOffersByRequirements:
             "/organizations/org-id/usage",
             "/organizations/org-id/available-sandbox-classes",
         ]
-        requests_mock.get(API_URL + paths[0], json={"organizationId": "org-id"})
-        requests_mock.get(API_URL + paths[1], json={"regionUsage": [_cpu_usage(), _gpu_usage()]})
-        requests_mock.get(
+        http_mock.get(API_URL + paths[0], json={"organizationId": "org-id"})
+        http_mock.get(API_URL + paths[1], json={"regionUsage": [_cpu_usage(), _gpu_usage()]})
+        http_mock.get(
             API_URL + paths[2],
             json=[
                 {"regionId": "us", "sandboxClass": "container", "gpuAvailable": False},
@@ -724,12 +724,12 @@ class TestGetOffersByRequirements:
         offers = _offers(compute, _item(), _item(gpu=True))
 
         assert [offer.availability for offer in offers] == [InstanceAvailability.AVAILABLE] * 2
-        assert [request.url for request in requests_mock.request_history] == [
+        assert [request.url for request in http_mock.request_history] == [
             API_URL + path for path in paths
         ]
         assert all(
             request.headers["Authorization"] == "Bearer test-api-key"
-            for request in requests_mock.request_history
+            for request in http_mock.request_history
         )
 
     def test_organization_id_is_cached_but_quotas_are_refreshed(self, compute):

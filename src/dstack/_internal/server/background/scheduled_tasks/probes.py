@@ -1,7 +1,7 @@
 from datetime import timedelta
 from functools import partial
 
-import httpx
+import httpx2
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import select, update
 from sqlalchemy.orm import joinedload
@@ -121,7 +121,7 @@ async def _execute_probe(probe: ProbeModel, probe_spec: ProbeSpec) -> bool:
             )
             logger.debug("%s: probe status code: %s", fmt(probe), resp.status_code)
             return resp.is_success
-    except (SSHError, httpx.RequestError) as e:
+    except (SSHError, httpx2.RequestError) as e:
         logger.debug("%s: probe failed: %r", fmt(probe), e)
         return False
 

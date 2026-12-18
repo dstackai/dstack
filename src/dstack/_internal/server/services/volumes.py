@@ -48,6 +48,7 @@ from dstack._internal.server.services.pipelines import PipelineHinterProtocol
 from dstack._internal.server.services.plugins import apply_plugin_policies
 from dstack._internal.server.services.projects import list_user_project_models
 from dstack._internal.utils import common, random_names
+from dstack._internal.utils.common import EntityID, EntityNameOrID
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -225,15 +226,34 @@ async def list_project_volume_models(
     return list(res.unique().scalars().all())
 
 
-async def get_volume_by_name(
-    session: AsyncSession, project: ProjectModel, name: str
+async def get_volume(
+    session: AsyncSession, project: ProjectModel, name_or_id: EntityNameOrID
 ) -> Optional[Volume]:
-    volume_model = await get_project_volume_model_by_name(
-        session=session, project=project, name=name
-    )
+    if isinstance(name_or_id, EntityID):
+        volume_model = await get_project_volume_model_by_id(
+            session=session, project=project, volume_id=name_or_id.id
+        )
+    else:
+        volume_model = await get_project_volume_model_by_name(
+            session=session, project=project, name=name_or_id.name
+        )
     if volume_model is None:
         return None
     return volume_model_to_volume(volume_model)
+
+
+async def get_project_volume_model_by_id(
+    session: AsyncSession, project: ProjectModel, volume_id: uuid.UUID
+) -> Optional[VolumeModel]:
+    res = await session.execute(
+        select(VolumeModel)
+        .where(
+            VolumeModel.id == volume_id,
+            VolumeModel.project_id == project.id,
+        )
+        .options(*_get_volume_model_load_options())
+    )
+    return res.unique().scalar_one_or_none()
 
 
 async def get_project_volume_model_by_name(
@@ -249,17 +269,19 @@ async def get_project_volume_model_by_name(
     if not include_deleted:
         filters.append(VolumeModel.deleted == False)
     res = await session.execute(
-        select(VolumeModel)
-        .where(*filters)
-        .options(joinedload(VolumeModel.user))
-        .options(joinedload(VolumeModel.project))
-        .options(
-            joinedload(VolumeModel.attachments)
-            .joinedload(VolumeAttachmentModel.instance)
-            .joinedload(InstanceModel.fleet)
-        )
+        select(VolumeModel).where(*filters).options(*_get_volume_model_load_options())
     )
     return res.unique().scalar_one_or_none()
+
+
+def _get_volume_model_load_options() -> list:
+    return [
+        joinedload(VolumeModel.user),
+        joinedload(VolumeModel.project),
+        joinedload(VolumeModel.attachments)
+        .joinedload(VolumeAttachmentModel.instance)
+        .joinedload(InstanceModel.fleet),
+    ]
 
 
 async def create_volume(

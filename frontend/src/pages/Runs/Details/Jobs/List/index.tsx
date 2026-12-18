@@ -9,14 +9,13 @@ import { useColumnsDefinitions } from './hooks';
 
 export interface Props {
     projectName: string;
-    runId: string;
     runPriority?: number | null;
     jobs: IRun['jobs'];
 }
 
-export const JobList: React.FC<Props> = ({ jobs, projectName, runId, runPriority }) => {
+export const JobList: React.FC<Props> = ({ jobs, projectName, runPriority }) => {
     const { t } = useTranslation();
-    const { columns } = useColumnsDefinitions({ projectName, runId, runPriority });
+    const { columns } = useColumnsDefinitions({ projectName, runPriority });
 
     const { items, collectionProps, paginationProps } = useCollection(jobs, {
         pagination: { pageSize: 20 },

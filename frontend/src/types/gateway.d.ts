@@ -6,6 +6,10 @@ declare interface IGatewayReplica {
 
 declare interface IGateway {
     name: string,
+    configuration: {
+        backend: TBackendType,
+        region: string,
+    },
     project_name?: string,
     ip_address: string,
     instance_id: string,

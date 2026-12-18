@@ -12,9 +12,13 @@ import pytest_asyncio
 from dstack._internal.core.errors import SSHError
 from dstack._internal.core.models.instances import SSHConnectionParams
 from dstack._internal.core.services.ssh.tunnel import SSHTunnel
+from dstack._internal.proxy.gateway.repo.repo import GatewayProxyRepo
 from dstack._internal.proxy.lib.errors import UnexpectedProxyError
 from dstack._internal.proxy.lib.services import service_connection
-from dstack._internal.proxy.lib.services.service_connection import ServiceConnectionPool
+from dstack._internal.proxy.lib.services.service_connection import (
+    ServiceConnectionPool,
+    get_service_replica_client,
+)
 from dstack._internal.proxy.lib.testing.common import make_project, make_service
 
 
@@ -447,21 +451,32 @@ class TestServiceConnectionPool:
 
         tunnel.aclose.assert_awaited_once()
 
+    async def test_gateway_requests_to_service_share_client_until_it_is_removed(
+        self, service, pool
+    ):
+        repo = GatewayProxyRepo()
+        client = await get_service_replica_client(service, repo, pool)
+        assert await get_service_replica_client(service, repo, pool) is client
+        assert client.headers["Host"] == "service.gateway.test"
+
+        await pool.remove_nginx_client("service.gateway.test")
+        assert client.is_closed
+        assert await get_service_replica_client(service, repo, pool) is not client
+
 
 @pytest.mark.skipif(sys.platform != "linux", reason="reads /proc/net/unix")
 @pytest.mark.asyncio
 class TestCountSocketConnections:
     async def test_counts_connections_accepted_on_the_socket(self):
+        assert sys.platform != "win32"  # Skipped on Windows, which has no AF_UNIX
         # A real socket, since the /proc/net/unix format is what this test is about.
-        # Pyright doesn't know the test is skipped on Windows, which has no AF_UNIX.
-        af_unix = socket.AF_UNIX  # pyright: ignore[reportAttributeAccessIssue]
-        with TemporaryDirectory() as tmp_dir, socket.socket(af_unix) as server:
+        with TemporaryDirectory() as tmp_dir, socket.socket(socket.AF_UNIX) as server:
             path = Path(tmp_dir) / "replica.sock"
             server.bind(str(path))
             server.listen()
             assert await service_connection._count_socket_connections(path) == 0
 
-            clients = [socket.socket(af_unix) for _ in range(2)]
+            clients = [socket.socket(socket.AF_UNIX) for _ in range(2)]
             accepted = []
             try:
                 for client in clients:

@@ -3,8 +3,6 @@ import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 
 import fetchBaseQueryHeaders from 'libs/fetchBaseQueryHeaders';
 
-import { TGetRepoResponse, TInitRepoRequestParams } from '../types/repo';
-
 export const repoApi = createApi({
     reducerPath: 'repoApi',
     baseQuery: fetchBaseQuery({
@@ -23,7 +21,7 @@ export const repoApi = createApi({
                 };
             },
 
-            providesTags: (result) => (result ? [{ type: 'Secrets' as const, id: result.repo_id }, 'Repos'] : ['Repos']),
+            providesTags: (result) => (result ? [{ type: 'Repos' as const, id: result.repo_id }, 'Repos'] : ['Repos']),
         }),
 
         initRepo: builder.mutation<string, { project_name: IProject['project_name'] } & TInitRepoRequestParams>({
@@ -33,7 +31,7 @@ export const repoApi = createApi({
                 body,
             }),
 
-            invalidatesTags: () => ['Secrets'],
+            invalidatesTags: () => ['Repos'],
         }),
     }),
 });

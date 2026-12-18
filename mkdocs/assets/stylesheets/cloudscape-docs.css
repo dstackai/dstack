@@ -100,9 +100,15 @@
         align-items: center;
     }
 
-    /* Keep Search, Products, tabs, and actions together on the right. */
+    /* Keep Search, tabs, and actions together on the right. */
     .md-header .md-search {
         margin-left: auto;
+    }
+    /* The docs switcher starts on the sidebar's divider (body::before at 280px). */
+    .md-header__inner .cs-products-menu {
+        position: absolute;
+        left: 280px;
+        margin-left: 0;
     }
     .cs-theme-toggle--header {
         margin-right: 15px;
@@ -188,10 +194,13 @@
     justify-content: center;
     border-radius: 12px;
     font-size: 16px;
-    font-weight: 700 !important; /* beats `.md-button { font-weight: 500 !important }` in extra.css */
     line-height: 1;
     padding: 0 18px;
     white-space: nowrap;
+}
+[data-md-color-primary=white] .md-header__buttons .md-button--primary,
+[data-md-color-primary=white] .md-header__buttons .md-button--primary:hover {
+    font-weight: 700 !important; /* beats `.md-button { font-weight: 500 !important }` in extra.css */
 }
 
 /* GitHub → outlined (normal) "GitHub" with a trailing external-link glyph, mirroring the landing's
@@ -245,7 +254,16 @@
     mask: var(--cs-ext-icon) center / contain no-repeat;
 }
 
-/* Products menu matches website/src/styles.css. */
+/* "Docs" after the wordmark on product docs pages; links to the product's docs root. */
+.cs-header-docs {
+    margin-left: 5px;
+    font-family: var(--md-text-font-family);
+    font-weight: 500;
+    letter-spacing: -1px;
+    color: var(--cs-nav-active);
+}
+
+/* Docs switcher (header-2.html). */
 .cs-products-menu {
     --products-arrow-gap: 10px;
     --cs-hover: rgba(22, 25, 31, 0.03);
@@ -269,6 +287,7 @@
     background: transparent;
     color: var(--cs-text);
     font-family: inherit;
+    font-weight: 500; /* between the sidebar links (400) and the header tabs (700) */
     letter-spacing: 0.005em;
     cursor: pointer;
 }
@@ -335,8 +354,8 @@
     margin-top: 0;
 }
 
-/* Shared rail visuals match website/src/styles.css. Docs have no current product,
-   so rows are highlighted only on hover or keyboard focus. */
+/* Rail visuals match the landing's .gs-rail (website/src/styles.css). The current product's row
+   is highlighted until another row is hovered or focused. */
 .gs-rail {
     display: flex;
     flex-direction: column;
@@ -371,12 +390,14 @@
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
 }
+.gs-rail:not(:has(.gs-opt:hover, .gs-opt:focus-visible)) .gs-opt--on,
 .gs-opt:hover,
 .gs-opt:focus-visible {
     border-radius: 8px;
     background: var(--cs-bg);
     box-shadow: inset 0 0 0 0.5px var(--cs-text);
 }
+.cs-products-menu__popup .gs-rail:not(:has(.gs-opt:hover, .gs-opt:focus-visible)) .gs-opt--on,
 .cs-products-menu__popup .gs-opt:hover,
 .cs-products-menu__popup .gs-opt:focus-visible {
     box-shadow: none;
@@ -464,20 +485,31 @@
     right: -1px;
     background: radial-gradient(circle at 0 100%, transparent 8px, var(--cs-text) 8.7px);
 }
-/* On tablet/mobile the header buttons collapse; keep the dropdown from overflowing tiny screens. */
+/* Tablet/mobile: the switcher takes the wordmark's place next to the drawer button and is styled
+   like it: the header title's font, no outline, with the caret. */
 @media (max-width: 76.1875em) {
+    .md-header__title {
+        display: none;
+    }
+    .md-header__inner {
+        min-height: 2.4rem; /* the row height the wordmark used to set */
+    }
     .cs-products-menu {
-        position: static;
+        margin: 0 auto 0 0;
+    }
+    .cs-products-menu__trigger {
+        padding-inline: 8px;
+        border-color: transparent;
+        font-family: 'Geist Pixel Square', var(--md-text-font-family);
+        font-size: 20px;
+        font-weight: 700;
     }
     .cs-products-menu__popup {
-        left: auto;
-        right: 16px;
-        width: min(360px, calc(100vw - 32px));
+        width: min(360px, calc(100vw - 60px)); /* 44px trigger offset + 16px gutter */
     }
 }
 
 @media (max-width: 360px) {
-    .cs-products-menu,
     .md-header__inner .md-header__buttons {
         margin-left: 8px;
     }

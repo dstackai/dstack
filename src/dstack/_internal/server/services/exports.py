@@ -16,6 +16,7 @@ from dstack._internal.core.models.exports import (
     Export,
     ExportedFleet,
     ExportedGateway,
+    ExportedModel,
     ExportImport,
     ListExportsResponse,
 )
@@ -26,6 +27,7 @@ from dstack._internal.server.db import get_db, is_db_postgres, is_db_sqlite
 from dstack._internal.server.models import (
     ExportedFleetModel,
     ExportedGatewayModel,
+    ExportedModelModel,
     ExportModel,
     FleetModel,
     GatewayModel,
@@ -34,6 +36,7 @@ from dstack._internal.server.models import (
     ProjectRole,
     UserModel,
 )
+from dstack._internal.server.services.exported_models import check_can_export_models
 from dstack._internal.server.services.fleets import list_project_fleet_models
 from dstack._internal.server.services.gateways import list_project_gateway_models
 from dstack._internal.server.services.locking import get_locker, string_to_lock_id
@@ -113,6 +116,7 @@ async def get_export_model_by_name_for_update(
                     selectinload(ExportModel.exported_gateways)
                     .joinedload(ExportedGatewayModel.gateway)
                     .load_only(GatewayModel.name),
+                    selectinload(ExportModel.exported_models),
                 )
                 .with_for_update(key_share=True)
             )
@@ -137,6 +141,7 @@ async def create_export(
     importer_project_names: list[str],
     exported_fleet_names: list[str],
     exported_gateway_names: list[str],
+    exported_model_names: list[str],
 ) -> Export:
     if not are_exports_enabled():
         raise ServerClientError(EXPORTS_NOT_SUPPORTED_MESSAGE)
@@ -187,10 +192,12 @@ async def create_export(
             imports=[],
             exported_fleets=[],
             exported_gateways=[],
+            exported_models=[],
         )
         await add_importer_projects(session, user, export, importer_project_names)
         await add_exported_fleets(session, export, exported_fleet_names)
         await add_exported_gateways(session, export, exported_gateway_names)
+        await add_exported_models(session, export, exported_model_names)
         if is_global:
             await set_as_global(session, export, user)
         session.add(export)
@@ -211,6 +218,8 @@ async def update_export(
     remove_exported_fleet_names: list[str],
     add_exported_gateway_names: list[str],
     remove_exported_gateway_names: list[str],
+    add_exported_model_names: list[str],
+    remove_exported_model_names: list[str],
 ) -> Export:
     if set_global:
         if is_db_sqlite():
@@ -240,6 +249,7 @@ async def update_export(
                 add_importer_project_names,
                 add_exported_fleet_names,
                 add_exported_gateway_names,
+                add_exported_model_names,
                 set_global,
             )
         ):
@@ -253,6 +263,8 @@ async def update_export(
             and not remove_exported_fleet_names
             and not add_exported_gateway_names
             and not remove_exported_gateway_names
+            and not add_exported_model_names
+            and not remove_exported_model_names
         ):
             raise ServerClientError("No changes specified")
         if set_global and unset_global:
@@ -291,14 +303,25 @@ async def update_export(
                 f"Gateways {add_remove_conflict_gateways} are listed for both addition and removal."
                 " Cannot add and remove at the same time"
             )
+        add_remove_conflict_models = set(add_exported_model_names) & set(
+            remove_exported_model_names
+        )
+        if add_remove_conflict_models:
+            raise ServerClientError(
+                f"Models {add_remove_conflict_models} are listed for both addition and removal."
+                " Cannot add and remove at the same time"
+            )
 
         await add_importer_projects(session, user, export, add_importer_project_names)
         await add_exported_fleets(session, export, add_exported_fleet_names)
         await add_exported_gateways(session, export, add_exported_gateway_names)
+        await add_exported_models(session, export, add_exported_model_names)
         await remove_importer_projects(export, remove_importer_project_names)
         await remove_exported_fleets(export, remove_exported_fleet_names)
         await remove_exported_gateways(export, remove_exported_gateway_names)
+        await remove_exported_models(export, remove_exported_model_names)
         if unset_global:
+            # After the models are removed: an export with models cannot unset global.
             await unset_as_global(export)
         if set_global:
             await set_as_global(session, export, user)
@@ -332,6 +355,14 @@ async def set_as_global(session: AsyncSession, export: ExportModel, user: UserMo
 async def unset_as_global(export: ExportModel) -> None:
     if not export.is_global:
         raise ServerClientError("The export is already not global")
+    if export.exported_models:
+        # The export would keep the import that it has for every project,
+        # so every project would keep access to the models.
+        raise ServerClientError(
+            f"Cannot unset global on {export.name!r}: it exports models."
+            " To stop offering them, remove them or delete the export;"
+            " to offer them to some projects, create an export that names them."
+        )
     export.is_global = False
 
 
@@ -449,6 +480,34 @@ async def remove_exported_gateways(export: ExportModel, names: list[str]) -> Non
     ]
 
 
+async def add_exported_models(
+    session: AsyncSession, export: ExportModel, names: list[str]
+) -> None:
+    if not names:
+        return
+    if any(not name.strip() for name in names):
+        raise ServerClientError("Model names cannot be empty")
+    if len(names) != len(set(names)):
+        raise ServerClientError("Some models are listed for addition more than once")
+    already_exported = {em.name for em in export.exported_models} & set(names)
+    if already_exported:
+        raise ServerClientError(
+            f"Models {already_exported} are already exported by export {export.name!r}"
+        )
+    await check_can_export_models(session, export, names)
+    for name in names:
+        export.exported_models.append(ExportedModelModel(name=name))
+
+
+async def remove_exported_models(export: ExportModel, names: list[str]) -> None:
+    if len(names) != len(set(names)):
+        raise ServerClientError("Some models are listed for removal more than once")
+    existing = {em.name for em in export.exported_models}
+    if missing := set(names) - existing:
+        raise ServerClientError(f"Models {missing} are not exported by export {export.name!r}")
+    export.exported_models = [em for em in export.exported_models if em.name not in names]
+
+
 async def delete_export(session: AsyncSession, project: ProjectModel, name: str) -> None:
     async with get_export_model_by_name_for_update(session, project, name) as export:
         if export is None:
@@ -477,6 +536,7 @@ async def list_exports(session: AsyncSession, project: ProjectModel) -> ListExpo
             selectinload(ExportModel.exported_gateways)
             .joinedload(ExportedGatewayModel.gateway)
             .load_only(GatewayModel.name),
+            selectinload(ExportModel.exported_models),
         )
         .order_by(ExportModel.created_at.desc())
     )
@@ -518,5 +578,9 @@ def export_model_to_export(export_model: ExportModel) -> Export:
                 name=exported_gateway_model.gateway.name,
             )
             for exported_gateway_model in export_model.exported_gateways
+        ],
+        exported_models=[
+            ExportedModel(name=exported_model_model.name)
+            for exported_model_model in export_model.exported_models
         ],
     )

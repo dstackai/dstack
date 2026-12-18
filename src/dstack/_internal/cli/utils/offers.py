@@ -42,8 +42,8 @@ def print_offers_table(
     if len(offers) > 0:
         console.print(table)
         if total_offers > len(offers):
+            formatted_max_price = f"${max_price:.4f}".rstrip("0").rstrip(".")
             console.print(
                 f"[secondary] Shown {len(offers)} of {total_offers} offers, "
-                f"${max_price:3f}".rstrip("0").rstrip(".")
-                + "max[/]"
+                f"{formatted_max_price} max[/]"
             )

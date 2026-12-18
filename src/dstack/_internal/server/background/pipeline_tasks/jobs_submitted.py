@@ -93,11 +93,12 @@ from dstack._internal.server.services.fleets import (
     get_next_instance_num,
     is_cloud_cluster,
     new_instances_in_fleet_require_create_instance_support,
+    skip_fleet_min_processing_interval,
 )
 from dstack._internal.server.services.instances import (
     filter_non_placeholder_instances,
     format_instance_blocks_for_event,
-    get_instance_offer,
+    get_instance_effective_offer,
     get_instance_provisioning_data,
     is_placeholder_instance,
     switch_instance_status,
@@ -109,6 +110,7 @@ from dstack._internal.server.services.jobs import (
     get_extra_authorized_keys,
     get_job_configured_volume_models,
     get_job_configured_volumes,
+    get_job_provisioning_data_from_instance,
     get_job_runtime_data,
     get_job_spec,
     interpolate_job_spec_secrets,
@@ -330,27 +332,27 @@ class JobSubmittedWorker(Worker[JobSubmittedPipelineItem]):
         if context.job_model.instance_assigned:
             logger.debug("%s: provisioning has started", fmt(context.job_model))
             provisioning = await _process_provisioning(item=item, context=context)
-            _hint_pipelines_fetch(
-                pipeline_hinter=self._pipeline_hinter,
-                result=provisioning,
-            )
             await _apply_provisioning_result(
                 item=item,
                 provisioning=provisioning,
+            )
+            _hint_pipelines_fetch(
+                pipeline_hinter=self._pipeline_hinter,
+                result=provisioning,
             )
             self._pipeline_hinter.hint_fetch(JobModel.__name__)
             return
 
         logger.debug("%s: assignment has started", fmt(context.job_model))
         assignment = await _process_assignment(context=context)
-        _hint_pipelines_fetch(
-            pipeline_hinter=self._pipeline_hinter,
-            result=assignment,
-        )
         await _apply_assignment_result(
             item=item,
             context=context,
             assignment=assignment,
+        )
+        _hint_pipelines_fetch(
+            pipeline_hinter=self._pipeline_hinter,
+            result=assignment,
         )
         self._pipeline_hinter.hint_fetch(JobModel.__name__)
 
@@ -386,7 +388,8 @@ class _DeferSubmittedJobResult:
     """The job is not ready yet, so apply should just mark it processed and unlock it."""
 
     log_message: str
-    hint_fleet_pipeline: bool = False
+    wake_fleet_id: Optional[uuid.UUID] = None
+    """The fleet for `FleetPipeline` to process ASAP, e.g. to elect the cluster master."""
 
 
 @dataclass
@@ -413,9 +416,8 @@ class _TerminateSubmittedJobResult:
 
 @dataclass
 class _VolumeAttachmentPayload:
-    volume_id: uuid.UUID
+    volume_model: VolumeModel
     attachment_data: str
-    volume_name: str
 
 
 @dataclass
@@ -629,7 +631,7 @@ async def _apply_assignment_result(
             await _defer_submitted_job(
                 session=session,
                 job_model=job_model,
-                log_message=assignment.log_message,
+                result=assignment,
             )
             return
 
@@ -1254,8 +1256,11 @@ def _assign_instance_to_job(
     job_model.instance_assigned = True
     job_model.instance = instance_model
     job_model.used_instance_id = instance_model.id
-    job_model.job_provisioning_data = instance_model.job_provisioning_data
-    job_model.job_runtime_data = _prepare_job_runtime_data(offer, multinode).model_dump_json()
+    job_runtime_data = _prepare_job_runtime_data(offer, multinode)
+    job_model.job_provisioning_data = get_job_provisioning_data_from_instance(
+        instance_model, job_runtime_data
+    )
+    job_model.job_runtime_data = job_runtime_data.model_dump_json()
     job_model.skip_min_processing_interval = True
 
     switch_instance_status(session, instance_model, InstanceStatus.BUSY)
@@ -1288,10 +1293,14 @@ def _prepare_job_runtime_data(
         return JobRuntimeData(
             network_mode=network_mode,
             offer=offer,
+            blocks=offer.blocks,
+            total_blocks=offer.total_blocks,
         )
     return JobRuntimeData(
         network_mode=NetworkMode.BRIDGE,
         offer=offer,
+        blocks=offer.blocks,
+        total_blocks=offer.total_blocks,
         cpu=offer.instance.resources.cpus,
         gpu=len(offer.instance.resources.gpus),
         memory=Memory(offer.instance.resources.memory_mib / 1024),
@@ -1358,7 +1367,7 @@ async def _apply_provisioning_result(
             await _defer_submitted_job(
                 session=session,
                 job_model=job_model,
-                log_message=provisioning.log_message,
+                result=provisioning,
             )
             return
 
@@ -1431,12 +1440,16 @@ async def _apply_existing_instance_provisioning(
 ) -> None:
     context = await _load_submitted_job_context(session=session, job_model=job_model)
     instance_model = get_or_error(context.job_model.instance)
-    context.job_model.job_provisioning_data = instance_model.job_provisioning_data
-    if context.job_model.job_runtime_data is None:
-        context.job_model.job_runtime_data = _prepare_job_runtime_data(
-            offer=get_or_error(get_instance_offer(instance_model)),
+    job_runtime_data = get_job_runtime_data(context.job_model)
+    if job_runtime_data is None:
+        job_runtime_data = _prepare_job_runtime_data(
+            offer=get_or_error(get_instance_effective_offer(instance_model)),
             multinode=context.multinode,
-        ).model_dump_json()
+        )
+        context.job_model.job_runtime_data = job_runtime_data.model_dump_json()
+    context.job_model.job_provisioning_data = get_job_provisioning_data_from_instance(
+        instance_model, job_runtime_data
+    )
     switch_job_status(session, context.job_model, JobStatus.PROVISIONING)
     await _apply_volume_attachment_result(
         session=session,
@@ -1506,7 +1519,7 @@ async def _process_new_capacity_provisioning(
     ):
         return _DeferSubmittedJobResult(
             log_message="waiting for fleet master instance election",
-            hint_fleet_pipeline=True,
+            wake_fleet_id=fleet_model.id,
         )
     provision_new_capacity_result = await _provision_new_capacity(
         project=context.project,
@@ -1954,9 +1967,8 @@ async def _process_volume_attachments(
                     )
                     attachments.append(
                         _VolumeAttachmentPayload(
-                            volume_id=volume_model.id,
+                            volume_model=volume_model,
                             attachment_data=attachment_data.model_dump_json(),
-                            volume_name=volume.name,
                         )
                     )
                     break
@@ -2121,11 +2133,13 @@ async def _apply_volume_attachment_result(
 ) -> None:
     job_runtime_data = get_or_error(get_job_runtime_data(job_model))
     job_runtime_data.volume_names = [
-        attachment.volume_name for attachment in volume_attachment_result.attachments
+        attachment.volume_model.name for attachment in volume_attachment_result.attachments
     ]
     job_model.job_runtime_data = job_runtime_data.model_dump_json()
 
-    volume_ids = [attachment.volume_id for attachment in volume_attachment_result.attachments]
+    volume_ids = [
+        attachment.volume_model.id for attachment in volume_attachment_result.attachments
+    ]
     if volume_ids:
         now = get_current_datetime()
         await session.execute(
@@ -2136,10 +2150,20 @@ async def _apply_volume_attachment_result(
         for attachment in volume_attachment_result.attachments:
             session.add(
                 VolumeAttachmentModel(
-                    volume_id=attachment.volume_id,
+                    volume_id=attachment.volume_model.id,
                     instance=instance_model,
                     attachment_data=attachment.attachment_data,
                 )
+            )
+            events.emit(
+                session,
+                "Volume attached to instance",
+                actor=events.SystemActor(),
+                targets=[
+                    events.Target.from_model(attachment.volume_model),
+                    events.Target.from_model(instance_model),
+                    events.Target.from_model(job_model),
+                ],
             )
 
     if volume_attachment_result.termination_message is None:
@@ -2269,7 +2293,7 @@ def _hint_pipelines_fetch(
     if not isinstance(result, _DeferSubmittedJobResult):
         return
 
-    if result.hint_fleet_pipeline:
+    if result.wake_fleet_id is not None:
         pipeline_hinter.hint_fetch(FleetModel.__name__)
 
 
@@ -2786,9 +2810,12 @@ def _get_offer_mount_point_volume(
 async def _defer_submitted_job(
     session: AsyncSession,
     job_model: JobModel,
-    log_message: str,
+    result: _DeferSubmittedJobResult,
 ) -> None:
-    logger.debug("%s: %s", fmt(job_model), log_message)
+    logger.debug("%s: %s", fmt(job_model), result.log_message)
+    if result.wake_fleet_id is not None:
+        # Cross-pipeline write is ok: worst case the fleet is processed one extra time.
+        await skip_fleet_min_processing_interval(session, result.wake_fleet_id)
     await _mark_job_processed(session=session, job_model=job_model)
 
 

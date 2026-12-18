@@ -18,11 +18,19 @@ RUN if [ $(uname -m) = "aarch64" ]; then ARCH="arm64"; else ARCH="x86_64"; fi &&
     curl https://github.com/benbjohnson/litestream/releases/download/v0.5.9/litestream-0.5.9-linux-$ARCH.deb -O -L && \
     dpkg -i litestream-0.5.9-linux-$ARCH.deb
 
-ADD https://astral.sh/uv/install.sh /uv-installer.sh
-RUN sh /uv-installer.sh && rm /uv-installer.sh
-ENV PATH="/root/.local/bin/:$PATH"
+COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /usr/local/bin/
 
+# Install dstack outside /root so that the image can also run as a non-root user.
+ENV UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin
 RUN uv tool install "dstack[all]==$VERSION"
+
+# Non-root user for `docker run --user 1000:1000` or `runAsUser: 1000`.
+# The server needs a passwd entry for its user, e.g. for `ssh`.
+# ~/.dstack is created upfront so that a volume mounted at ~/.dstack/server
+# does not make Docker create ~/.dstack owned by root.
+RUN useradd --create-home --uid 1000 dstack \
+    && mkdir -p /home/dstack/.dstack/server \
+    && chown -R dstack:dstack /home/dstack/.dstack
 
 COPY entrypoint.sh entrypoint.sh
 RUN chmod 777 entrypoint.sh

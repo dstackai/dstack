@@ -61,3 +61,18 @@ $ dstack export delete --help
 ```
 
 </div>
+
+## dstack export policy set
+
+The `dstack export policy set` command sets the prices and quotas of an exported model.
+
+##### Usage
+
+<div class="termy">
+
+```shell
+$ dstack export policy set --help
+#GENERATE#
+```
+
+</div>

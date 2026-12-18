@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 
 from dstack._internal.core.backends.base.configurator import (
     BackendRecord,
@@ -70,6 +71,7 @@ class VultrConfigurator(
         )
 
     def _validate_vultr_api_key(self, api_key: str):
-        client = api_client.VultrApiClient(api_key=api_key)
-        if not client.validate_api_key():
+        with closing(api_client.VultrApiClient(api_key=api_key)) as client:
+            is_valid = client.validate_api_key()
+        if not is_valid:
             raise_invalid_credentials_error(fields=[["creds", "api_key"]])

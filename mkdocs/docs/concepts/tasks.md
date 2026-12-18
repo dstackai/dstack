@@ -22,7 +22,8 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 ```yaml
 type: task
 # The name is optional, if not specified, generated randomly
-name: trl-sft    
+name: trl-sft
+fleets: [my-fleet]
 
 python: 3.12
 
@@ -47,6 +48,9 @@ resources:
 ```
 
 </div>
+
+> Explicitly specify the fleets to consider for the run, either with `fleets` in the configuration
+> or `--fleet` in `dstack apply` (see [Fleets](#fleets)).
 
 To run a task, pass the configuration to [`dstack apply`](../reference/cli/dstack/apply.md):
 
@@ -907,8 +911,8 @@ If vendor is omitted, `dstack` infers it from the model or defaults to `nvidia`.
     If you are using parallel communicating processes (e.g., dataloaders in PyTorch), you may need to configure 
     `shm_size`, e.g. set it to `24GB`.
 
-> If you’re unsure which offers (hardware configurations) are available from the configured backends, use the
-> [`dstack offer`](../reference/cli/dstack/offer.md#list-gpu-offers) command to list them.
+> To inspect offers (hardware configurations) available through the fleets you are considering for the run,
+> use [`dstack offer`](../reference/cli/dstack/offer.md#fleet-offers) with `--fleet NAME` (repeatable).
 
 
 ### Spot policy

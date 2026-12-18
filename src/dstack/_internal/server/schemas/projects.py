@@ -64,6 +64,15 @@ class UpdateProjectRequest(CoreModel):
     is_public: Optional[bool] = None
     templates_repo: Optional[str] = None
     reset_templates_repo: bool = False
+    owner: Annotated[
+        Optional[str],
+        Field(
+            description=(
+                "The username of the new project owner. Must be a project admin."
+                " Only global admins can change the owner."
+            )
+        ),
+    ] = None
 
 
 class DeleteProjectsRequest(CoreModel):

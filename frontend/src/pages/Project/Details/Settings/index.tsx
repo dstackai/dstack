@@ -8,6 +8,7 @@ import { ExpandableSection, Tabs } from '@cloudscape-design/components';
 import { FetchBaseQueryError } from '@reduxjs/toolkit/query';
 
 import {
+    Alert,
     Box,
     Button,
     ButtonWithConfirmation,
@@ -28,9 +29,8 @@ import {
 } from 'components';
 import { HotspotIds } from 'layouts/AppLayout/TutorialPanel/constants';
 
-import { useBreadcrumbs, useHelpPanel, useNotifications } from 'hooks';
+import { useBreadcrumbs, useHelpPanel, useNotFoundPage, useNotifications, usePermissionGuard } from 'hooks';
 import { useCheckingForFleetsInProjects } from 'hooks/useCheckingForFleetsInProjectsOfMember';
-import { riseRouterException } from 'libs';
 import { copyToClipboard } from 'libs';
 import { ROUTES } from 'routes';
 import { presetApi } from 'services/preset';
@@ -43,6 +43,7 @@ import {
 import { useGetRunsQuery } from 'services/run';
 import { templateApi } from 'services/templates';
 import { useGetUserDataQuery } from 'services/user';
+import { GlobalUserRole } from 'types';
 
 import { useCheckAvailableProjectPermission } from 'pages/Project/hooks/useCheckAvailableProjectPermission';
 import { useConfigProjectCliCommand } from 'pages/Project/hooks/useConfigProjectCliComand';
@@ -105,11 +106,7 @@ export const ProjectSettings: React.FC = () => {
         setIsExpandedCliSection(!runsData || runsData.length === 0);
     }, [runsData]);
 
-    useEffect(() => {
-        if (error && 'status' in error && error.status === 404) {
-            riseRouterException();
-        }
-    }, [error]);
+    useNotFoundPage(error);
 
     const currentUserRole = data ? getProjectRoleByUserName(data, currentUser?.username ?? '') : null;
     const isProjectMember = currentUserRole !== null;
@@ -118,6 +115,12 @@ export const ProjectSettings: React.FC = () => {
         label: data?.owner.username,
         value: data?.owner.username,
     };
+    const ownerOptions = (data?.members ?? [])
+        .filter((member) => member.project_role === 'admin')
+        .map((member) => ({ label: member.user.username, value: member.user.username }));
+    const [isGlobalAdmin] = usePermissionGuard({ allowedGlobalRoles: [GlobalUserRole.ADMIN] });
+    const [newOwner, setNewOwner] = useState<string | null>(null);
+    const [changeOwnerError, setChangeOwnerError] = useState<string | null>(null);
 
     const visibilityOptions = [
         { label: t('projects.edit.visibility.private'), value: 'private' },
@@ -133,6 +136,8 @@ export const ProjectSettings: React.FC = () => {
     const changeTemplatesRepoInputWrapperRef = React.useRef<HTMLDivElement | null>(null);
     const dangerZoneRef = React.useRef<HTMLDivElement | null>(null);
     const backendsRef = React.useRef<HTMLDivElement | null>(null);
+    const gatewaysRef = React.useRef<HTMLDivElement | null>(null);
+    const secretsRef = React.useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
         setTemplatesRepoValue(data?.templates_repo ?? '');
@@ -161,14 +166,21 @@ export const ProjectSettings: React.FC = () => {
     const isLoadingPage = isLoading || !data || isLoadingGateways;
 
     useEffect(() => {
-        if (location.hash === '#danger-zone' || location.hash === '#backends') {
-            const timer = setTimeout(() => {
-                // Not smooth: sections that finish rendering meanwhile cancel a smooth scroll.
-                const sectionRef = location.hash === '#backends' ? backendsRef : dangerZoneRef;
-                sectionRef.current?.scrollIntoView({ block: 'start' });
-            }, 0);
-            return () => clearTimeout(timer);
+        const sectionRefs: Record<string, React.RefObject<HTMLDivElement | null>> = {
+            '#backends': backendsRef,
+            '#gateways': gatewaysRef,
+            '#secrets': secretsRef,
+            '#danger-zone': dangerZoneRef,
+        };
+        const sectionRef = sectionRefs[location.hash];
+        if (!sectionRef || isLoadingPage) {
+            return;
         }
+        const timer = setTimeout(() => {
+            // Not smooth: sections that finish rendering meanwhile cancel a smooth scroll.
+            sectionRef.current?.scrollIntoView({ block: 'start' });
+        }, 0);
+        return () => clearTimeout(timer);
     }, [location.hash, isLoadingPage]);
 
     useBreadcrumbs([
@@ -246,6 +258,23 @@ export const ProjectSettings: React.FC = () => {
             });
         } catch (error: unknown) {
             pushNotification({ type: 'error', content: getApiErrorMessage(error) });
+        }
+    };
+
+    const closeChangeOwnerDialog = () => {
+        setNewOwner(null);
+        setChangeOwnerError(null);
+    };
+
+    const confirmChangeOwner = async () => {
+        if (!newOwner || isUpdatingProject) return;
+
+        try {
+            await updateProject({ project_name: paramProjectName, owner: newOwner }).unwrap();
+            closeChangeOwnerDialog();
+            pushNotification({ type: 'success', content: t('projects.edit.update_owner_success') });
+        } catch (error: unknown) {
+            setChangeOwnerError(getApiErrorMessage(error));
         }
     };
 
@@ -491,7 +520,9 @@ export const ProjectSettings: React.FC = () => {
                         />
                     </div>
 
-                    <GatewaysTable gateways={gatewaysData} projectName={paramProjectName} />
+                    <div id="gateways" ref={gatewaysRef}>
+                        <GatewaysTable gateways={gatewaysData} projectName={paramProjectName} />
+                    </div>
 
                     <ProjectMembers
                         onChange={debouncedMembersHandler}
@@ -501,7 +532,9 @@ export const ProjectSettings: React.FC = () => {
                         project={data}
                     />
 
-                    <ProjectSecrets project={data} />
+                    <div id="secrets" ref={secretsRef}>
+                        <ProjectSecrets project={data} />
+                    </div>
 
                     <div id="danger-zone" ref={dangerZoneRef}>
                         <Container header={<Header variant="h2">{t('common.danger_zone')}</Header>}>
@@ -565,9 +598,16 @@ export const ProjectSettings: React.FC = () => {
                                     <div>
                                         <div className={styles.dangerSectionField}>
                                             <SelectCSD
-                                                disabled
-                                                options={[currentOwner]}
+                                                disabled={!isGlobalAdmin || isUpdatingProject}
+                                                options={ownerOptions}
                                                 selectedOption={currentOwner}
+                                                onChange={({ detail }) => {
+                                                    const username = detail.selectedOption.value;
+                                                    if (username && username !== data.owner.username) {
+                                                        setChangeOwnerError(null);
+                                                        setNewOwner(username);
+                                                    }
+                                                }}
                                                 expandToViewport={true}
                                                 filteringType="auto"
                                             />
@@ -647,6 +687,20 @@ export const ProjectSettings: React.FC = () => {
                             />
                         </div>
                     </FormField>
+                }
+            />
+
+            <ConfirmationDialog
+                visible={newOwner !== null}
+                onDiscard={closeChangeOwnerDialog}
+                onConfirm={confirmChangeOwner}
+                title={t('projects.edit.update_owner_confirm_title')}
+                confirmButtonLabel={t('projects.edit.change_visibility')}
+                content={
+                    <SpaceBetween size="s">
+                        <Box variant="p">{t('projects.edit.update_owner_confirm_message', { username: newOwner })}</Box>
+                        {changeOwnerError && <Alert type="error">{changeOwnerError}</Alert>}
+                    </SpaceBetween>
                 }
             />
 

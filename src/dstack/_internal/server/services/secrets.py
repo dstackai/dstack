@@ -21,8 +21,9 @@ from dstack._internal.server.models import DecryptedString, ProjectModel, Secret
 from dstack._internal.server.services import events
 from dstack._internal.server.services.locking import get_locker
 from dstack._internal.server.services.projects import get_member, get_member_permissions
+from dstack._internal.utils.common import get_current_datetime
 
-_SECRET_NAME_REGEX = "^[A-Za-z0-9-_]{1,200}$"
+_SECRET_NAME_REGEX = "^[A-Za-z_][A-Za-z0-9_]{0,199}$"
 _SECRET_VALUE_MAX_LENGTH = 5000
 
 
@@ -229,6 +230,7 @@ async def update_secret(
         secret_model = secret_models[0]
         if secret_model.value.get_plaintext_or_error() != value:
             secret_model.value = DecryptedString(plaintext=value)
+            secret_model.updated_at = get_current_datetime()
             events.emit(
                 session,
                 "Secret updated",
@@ -246,7 +248,7 @@ def _validate_secret(name: str, value: str):
 
 def _validate_secret_name(name: str):
     if re.match(_SECRET_NAME_REGEX, name) is None:
-        raise ServerClientError(f"Secret name should match regex '{_SECRET_NAME_REGEX}")
+        raise ServerClientError(f"Secret name should match regex '{_SECRET_NAME_REGEX}'")
 
 
 def _validate_secret_value(value: str):

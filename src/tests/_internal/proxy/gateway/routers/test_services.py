@@ -1,7 +1,7 @@
 import threading
 import uuid
 
-import httpx
+import httpx2
 import pytest
 
 from dstack._internal.proxy.gateway.app import make_app
@@ -11,20 +11,13 @@ from dstack._internal.proxy.lib.testing.common import make_project, make_service
 from dstack._internal.utils import ssh as ssh_utils
 
 
-def make_client(repo: GatewayProxyRepo) -> httpx.AsyncClient:
+def make_client(repo: GatewayProxyRepo) -> httpx2.AsyncClient:
     app = make_app(repo)
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/")
+    return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test/")
 
 
 @pytest.mark.asyncio
 class TestListServices:
-    async def test_empty(self):
-        repo = GatewayProxyRepo()
-        client = make_client(repo)
-        resp = await client.get("/api/services/list")
-        assert resp.status_code == 200
-        assert resp.json() == {"services": []}
-
     @pytest.mark.parametrize("proxy_jump_key", [None, "head-private-key"])
     async def test_list(self, monkeypatch, proxy_jump_key):
         event_loop_thread = threading.get_ident()

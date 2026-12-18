@@ -4,15 +4,11 @@ from collections.abc import Container, Iterable
 from datetime import datetime
 from typing import Dict, List, Literal, Optional, Sequence, Union
 
-import gpuhunt
 from sqlalchemy import and_, exists, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager, joinedload, load_only
 
-from dstack._internal.core.backends.base.offers import (
-    offer_to_catalog_item,
-    requirements_to_query_filter,
-)
+from dstack._internal.core.backends.base.offers import OfferMatcher
 from dstack._internal.core.backends.features import BACKENDS_WITH_MULTINODE_SUPPORT
 from dstack._internal.core.errors import ResourceNotExistsError
 from dstack._internal.core.models.backends.base import BackendType
@@ -24,7 +20,6 @@ from dstack._internal.core.models.instances import (
     Instance,
     InstanceAvailability,
     InstanceConfiguration,
-    InstanceOffer,
     InstanceOfferWithAvailability,
     InstanceStatus,
     InstanceTerminationReason,
@@ -251,7 +246,7 @@ def instance_model_to_instance(instance_model: InstanceModel) -> Instance:
         busy_blocks=instance_model.busy_blocks,
     )
 
-    offer = get_instance_offer(instance_model)
+    offer = get_instance_effective_offer(instance_model)
     if offer is not None:
         instance.backend = offer.backend
         instance.region = offer.region
@@ -316,11 +311,39 @@ def get_instance_provisioning_data(instance_model: InstanceModel) -> Optional[Jo
 
 
 def get_instance_offer(instance_model: InstanceModel) -> Optional[InstanceOfferWithAvailability]:
+    """
+    Returns the offer the instance was provisioned from. Use `get_instance_effective_offer()`
+    unless the offer itself matters, e.g., to check if the instance would be provisioned again.
+    """
     if instance_model.offer is None:
         return None
     return validate_json_extra_ignore(
         InstanceOfferWithAvailability, get_or_error(instance_model.offer)
     )
+
+
+def get_instance_effective_offer(
+    instance_model: InstanceModel,
+) -> Optional[InstanceOfferWithAvailability]:
+    """
+    Returns the offer the instance was provisioned from, updated with the instance's provisioning
+    data. The backend may provision something other than the offer, e.g., Kubernetes may run
+    the pod on another node, and Runpod may give the pod more vCPUs and memory.
+    """
+    offer = get_instance_offer(instance_model)
+    if offer is None:
+        return None
+    jpd = get_instance_provisioning_data(instance_model)
+    if jpd is None:
+        return offer
+    # `backend` is kept: for instances provisioned via the `dstack` backend, `jpd.backend` is
+    # `dstack`, while the offer has the base backend.
+    offer.instance = jpd.instance_type
+    offer.region = jpd.region
+    offer.price = jpd.price
+    if jpd.availability_zone is not None:
+        offer.availability_zones = [jpd.availability_zone]
+    return offer
 
 
 def get_instance_configuration(instance_model: InstanceModel) -> InstanceConfiguration:
@@ -567,9 +590,14 @@ def instance_matches_constraints(
     regions: Optional[List[str]] = None,
     instance_types: Optional[List[str]] = None,
     zones: Optional[List[str]] = None,
-    requirements: Optional[Requirements] = None,
+    offer_matcher: Optional[OfferMatcher] = None,
 ) -> bool:
-    """Check if an instance matches the given provisioning constraints."""
+    """
+    Checks if the instance matches the given constraints as provisioned: the constraints are
+    checked against the instance's provisioning data, and `offer_matcher` is matched against
+    the effective offer (see `get_instance_effective_offer()`). To check the offer the instance
+    was provisioned from, match it with `get_instance_offer()` instead of passing `offer_matcher`.
+    """
     jpd = get_instance_provisioning_data(instance)
     if jpd is not None:
         if backend_types is not None and jpd.get_base_backend() not in backend_types:
@@ -587,12 +615,11 @@ def instance_matches_constraints(
         ):
             return False
 
-    if requirements is not None:
-        if instance.offer is None:
+    if offer_matcher is not None:
+        offer = get_instance_effective_offer(instance)
+        if offer is None:
             return False
-        offer = validate_json_extra_ignore(InstanceOffer, instance.offer)
-        catalog_item = offer_to_catalog_item(offer)
-        if not gpuhunt.matches(catalog_item, q=requirements_to_query_filter(requirements)):
+        if not offer_matcher.matches(offer):
             return False
 
     return True
@@ -650,6 +677,7 @@ def filter_instances(
         regions = [r for r in regions if r == master_job_provisioning_data.region]
 
     instance_types = profile.instance_types
+    offer_matcher = OfferMatcher(requirements) if requirements is not None else None
 
     filtered_instances: List[InstanceModel] = []
     for instance in instances:
@@ -670,7 +698,7 @@ def filter_instances(
             regions=regions,
             instance_types=instance_types,
             zones=zones,
-            requirements=requirements,
+            offer_matcher=offer_matcher,
         ):
             continue
         if volumes_locations is not None:
@@ -703,7 +731,7 @@ def get_shared_instances_with_offers(
     volumes: Optional[List[List[Volume]]] = None,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     instances_with_offers: list[tuple[InstanceModel, InstanceOfferWithAvailability]] = []
-    query_filter = requirements_to_query_filter(requirements)
+    offer_matcher = OfferMatcher(requirements)
     filtered_instances = filter_instances(
         instances=instances,
         profile=profile,
@@ -716,7 +744,7 @@ def get_shared_instances_with_offers(
             continue
         if multinode and instance.busy_blocks > 0:
             continue
-        offer = get_instance_offer(instance)
+        offer = get_instance_effective_offer(instance)
         if offer is None:
             continue
         total_blocks = common_utils.get_or_error(instance.total_blocks)
@@ -724,8 +752,7 @@ def get_shared_instances_with_offers(
         min_blocks = total_blocks if multinode else 1
         for blocks in range(min_blocks, total_blocks + 1):
             shared_offer = generate_shared_offer(offer, blocks, total_blocks)
-            catalog_item = offer_to_catalog_item(shared_offer)
-            if gpuhunt.matches(catalog_item, query_filter):
+            if offer_matcher.matches(shared_offer):
                 if blocks <= idle_blocks:
                     shared_offer.availability = InstanceAvailability.IDLE
                 else:

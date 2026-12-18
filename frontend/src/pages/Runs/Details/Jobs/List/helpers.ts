@@ -87,6 +87,14 @@ export const getJobStatusMessage = (job: IJob): string | null => {
     }
 };
 
+export const getJobImagePullProgress = (job: IJob): IImagePullProgress | null => {
+    const latest_submission = job.job_submissions?.[job.job_submissions.length - 1];
+    if (latest_submission?.status !== 'pulling') {
+        return null;
+    }
+    return latest_submission.image_pull_progress ?? null;
+};
+
 export const getJobError = (job: IJob): string | null => {
     return job.job_submissions?.[job.job_submissions.length - 1]?.error ?? null;
 };

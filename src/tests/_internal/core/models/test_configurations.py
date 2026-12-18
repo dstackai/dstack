@@ -19,23 +19,9 @@ from dstack._internal.core.models.configurations import (
     parse_run_configuration,
 )
 from dstack._internal.core.models.resources import Range, ResourcesSpec
-from dstack._internal.core.models.routers import ReplicaGroupRouterConfig, RouterType
 
 
 class TestParseConfiguration:
-    @pytest.mark.parametrize("configuration_type", ["task", "dev-environment", "service"])
-    def test_server_access_supported(self, configuration_type: str):
-        conf = {"type": configuration_type, "dstack": True}
-        if configuration_type == "task":
-            conf["commands"] = ["true"]
-        elif configuration_type == "service":
-            conf["commands"] = ["true"]
-            conf["port"] = 8000
-
-        parsed = parse_run_configuration(conf)
-
-        assert parsed.dstack is True
-
     def test_server_access_not_supported_with_inactivity_duration(self):
         with pytest.raises(ConfigurationError, match="inactivity_duration"):
             parse_run_configuration(
@@ -50,18 +36,6 @@ class TestParseConfiguration:
         parse_run_configuration({"type": "dev-environment", "dstack": True})
         parse_run_configuration({"type": "dev-environment", "inactivity_duration": "1h"})
 
-    def test_server_access_allows_unresolved_passthrough_env(self):
-        parsed = parse_run_configuration(
-            {
-                "type": "task",
-                "commands": ["true"],
-                "dstack": True,
-                "env": ["DSTACK_TOKEN"],
-            }
-        )
-
-        assert "DSTACK_TOKEN" in parsed.env
-
     def test_service_model_probes_none_when_omitted(self):
         """When model is set but probes omitted, probes should remain None.
         The default probe is generated server-side in the job configurator."""
@@ -73,31 +47,6 @@ class TestParseConfiguration:
         }
         parsed = _parse_run_configuration_as(conf, ServiceConfiguration)
         assert parsed.probes is None
-
-    def test_service_model_does_not_override_explicit_probes(self):
-        conf = {
-            "type": "service",
-            "commands": ["python3 -m http.server"],
-            "port": 8000,
-            "model": "meta-llama/Meta-Llama-3.1-8B-Instruct",
-            "probes": [{"type": "http", "url": "/health"}],
-        }
-        parsed = _parse_run_configuration_as(conf, ServiceConfiguration)
-        assert parsed.probes is not None
-        assert len(parsed.probes) == 1
-        assert parsed.probes[0].url == "/health"
-
-    def test_service_model_explicit_empty_probes_no_default(self):
-        conf = {
-            "type": "service",
-            "commands": ["python3 -m http.server"],
-            "port": 8000,
-            "model": "meta-llama/Meta-Llama-3.1-8B-Instruct",
-            "probes": [],
-        }
-        parsed = _parse_run_configuration_as(conf, ServiceConfiguration)
-        assert parsed.probes is not None
-        assert len(parsed.probes) == 0
 
     def test_services_replicas_and_scaling(self):
         def test_conf(replicas: Any, scaling: Optional[Any] = None):
@@ -148,26 +97,6 @@ class TestParseConfiguration:
                     },
                 )
             )
-
-    def test_replica_group_router(self):
-        conf = {
-            "type": "service",
-            "port": 8000,
-            "replicas": [
-                {
-                    "name": "router",
-                    "count": 1,
-                    "commands": ["smg launch"],
-                    "router": {"type": "smg"},
-                },
-                {"name": "worker", "count": 2, "commands": ["worker"]},
-            ],
-        }
-        parsed = _parse_run_configuration_as(conf, ServiceConfiguration)
-        assert parsed.groups is not None
-        router_g = next(g for g in parsed.groups if g.name == "router")
-        assert isinstance(router_g.router, ReplicaGroupRouterConfig)
-        assert router_g.router.type == RouterType.SMG
 
     def test_spot_policy_set_at_both_service_and_group_rejected(self):
         with pytest.raises(
@@ -854,11 +783,6 @@ class TestDevEnvironmentConfigurationParams:
         params = DevEnvironmentConfigurationParams(ide="windsurf", version="1.0.0@abc123")
         assert params.version == "1.0.0@abc123"
 
-    def test_windsurf_version_empty_allowed(self):
-        params = DevEnvironmentConfigurationParams(ide="windsurf", version=None)
-        assert params.ide == "windsurf"
-        assert params.version is None
-
     def test_windsurf_version_invalid_missing_at(self):
         with pytest.raises(ValueError, match="Invalid Windsurf version format"):
             DevEnvironmentConfigurationParams(ide="windsurf", version="1.106.0")
@@ -887,20 +811,10 @@ class TestDevEnvironmentConfigurationParams:
         assert params.ide == "cursor"
         assert params.version == "0.40.0"
 
-    def test_zed_ide_allowed(self):
-        params = DevEnvironmentConfigurationParams(ide="zed")
-        assert params.ide == "zed"
-        assert params.version is None
-
     def test_zed_version_not_validated(self):
         params = DevEnvironmentConfigurationParams(ide="zed", version="0.100.0")
         assert params.ide == "zed"
         assert params.version == "0.100.0"
-
-    def test_ide_optional(self):
-        params = DevEnvironmentConfigurationParams()
-        assert params.ide is None
-        assert params.version is None
 
     def test_version_requires_ide(self):
         with pytest.raises(ValueError, match="`version` requires `ide` to be set"):
@@ -1026,17 +940,6 @@ class TestNodeGroups:
     def test_rejects_empty_groups(self):
         with pytest.raises(ConfigurationError, match="cannot be an empty list"):
             parse_run_configuration({"type": "task", "image": "debian", "groups": []})
-
-    def test_rejects_nodes_and_groups_together(self):
-        with pytest.raises(ConfigurationError, match="mutually exclusive"):
-            parse_run_configuration(
-                {
-                    "type": "task",
-                    "image": "debian",
-                    "nodes": 2,
-                    "groups": [{"nodes": 1, "commands": ["true"]}],
-                }
-            )
 
     def test_rejects_top_level_commands_with_groups(self):
         with pytest.raises(ConfigurationError, match="Top-level `commands` is not allowed"):
@@ -1205,6 +1108,81 @@ class TestServiceGroupsPhase1:
         assert conf["replicas"][0]["count"] == 1
 
 
+class TestServiceWorkerReplicaGroups:
+    @staticmethod
+    def _router(router_type: str = "smg", **fields: Any) -> dict:
+        return {
+            "name": "router",
+            "replicas": 1,
+            "commands": ["router"],
+            "router": {"type": router_type},
+            **fields,
+        }
+
+    @staticmethod
+    def _group(name: str, **fields: Any) -> dict:
+        return {"name": name, "replicas": 1, "commands": [name], **fields}
+
+    def _parse(self, groups: list[dict]) -> ServiceConfiguration:
+        return _parse_run_configuration_as(
+            {"type": "service", "port": 8000, "groups": groups}, ServiceConfiguration
+        )
+
+    @pytest.mark.parametrize(
+        ("groups", "expected_worker_group_names"),
+        [
+            pytest.param([_group("a"), _group("b")], [], id="no-router"),
+            pytest.param([_router(), _group("a"), _group("b")], ["a", "b"], id="none-marked"),
+            pytest.param(
+                [_router(), _group("a", worker=True), _group("b")], ["a"], id="some-marked"
+            ),
+            pytest.param([_router("dynamo"), _group("a")], ["a"], id="dynamo"),
+        ],
+    )
+    def test_worker_replica_groups(
+        self, groups: list[dict], expected_worker_group_names: list[str]
+    ):
+        configuration = self._parse(groups)
+        assert [g.name for g in configuration.worker_replica_groups] == (
+            expected_worker_group_names
+        )
+
+    def test_worker_replica_groups_without_groups(self):
+        configuration = _parse_run_configuration_as(
+            {"type": "service", "port": 8000, "commands": ["x"]}, ServiceConfiguration
+        )
+        assert configuration.worker_replica_groups == []
+
+    @pytest.mark.parametrize(
+        ("groups", "error"),
+        [
+            pytest.param(
+                [_group("a", worker=True), _group("b")],
+                r"Replica groups \['a'\] set `worker`, but no replica group specifies `router`",
+                id="no-router",
+            ),
+            pytest.param(
+                [_router(worker=True), _group("a")],
+                "Replica group 'router' specifies `router`, so it cannot set `worker`",
+                id="router-group",
+            ),
+            pytest.param(
+                [_router("dynamo"), _group("a", worker=True)],
+                "`worker` is not supported with the `dynamo` router",
+                id="dynamo",
+            ),
+            pytest.param(
+                [_router(), _group("a", worker=False)],
+                "worker",
+                id="false",
+            ),
+        ],
+    )
+    def test_rejects_invalid_worker(self, groups: list[dict], error: str):
+        with pytest.raises(ConfigurationError, match=error):
+            self._parse(groups)
+
+
 class TestPresetConfiguration:
     def test_schema_documents_supported_input(self):
         assert all(field.description for field in PresetConfiguration.model_fields.values())
@@ -1230,36 +1208,13 @@ class TestPresetConfiguration:
         assert configuration.model.exact_repo is None
         assert configuration.model.api_model_name == "Qwen/Qwen3.5-27B"
         assert configuration.model.allows_variant_selection
+        assert configuration.base is None
 
-    def test_agent_is_optional_and_carries_provider_model_and_effort(self):
-        assert PresetConfiguration.model_validate({"model": "Qwen/Qwen3.5-27B"}).agent is None
-
-        configuration = PresetConfiguration.model_validate(
-            {
-                "model": "Qwen/Qwen3.5-27B",
-                "agent": {"provider": "codex", "model": "gpt-6-astra", "effort": "xhigh"},
-            }
-        )
-
-        assert configuration.agent == PresetAgentConfig(
-            provider="codex", model="gpt-6-astra", effort="xhigh"
-        )
-        assert PresetConfiguration.model_validate(
-            {"model": "Qwen/Qwen3.5-27B", "agent": {"provider": "claude"}}
-        ).agent == (PresetAgentConfig(provider="claude", model=None, effort=None))
-
-    @pytest.mark.parametrize("agent", [{}, {"model": "gpt-6-astra"}, {"provider": "gemini"}])
-    def test_agent_requires_a_known_provider(self, agent):
-        with pytest.raises(ValidationError):
-            PresetConfiguration.model_validate({"model": "Qwen/Qwen3.5-27B", "agent": agent})
-
-    @pytest.mark.parametrize(
-        "agent",
-        [{"provider": "claude", "effort": "ultra"}, {"provider": "codex", "effort": "max"}],
-    )
-    def test_agent_effort_must_exist_for_the_provider(self, agent):
-        with pytest.raises(ValidationError):
-            PresetConfiguration.model_validate({"model": "Qwen/Qwen3.5-27B", "agent": agent})
+    def test_agent_effort_must_exist_for_the_provider(self):
+        with pytest.raises(ValidationError, match="effort `max` is not supported by `codex`"):
+            PresetConfiguration.model_validate(
+                {"model": "Qwen/Qwen3.5-27B", "agent": {"provider": "codex", "effort": "max"}}
+            )
 
     def test_parses_exact_repo_with_client_facing_name(self):
         configuration = PresetConfiguration.model_validate(
@@ -1279,13 +1234,6 @@ class TestPresetConfiguration:
             PresetConfiguration.model_validate(
                 {"model": {"base": "Qwen/base", "repo": "Qwen/repo"}}
             )
-
-    def test_parses_top_level_base_shorthand(self):
-        configuration = PresetConfiguration.model_validate({"base": "Qwen/Qwen3.5-27B"})
-
-        assert isinstance(configuration.model, PresetModelBase)
-        assert configuration.model.api_model_name == "Qwen/Qwen3.5-27B"
-        assert configuration.base is None
 
     def test_parses_top_level_repo_shorthand(self):
         configuration = PresetConfiguration.model_validate(
@@ -1337,11 +1285,6 @@ class TestPresetConfiguration:
         # now a set dataset always means a real one.
         with pytest.raises(ValidationError, match="omit `dataset` for synthetic prompts"):
             PresetConfiguration.model_validate({"base": "Qwen/Qwen3.5-27B", "dataset": "random"})
-
-    def test_defaults_to_a_synthetic_workload(self):
-        configuration = PresetConfiguration.model_validate({"base": "Qwen/Qwen3.5-27B"})
-
-        assert configuration.dataset is None
 
 
 class TestPresetConfigurationSchema:

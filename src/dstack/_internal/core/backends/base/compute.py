@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Callable, ClassVar, Dict, List, Optional, Union
 
 import git
-import requests
 import yaml
 from cachetools import Cache, TTLCache, cachedmethod
 from gpuhunt import CPUArchitecture
@@ -23,8 +22,8 @@ from dstack._internal import settings
 from dstack._internal.core.backends.base.models import JobConfiguration
 from dstack._internal.core.backends.base.offers import (
     OfferDiskFitter,
+    OfferMatcher,
     OfferModifier,
-    filter_offers_by_requirements,
 )
 from dstack._internal.core.consts import (
     DSTACK_RUNNER_HTTP_PORT,
@@ -54,6 +53,7 @@ from dstack._internal.core.models.volumes import (
     VolumeProvisioningData,
 )
 from dstack._internal.core.services import is_valid_dstack_resource_name
+from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import PathLike
 
@@ -205,8 +205,9 @@ class Compute(ABC):
         is not complete, e.g. missing `hostname` or `ssh_port`.
         It can be used if getting complete provisioning data takes a long of time.
         It should not wait but return immediately.
-        If it raises `ProvisioningError`, there will be no further attempts to update the provisioning data,
-        and the run will be terminated.
+        Raise `NoCapacityError` for a confirmed capacity failure or `InstancePreemptedError`
+        for a confirmed preemption so the server can apply the job's retry policy.
+        Other terminal provisioning failures should raise `ProvisioningError`.
         """
         pass
 
@@ -296,7 +297,8 @@ class ComputeWithAllOffersCached(ABC):
         offers = self.__apply_modifiers(
             cached_offers, self.get_offers_modifiers(requirements, full_offers)
         )
-        offers = filter_offers_by_requirements(offers, requirements, ignore_disk=True)
+        matcher = OfferMatcher(requirements, check_disk=False)
+        offers = (o for o in offers if matcher.matches(o))
         offers = self.__fit_disk_size(offers, requirements)
         post_filter = self.get_offers_post_filter(requirements)
         if post_filter is not None:
@@ -372,7 +374,11 @@ class ComputeWithFilteredOffersCached(ABC):
         unallocated_resources: bool,
     ) -> List[InstanceOfferWithAvailability]:
         """
-        Returns backend offers with availability matching requirements.
+        Returns backend offers with availability for requirements.
+
+        The offers are matched against `requirements` with `OfferMatcher` afterwards, so this
+        method may use `requirements` only to narrow down or shape the offers, e.g. to query
+        the provider or to size offers.
 
         See `Compute.get_offers()` for the `full_offers` argument description.
         Set the class variable `full_offers_argument_has_effect` to `True` if the `full_offers`
@@ -387,7 +393,9 @@ class ComputeWithFilteredOffersCached(ABC):
     def get_offers(
         self, requirements: Requirements, full_offers: bool, unallocated_resources: bool
     ) -> Iterator[InstanceOfferWithAvailability]:
-        return iter(self._get_offers_cached(requirements, full_offers, unallocated_resources))
+        offers = self._get_offers_cached(requirements, full_offers, unallocated_resources)
+        matcher = OfferMatcher(requirements)
+        return (o for o in offers if matcher.matches(o))
 
     def _get_offers_cached_key(
         self, requirements: Requirements, full_offers: bool, unallocated_resources: bool
@@ -1374,17 +1382,17 @@ def get_latest_runner_build() -> Optional[str]:
     else:
         return None
 
-    resp = requests.get(
-        f"https://api.github.com/repos/{owner_repo}/actions/workflows/{workflow_id}/runs",
-        headers={
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-        params={
-            "status": "success",
-        },
-        timeout=10,
-    )
+    with HTTPClient(timeout=10, follow_redirects=True) as client:
+        resp = client.get(
+            f"https://api.github.com/repos/{owner_repo}/actions/workflows/{workflow_id}/runs",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            params={
+                "status": "success",
+            },
+        )
     resp.raise_for_status()
 
     head = repo.head.commit
@@ -1462,7 +1470,8 @@ def requires_nvidia_proprietary_kernel_modules(gpu_name: str) -> bool:
 
 
 def _fetch_version(url: str) -> Optional[str]:
-    r = requests.get(url, timeout=5)
+    with HTTPClient(timeout=5, follow_redirects=True) as client:
+        r = client.get(url)
     r.raise_for_status()
     version = r.text.strip()
     if not version:

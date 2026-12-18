@@ -9,7 +9,7 @@ export const volumeApi = createApi({
         prepareHeaders: fetchBaseQueryHeaders,
     }),
 
-    tagTypes: ['Volumes'],
+    tagTypes: ['Volume', 'Volumes'],
 
     endpoints: (builder) => ({
         getAllVolumes: builder.query<IVolume[], TVolumesListRequestParams>({
@@ -25,6 +25,18 @@ export const volumeApi = createApi({
                 result ? [...result.map(({ id }) => ({ type: 'Volumes' as const, id: id })), 'Volumes'] : ['Volumes'],
         }),
 
+        getVolumeDetails: builder.query<IVolume, { projectName: string; volumeId: string }>({
+            query: ({ projectName, volumeId }) => {
+                return {
+                    url: API.VOLUME.DETAILS(projectName),
+                    method: 'POST',
+                    body: { id: volumeId },
+                };
+            },
+
+            providesTags: (result) => (result ? [{ type: 'Volume' as const, id: result.id }] : []),
+        }),
+
         deleteVolumes: builder.mutation<void, { project_name: IProject['project_name']; names: IVolume['name'][] }>({
             query: ({ project_name, names }) => ({
                 url: API.PROJECTS.VOLUMES_DELETE(project_name),
@@ -34,9 +46,9 @@ export const volumeApi = createApi({
                 },
             }),
 
-            invalidatesTags: () => ['Volumes'],
+            invalidatesTags: () => ['Volume', 'Volumes'],
         }),
     }),
 });
 
-export const { useLazyGetAllVolumesQuery, useDeleteVolumesMutation } = volumeApi;
+export const { useLazyGetAllVolumesQuery, useGetVolumeDetailsQuery, useDeleteVolumesMutation } = volumeApi;

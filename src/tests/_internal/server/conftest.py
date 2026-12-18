@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import gpuhunt
-import httpx
+import httpx2
 import pytest
 
 from dstack._internal.server.main import app
@@ -21,8 +21,8 @@ from dstack._internal.server.testing.conf import (  # noqa: F401
 
 @pytest.fixture
 def client():
-    transport = httpx.ASGITransport(app=app)
-    return httpx.AsyncClient(transport=transport, base_url="http://test")
+    transport = httpx2.ASGITransport(app=app)
+    return httpx2.AsyncClient(transport=transport, base_url="http://test")
 
 
 @pytest.fixture

@@ -15,10 +15,7 @@ from dstack._internal.cli.utils.common import (
 )
 from dstack._internal.cli.utils.offers import print_offers_table
 from dstack._internal.core.models.configurations import DevEnvironmentConfiguration
-from dstack._internal.core.models.instances import (
-    InstanceOfferWithAvailability,
-    InstanceType,
-)
+from dstack._internal.core.models.instances import InstanceType
 from dstack._internal.core.models.profiles import (
     DEFAULT_RUN_TERMINATION_IDLE_TIME,
     CreationPolicy,
@@ -33,6 +30,8 @@ from dstack._internal.core.models.runs import (
     ProbeSpec,
     RunPlan,
     RunStatus,
+    get_job_blocks,
+    get_job_instance_type,
 )
 from dstack._internal.core.models.runs import (
     Run as CoreRun,
@@ -188,10 +187,17 @@ def _is_job_active(status: JobStatus) -> bool:
     )
 
 
+def _has_run_level_failure(run: CoreRun) -> bool:
+    """Whether the run failed for a reason that its latest job submission does not show."""
+    return run.status.is_finished() and run.termination_reason_message is not None
+
+
 def _format_run_status(run) -> str:
     status_text = (
         run.latest_job_submission.status_message
-        if run.status.is_finished() and run.latest_job_submission
+        if run.status.is_finished()
+        and run.latest_job_submission
+        and not _has_run_level_failure(run)
         else run.status_message
     )
     # Inline of _get_run_status_style
@@ -263,7 +269,6 @@ def _format_pull_progress(progress: ImagePullProgress) -> str:
         def f(x: int) -> str:
             return f"{x / 2**20:.0f}"
 
-    # NOTE: The format is documented in protips.md. Keep in sync.
     total_sign = "≥" if not progress.is_total_bytes_final else ""
     return f"{f(progress.extracted_bytes)}/{f(progress.downloaded_bytes)}/{total_sign}{f(progress.total_bytes)}{unit}"
 
@@ -341,12 +346,13 @@ def _format_price(price: float, is_spot: bool) -> str:
 
 def _format_instance_type(
     instance_type: InstanceType,
-    shared_offer: Optional[InstanceOfferWithAvailability],
+    job_blocks: tuple[int, int],
     reservation: Optional[str],
 ) -> str:
     instance_type_str = instance_type.name
-    if shared_offer is not None:
-        instance_type_str += f" ({shared_offer.blocks}/{shared_offer.total_blocks})"
+    blocks, total_blocks = job_blocks
+    if total_blocks > 1:
+        instance_type_str += f" ({blocks}/{total_blocks})"
     if reservation is not None:
         instance_type_str += f" ({reservation})"
     return instance_type_str
@@ -458,23 +464,8 @@ def get_runs_table(
                 last_shown_group_index = group_index
             jpd = latest_job_submission.job_provisioning_data
             if jpd is not None:
-                shared_offer: Optional[InstanceOfferWithAvailability] = None
-                instance_type = jpd.instance_type
-                price = jpd.price
                 jrd = latest_job_submission.job_runtime_data
-                if jrd is not None and jrd.offer is not None and jrd.offer.total_blocks > 1:
-                    # We only use offer data from jrd if the job is/was running on a shared
-                    # instance (the instance blocks feature). In that case, jpd contains the full
-                    # instance offer data, while jrd contains the shared offer (a fraction of
-                    # the full offer). Although jrd always contains the offer, we don't use it in
-                    # other cases, as, unlike jpd offer data, jrd offer is not updated after
-                    # Compute.update_provisioning_data() call, but some backends, namely
-                    # Kubernetes, may update offer data via that method.
-                    # As long as we don't have a backend which both supports the blocks feature
-                    # and may update offer data in update_provisioning_data(), this logic is fine.
-                    shared_offer = jrd.offer
-                    instance_type = shared_offer.instance
-                    price = shared_offer.price
+                instance_type = get_job_instance_type(jpd, jrd)
                 resources = instance_type.resources
                 job_row.update(
                     {
@@ -482,9 +473,9 @@ def get_runs_table(
                         "RESOURCES": resources.pretty_format(include_spot=False),
                         "GPU": resources.pretty_format(gpu_only=True, include_spot=False),
                         "INSTANCE TYPE": _format_instance_type(
-                            instance_type, shared_offer, jpd.reservation
+                            instance_type, get_job_blocks(jrd), jpd.reservation
                         ),
-                        "PRICE": _format_price(price, resources.spot),
+                        "PRICE": _format_price(jpd.price, resources.spot),
                     }
                 )
             if merge_job_rows:
@@ -496,7 +487,8 @@ def get_runs_table(
                 job_row["RESOURCES"] = _resources
                 job_row["GPU"] = _gpu
                 job_row["PRICE"] = _price
-                job_row["STATUS"] = _status
+                if not _has_run_level_failure(run):
+                    job_row["STATUS"] = _status
             add_row_from_dict(table, job_row, style="secondary" if len(run.jobs) != 1 else None)
 
     return table

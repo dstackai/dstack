@@ -1,5 +1,8 @@
+from datetime import datetime, timezone
+
 import pytest
-from httpx import AsyncClient
+import time_machine
+from httpx2 import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +18,7 @@ from dstack._internal.server.testing.common import (
     get_auth_headers,
     list_events,
 )
+from dstack._internal.utils.interpolator import VariablesInterpolator
 
 
 class TestListSecrets:
@@ -265,6 +269,26 @@ class TestCreateOrUpdateSecret:
         assert events[0].message == "Secret created"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite"], indirect=True)
+    @pytest.mark.parametrize("name", ["_token", "HF_TOKEN_2", "a" * 200])
+    async def test_accepts_referenceable_names(
+        self, test_db, session: AsyncSession, client: AsyncClient, name: str
+    ):
+        user = await create_user(session=session, global_role=GlobalRole.USER)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+        )
+        response = await client.post(
+            f"/api/project/{project.name}/secrets/create_or_update",
+            headers=get_auth_headers(user.token),
+            json={"name": name, "value": "123456"},
+        )
+        assert response.status_code == 200
+        interpolator = VariablesInterpolator({"secrets": {name: "123456"}})
+        assert interpolator.interpolate(f"${{{{ secrets.{name} }}}}") == "123456"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_updates_secret(self, test_db, session: AsyncSession, client: AsyncClient):
         user = await create_user(session=session, global_role=GlobalRole.USER)
@@ -272,17 +296,21 @@ class TestCreateOrUpdateSecret:
         await add_project_member(
             session=session, project=project, user=user, project_role=ProjectRole.ADMIN
         )
-        secret = await create_secret(
-            session=session, project=project, name="secret1", value="old_value"
-        )
-        response = await client.post(
-            f"/api/project/{project.name}/secrets/create_or_update",
-            headers=get_auth_headers(user.token),
-            json={"name": "secret1", "value": "new_value"},
-        )
+        with time_machine.travel(datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc), tick=False):
+            secret = await create_secret(
+                session=session, project=project, name="secret1", value="old_value"
+            )
+        with time_machine.travel(datetime(2023, 1, 3, 3, 4, tzinfo=timezone.utc), tick=False):
+            response = await client.post(
+                f"/api/project/{project.name}/secrets/create_or_update",
+                headers=get_auth_headers(user.token),
+                json={"name": "secret1", "value": "new_value"},
+            )
         assert response.status_code == 200
         await session.refresh(secret)
         assert secret.value.get_plaintext_or_error() == "new_value"
+        assert secret.created_at == datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc)
+        assert secret.updated_at == datetime(2023, 1, 3, 3, 4, tzinfo=timezone.utc)
         events = await list_events(session)
         assert len(events) == 1
         assert events[0].message == "Secret updated"
@@ -297,15 +325,21 @@ class TestCreateOrUpdateSecret:
         await add_project_member(
             session=session, project=project, user=user, project_role=ProjectRole.ADMIN
         )
-        await create_secret(session=session, project=project, name="secret1", value="value")
-        response = await client.post(
-            f"/api/project/{project.name}/secrets/create_or_update",
-            headers=get_auth_headers(user.token),
-            json={"name": "secret1", "value": "value"},
-        )
+        with time_machine.travel(datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc), tick=False):
+            secret = await create_secret(
+                session=session, project=project, name="secret1", value="value"
+            )
+        with time_machine.travel(datetime(2023, 1, 3, 3, 4, tzinfo=timezone.utc), tick=False):
+            response = await client.post(
+                f"/api/project/{project.name}/secrets/create_or_update",
+                headers=get_auth_headers(user.token),
+                json={"name": "secret1", "value": "value"},
+            )
         assert response.status_code == 200
         events = await list_events(session)
         assert len(events) == 0
+        await session.refresh(secret)
+        assert secret.updated_at == datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
@@ -315,6 +349,9 @@ class TestCreateOrUpdateSecret:
             ("too_long_secret_value", "a" * 5001),
             ("", "empty_name"),
             ("@7&.", "wierd_name_chars"),
+            ("hf-token", "dash_in_name"),
+            ("1token", "leading_digit"),
+            ("a" * 201, "too_long_name"),
         ],
     )
     async def test_rejects_bad_names_values(

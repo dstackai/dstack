@@ -81,7 +81,10 @@ _TYPE_SPECIFIC_CONF_UPDATABLE_FIELDS = {
 
 
 def validate_run_spec_and_set_defaults(
-    user: UserModel, run_spec: RunSpec, legacy_repo_dir: bool = False
+    user: UserModel,
+    run_spec: RunSpec,
+    legacy_repo_dir: bool = False,
+    require_fleets: bool = True,
 ):
     # This function may set defaults for null run_spec values,
     # although most defaults are resolved when building job_spec
@@ -100,6 +103,7 @@ def validate_run_spec_and_set_defaults(
         validate_dstack_resource_name(run_spec.run_name)
     _validate_retry_duration(run_spec)
     _validate_groups_ip_refs(run_spec)
+    validate_run_spec_fleets(run_spec, require_fleets=require_fleets)
     for mount_point in run_spec.configuration.volumes:
         if not is_valid_docker_volume_target(mount_point.path):
             raise ServerClientError(f"Invalid volume mount path: {mount_point.path}")
@@ -162,6 +166,28 @@ def validate_run_spec_and_set_defaults(
             raise ServerClientError("ssh_key_pub must be set if the user has no ssh_public_key")
     if run_spec.configuration.working_dir is None and legacy_repo_dir:
         run_spec.configuration.working_dir = LEGACY_REPO_DIR
+
+
+def validate_run_spec_fleets(run_spec: RunSpec, require_fleets: bool) -> None:
+    """
+    Enforces `settings.SERVER_RUN_FLEETS_LIMIT`, if set. Offer processing grows with
+    the number of candidate fleets, so the limit caps `fleets` and, if `require_fleets`,
+    requires the run to specify `fleets` or `instances` instead of considering all fleets.
+    """
+    limit = settings.SERVER_RUN_FLEETS_LIMIT
+    if limit is None:
+        return
+    profile = run_spec.merged_profile
+    if profile.fleets is None:
+        if require_fleets and profile.instances is None:
+            raise ServerClientError(
+                "Fleets must be specified: set `fleets` in the configuration or pass `--fleet`"
+            )
+        return
+    if len(profile.fleets) > limit:
+        raise ServerClientError(
+            f"Too many fleets specified ({len(profile.fleets)}). The maximum is {limit}"
+        )
 
 
 def set_run_spec_resources_defaults(run_spec: RunSpec) -> None:
@@ -469,6 +495,7 @@ def _check_can_update_configuration(
                 "Cannot update router replica groups in-place (adding/removing `router` or changing "
                 "which replica group is the router is not supported). Stop the run and apply again."
             )
+        _check_can_update_worker_replica_groups(current, new)
     updatable_fields = _CONF_UPDATABLE_FIELDS + _TYPE_SPECIFIC_CONF_UPDATABLE_FIELDS.get(
         new.type, []
     )
@@ -502,6 +529,29 @@ def _check_can_update_configuration(
                 f"Failed to update fields {changed_fields}. Can only update {updatable_fields}"
             )
     return diff
+
+
+def _check_can_update_worker_replica_groups(
+    current: ServiceConfiguration, new: ServiceConfiguration
+) -> None:
+    # Gates of running worker replicas and the router sync assume that a group's role
+    # doesn't change. Setting `worker` on any group changes the role of the others, so an
+    # update to one group could otherwise affect another group's running replicas.
+    current_worker_group_names = {g.name for g in current.worker_replica_groups}
+    new_worker_group_names = {g.name for g in new.worker_replica_groups}
+    new_group_names = {g.name for g in new.replica_groups}
+    changed_group_names = [
+        g.name
+        for g in current.replica_groups
+        if g.name in new_group_names
+        and (g.name in current_worker_group_names) != (g.name in new_worker_group_names)
+    ]
+    if changed_group_names:
+        raise ServerClientError(
+            f"Cannot change in-place whether replica groups {changed_group_names} are workers."
+            " If any replica group sets `worker`, the groups that don't are not workers."
+            " Stop the run and apply again."
+        )
 
 
 def _is_compatible_resources_update(current: ResourcesSpec, new: ResourcesSpec) -> bool:

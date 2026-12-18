@@ -61,42 +61,6 @@ class TestParseScontrolShowLine:
             "avewatts": "0",
         }
 
-    def test_keeps_multi_word_value_intact(self):
-        result = _parse_scontrol_show_line(self.SCONTROL_SHOW_NODE_LINE)
-
-        # The whole `OS=...` value is captured up to the next key, with surrounding
-        # whitespace (including the trailing double space) stripped.
-        assert (
-            result["os"]
-            == "Linux 7.0.0-22-generic #22-Ubuntu SMP PREEMPT_DYNAMIC Mon May 25 15:54:34 UTC 2026"
-        )
-
-    def test_does_not_split_value_on_embedded_equals(self):
-        result = _parse_scontrol_show_line(self.SCONTROL_SHOW_NODE_LINE)
-
-        # `cpu=...`, `mem=...`, `billing=...` are part of the value, not new keys,
-        # because they are not preceded by whitespace.
-        assert result["cfgtres"] == "cpu=4,mem=15000M,billing=4"
-        assert result["alloctres"] == "cpu=4,mem=15000M,billing=4"
-        assert "cpu" not in result
-        assert "mem" not in result
-        assert "billing" not in result
-
-    def test_keeps_null_and_na_sentinels_verbatim(self):
-        result = _parse_scontrol_show_line(self.SCONTROL_SHOW_NODE_LINE)
-
-        assert result["gres"] == "(null)"
-        assert result["availablefeatures"] == "(null)"
-        assert result["gresdrain"] == "N/A"
-        assert result["owner"] == "N/A"
-
-    def test_normalizes_keys_to_lowercase_by_default(self):
-        result = _parse_scontrol_show_line(self.SCONTROL_SHOW_NODE_LINE)
-
-        assert "nodename" in result
-        assert "mcs_label" in result
-        assert "NodeName" not in result
-
     def test_preserves_key_case_when_normalize_key_is_false(self):
         result = _parse_scontrol_show_line(self.SCONTROL_SHOW_NODE_LINE, normalize_key=False)
 

@@ -53,6 +53,12 @@ class TestLoadApplyConfiguration:
         with pytest.raises(ConfigurationError):
             load_apply_configuration(str(cwd / "missing.dstack.yml"))
 
+    def test_raises_if_configuration_is_not_valid_yaml(self, cwd: Path):
+        configuration_path = cwd / "task.dstack.yml"
+        configuration_path.write_text("type: task\ncommands: [echo hi\n")
+        with pytest.raises(ConfigurationError, match="Failed to parse configuration from"):
+            load_apply_configuration(str(configuration_path))
+
 
 def _write_configuration(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import time_machine
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 

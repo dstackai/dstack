@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 
 from dstack._internal.core.backends.base.configurator import (
     BackendRecord,
@@ -71,6 +72,7 @@ class CloudRiftConfigurator(
     def _validate_creds(self, creds: AnyCloudRiftCreds):
         if not isinstance(creds, CloudRiftCreds):
             raise_invalid_credentials_error(fields=[["creds"]])
-        client = RiftClient(creds.api_key)
-        if not client.validate_api_key():
+        with closing(RiftClient(creds.api_key)) as client:
+            is_valid = client.validate_api_key()
+        if not is_valid:
             raise_invalid_credentials_error(fields=[["creds", "api_key"]])

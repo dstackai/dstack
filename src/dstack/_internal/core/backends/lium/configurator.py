@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 
 from dstack._internal.core.backends.base.configurator import BackendRecord, Configurator
 from dstack._internal.core.backends.lium.api_client import LiumAPIClient, LiumAPIError
@@ -21,7 +22,8 @@ class LiumConfigurator(Configurator[LiumBackendConfig, LiumBackendConfigWithCred
 
     def validate_config(self, config: LiumBackendConfigWithCreds, default_creds_enabled: bool):
         try:
-            LiumAPIClient(config.creds.api_key).get_user()
+            with closing(LiumAPIClient(config.creds.api_key)) as client:
+                client.get_user()
         except LiumAPIError as e:
             if e.status_code == 401:
                 raise BackendInvalidCredentialsError(fields=[["creds", "api_key"]]) from e

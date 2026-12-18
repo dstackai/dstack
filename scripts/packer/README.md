@@ -6,11 +6,19 @@ For most backends, we build two images: one for CPU-only instances, typically pu
 
 ## Builds
 
-Production builds are triggered manually in GitHub Actions, see `.github/workflows/docker.yml`.
+Production builds are triggered manually in GitHub Actions, see `.github/workflows/vm-images.yml`.
 
 The GitHub Actions workflow also allows for staging builds. Staging builds are more limited than production builds, e.g. the resulting image can be restricted to a single region and not made public, but this is usually sufficient for testing.
 
 If you still need to build the images locally, see the GitHub Actions workflow for examples of how to use the packer templates. Additional instructions for some backends are provided below.
+
+### AWS
+
+AWS staging builds copy and publish images in Ireland, Hyderabad, and Jakarta using
+`aws-vars-staging.json`. Their names start with `stgn-<run-number>-`, so normal
+`dstack` image lookup does not select them. Production destinations are listed in
+`aws-vars-prod.json`. Public AMI publishing must be allowed in the publisher account
+in each destination region.
 
 ### Azure
 

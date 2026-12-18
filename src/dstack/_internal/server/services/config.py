@@ -70,7 +70,9 @@ class EncryptionConfig(CoreModel):
 
 
 class ServerConfig(CoreModel):
-    projects: Annotated[List[ProjectConfig], Field(description="The list of projects")]
+    projects: Annotated[
+        Optional[List[ProjectConfig]], Field(description="The list of projects")
+    ] = None
     encryption: Annotated[
         Optional[EncryptionConfig], Field(description="The encryption config")
     ] = None
@@ -82,19 +84,30 @@ class ServerConfig(CoreModel):
     ] = None
 
 
+_DEFAULT_CONFIG_YAML = """\
+projects:
+# Projects listed here are managed by this file: on startup, the server deletes
+# backends that are not listed here. Uncomment to manage the main project this way.
+# - name: main
+#   backends: []
+encryption:
+  keys: []
+"""
+
+
 class ServerConfigManager:
     def load_config(self) -> bool:
         self.config = self._load_config()
         return self.config is not None
 
-    async def init_config(self, session: AsyncSession):
+    def init_config(self):
         """
-        Initializes the default server/config.yml.
-        The default config is empty or contains an existing `main` project config.
+        Initializes the default server/config.yml with the `main` project commented out,
+        so that backends added to `main` via the UI or API are kept on the next start.
         """
-        self.config = await self._init_config(session)
-        if self.config is not None:
-            self._save_config(self.config)
+        with open(settings.get_server_config_file_path(), "w+") as f:
+            f.write(_DEFAULT_CONFIG_YAML)
+        self.config = self._load_config()
 
     async def sync_config(self, session: AsyncSession):
         # Disable config.yml sync for https://github.com/dstackai/dstack/issues/815.
@@ -112,7 +125,7 @@ class ServerConfigManager:
             raise ValueError("Config is not loaded")
         if self.config.default_permissions is not None:
             set_default_permissions(self.config.default_permissions)
-        for project_config in self.config.projects:
+        for project_config in self.config.projects or []:
             await self._apply_project_config(
                 session=session, owner=owner, project_config=project_config
             )
@@ -190,30 +203,6 @@ class ServerConfigManager:
             error=False,
         )
 
-    async def _init_config(self, session: AsyncSession) -> Optional[ServerConfig]:
-        project = await projects_services.get_project_model_by_name(
-            session=session,
-            project_name=settings.DEFAULT_PROJECT_NAME,
-        )
-        if project is None:
-            return None
-        # Force project reload to reflect updates when syncing
-        await session.refresh(project)
-        backends = []
-        for (
-            backend_type
-        ) in dstack._internal.core.backends.configurators.list_available_backend_types():
-            backend_config = await backends_store.get_backend_config(
-                project=project, backend_type=backend_type
-            )
-            if backend_config is not None:
-                backends.append(backend_config)
-        return ServerConfig(
-            projects=[ProjectConfig(name=settings.DEFAULT_PROJECT_NAME, backends=backends)],
-            encryption=EncryptionConfig(keys=[]),
-            default_permissions=None,
-        )
-
     def _load_config(self) -> Optional[ServerConfig]:
         try:
             with open(settings.get_server_config_file_path()) as f:
@@ -222,10 +211,6 @@ class ServerConfigManager:
             return
         config_dict = yaml.safe_load(content)
         return ServerConfig.model_validate(config_dict)
-
-    def _save_config(self, config: ServerConfig):
-        with open(settings.get_server_config_file_path(), "w+") as f:
-            f.write(config_to_yaml(config))
 
 
 async def get_backend_config_yaml(

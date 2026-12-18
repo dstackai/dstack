@@ -7,14 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import EntityReference
 from dstack._internal.core.models.configurations import (
-    DevEnvironmentConfiguration,
     NodeGroup,
     ReplicaGroup,
     ServiceConfiguration,
     TaskConfiguration,
 )
 from dstack._internal.core.models.fleets import FleetNodesSpec, InstanceGroupPlacement
-from dstack._internal.core.models.instances import InstanceAvailability
+from dstack._internal.core.models.instances import InstanceAvailability, InstanceStatus
 from dstack._internal.core.models.profiles import (
     CreationPolicy,
     FleetInstanceSelector,
@@ -23,16 +22,17 @@ from dstack._internal.core.models.profiles import (
     Profile,
 )
 from dstack._internal.core.models.resources import CPUSpec, GPUSpec, Memory, Range, ResourcesSpec
+from dstack._internal.server.models import FleetModel, InstanceModel
 from dstack._internal.server.services.jobs import get_jobs_from_run_spec
-from dstack._internal.server.services.projects import get_project_model_by_name
-from dstack._internal.server.services.runs import get_plan
 from dstack._internal.server.services.runs.plan import (
     _freeze_offer_identity_value,
     _get_backend_offer_identity,
     _get_backend_offers_in_fleet,
     get_backend_offers_in_run_candidate_fleets,
+    get_instance_offers_from_instances,
     get_job_plans,
     get_targeted_instance_offers,
+    select_run_candidate_fleet_models_with_filters,
 )
 from dstack._internal.server.testing.common import (
     create_export,
@@ -348,43 +348,124 @@ class TestGetJobPlansReplicaGroups:
         assert job_plans[1].offers == [cpu_offer]
 
 
-class TestGetPlan:
+class TestSelectRunCandidateFleetModelsWithFilters:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_empty_dev_environment_with_fleet_does_not_use_targeted_instances(
+    @pytest.mark.parametrize("lock_instances", [False, True])
+    async def test_splits_fleets_by_matching_instances(
+        self, test_db, session: AsyncSession, lock_instances: bool
+    ) -> None:
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        empty_fleet = await create_fleet(session=session, project=project, name="empty")
+        deleted_only_fleet = await create_fleet(
+            session=session, project=project, name="deleted-only"
+        )
+        for i in range(3):
+            instance = await create_instance(
+                session=session, project=project, fleet=deleted_only_fleet, instance_num=i
+            )
+            instance.deleted = True
+        mixed_fleet = await create_fleet(session=session, project=project, name="mixed")
+        deleted_instance = await create_instance(
+            session=session, project=project, fleet=mixed_fleet, instance_num=0
+        )
+        deleted_instance.deleted = True
+        live_instance = await create_instance(
+            session=session, project=project, fleet=mixed_fleet, instance_num=1
+        )
+        detaching_fleet = await create_fleet(session=session, project=project, name="detaching")
+        detaching_instance = await create_instance(
+            session=session, project=project, fleet=detaching_fleet
+        )
+        await session.commit()
+
+        (
+            fleets_with_instances,
+            fleets_without_instances,
+        ) = await select_run_candidate_fleet_models_with_filters(
+            session=session,
+            fleet_filters=[FleetModel.project_id == project.id, FleetModel.deleted == False],
+            instance_filters=[
+                InstanceModel.deleted == False,
+                InstanceModel.id.not_in([detaching_instance.id]),
+            ],
+            lock_instances=lock_instances,
+        )
+
+        assert [f.id for f in fleets_with_instances] == [mixed_fleet.id]
+        assert [i.id for i in fleets_with_instances[0].instances] == [live_instance.id]
+        assert sorted(f.id for f in fleets_without_instances) == sorted(
+            [empty_fleet.id, deleted_only_fleet.id, detaching_fleet.id]
+        )
+        for fleet in fleets_without_instances:
+            assert fleet.instances == []
+
+
+class TestGetInstanceOffersFromInstances:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @pytest.mark.parametrize(
+        ("gpu", "expected_instance_types"),
+        [
+            pytest.param("H100", ["node-b"], id="provisioned-gpu"),
+            pytest.param("A100", [], id="offer-gpu"),
+        ],
+    )
+    async def test_returns_offers_of_instances_as_provisioned(
         self,
         test_db,
         session: AsyncSession,
-        monkeypatch: pytest.MonkeyPatch,
+        gpu: str,
+        expected_instance_types: list[str],
     ) -> None:
         user = await create_user(session=session)
         project = await create_project(session=session, owner=user)
         repo = await create_repo(session=session, project_id=project.id)
-        await create_fleet(session=session, project=project)
-        project = await get_project_model_by_name(session=session, project_name=project.name)
-        assert project is not None
-        select_instances_mock = AsyncMock()
-        monkeypatch.setattr(
-            "dstack._internal.server.services.runs.plan.select_instances_by_selectors",
-            select_instances_mock,
+        offer = get_instance_offer_with_availability(
+            backend=BackendType.KUBERNETES,
+            instance_type="node-a",
+            gpu_count=1,
+            gpu_name="A100",
+            gpu_memory_gib=80,
+        )
+        # Kubernetes may run the pod on another node than the offer's
+        pod_node = get_instance_offer_with_availability(
+            backend=BackendType.KUBERNETES,
+            instance_type="node-b",
+            gpu_count=1,
+            gpu_name="H100",
+            gpu_memory_gib=80,
+        ).instance
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+            backend=BackendType.KUBERNETES,
+            offer=offer,
+            job_provisioning_data=get_job_provisioning_data(
+                backend=BackendType.KUBERNETES,
+                region=offer.region,
+                instance_type=pod_node,
+                price=offer.price,
+            ),
         )
         run_spec = get_run_spec(
             repo_id=repo.name,
-            configuration=DevEnvironmentConfiguration(),
+            configuration=TaskConfiguration(
+                image="debian",
+                commands=["echo"],
+                resources=ResourcesSpec(gpu=GPUSpec.parse(gpu)),
+            ),
+        )
+        jobs = await get_jobs_from_run_spec(run_spec=run_spec, secrets={}, replica_num=0)
+
+        offers = get_instance_offers_from_instances(
+            instances=[instance], run_spec=run_spec, job=jobs[0]
         )
 
-        await get_plan(
-            session=session,
-            project=project,
-            user=user,
-            run_spec=run_spec,
-            max_offers=None,
-            full_offers=False,
-            unallocated_resources=False,
-            for_offers_only=False,
-        )
-
-        select_instances_mock.assert_not_awaited()
+        assert [o.instance.name for _, o in offers] == expected_instance_types
+        assert all(o.availability == InstanceAvailability.BUSY for _, o in offers)
 
 
 class TestGetTargetedInstanceOffers:
@@ -749,7 +830,7 @@ class TestGetTargetedInstanceOffers:
             fleet=fleet,
             name="worker-0",
             backend=BackendType.AWS,
-            job_provisioning_data=get_job_provisioning_data(region="eu-west-1"),
+            region="eu-west-1",
         )
         selected_2 = await create_instance(
             session=session,
@@ -757,7 +838,7 @@ class TestGetTargetedInstanceOffers:
             fleet=fleet,
             name="worker-1",
             backend=BackendType.AWS,
-            job_provisioning_data=get_job_provisioning_data(region="eu-west-1"),
+            region="eu-west-1",
         )
         run_spec = get_run_spec(
             repo_id=repo.name,

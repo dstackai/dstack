@@ -54,6 +54,8 @@ export const API = {
         INFO: (username: string) => `${API.USER_BILLING.BASE(username)}/info`,
         CHECKOUT_SESSION: (username: string) => `${API.USER_BILLING.BASE(username)}/checkout_session`,
         PORTAL_SESSION: (username: string) => `${API.USER_BILLING.BASE(username)}/portal_session`,
+        SET_AUTO_TOP_UP: (username: string) => `${API.USER_BILLING.BASE(username)}/set_auto_top_up`,
+        CARD: (username: string) => `${API.USER_BILLING.BASE(username)}/card`,
     },
 
     EVENTS: {
@@ -93,6 +95,7 @@ export const API = {
 
         // Logs
         LOGS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/logs/poll`,
+        JOB_DETAILS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/jobs/get`,
 
         // Logs
         ARTIFACTS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/artifacts/list`,
@@ -126,6 +129,10 @@ export const API = {
         GPUS_LIST: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/gpus/list`,
         // GPUS
         TEMPLATES_LIST: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/templates/list`,
+        // IMPORTS
+        IMPORTS_LIST: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/imports/list`,
+        // EXPORTS
+        EXPORTS_LIST: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/exports/list`,
     },
 
     BACKENDS: {
@@ -189,11 +196,17 @@ export const API = {
     VOLUME: {
         BASE: () => `${API.BASE()}/volumes`,
         LIST: () => `${API.VOLUME.BASE()}/list`,
+        DETAILS: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/volumes/get`,
     },
 
     PRESET: {
         BASE: () => `${API.BASE()}/presets`,
         LIST: () => `${API.PRESET.BASE()}/list`,
+    },
+
+    METERING: {
+        BASE: () => `${API.BASE()}/metering`,
+        LIST: () => `${API.METERING.BASE()}/list`,
     },
 
     USER_PUBLIC_KEYS: {

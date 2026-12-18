@@ -6,6 +6,7 @@ slug: glm53-gb200-nvl72-coding-agents
 image: https://dstack.ai/static-assets/static-assets/images/dstack-glm-53-gb200-nvl72-crusoe.png
 categories:
   - Benchmarks
+  - Case studies
 ---
 
 # Serve GLM-5.3 Coding Agents Faster and Cheaper on GB200 NVL72

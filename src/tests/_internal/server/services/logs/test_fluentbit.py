@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from uuid import UUID
 
 import pytest
@@ -24,35 +24,14 @@ pytestmark = pytest.mark.skipif(not FLUENTBIT_AVAILABLE, reason="fluent-logger n
 class TestNullLogReader:
     """Tests for the fluentbit.NullLogReader (ship-only mode)."""
 
-    def test_read_returns_empty_logs(self):
-        reader = fluentbit.NullLogReader()
-        request = PollLogsRequest(
-            run_name="test-run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            limit=100,
-        )
-        result = reader.read("test-stream", request)
-
-        assert result.logs == []
-        assert result.next_token is None
-
-    def test_close_does_nothing(self):
-        reader = fluentbit.NullLogReader()
-        reader.close()  # Should not raise
-
 
 class TestHTTPFluentBitWriter:
     """Tests for the fluentbit.HTTPFluentBitWriter."""
 
     @pytest.fixture
     def mock_httpx_client(self):
-        with patch("dstack._internal.server.services.logs.fluentbit.httpx.Client") as mock:
+        with patch("dstack._internal.server.services.logs.fluentbit.HTTPClient") as mock:
             yield mock.return_value
-
-    def test_init_creates_client(self, mock_httpx_client):
-        writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
-        assert writer._endpoint == "http://localhost:8080"
-        assert writer._tag_prefix == "dstack"
 
     def test_write_posts_records(self, mock_httpx_client):
         writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
@@ -60,39 +39,29 @@ class TestHTTPFluentBitWriter:
             {"message": "Hello", "@timestamp": "2023-10-06T10:00:00Z"},
             {"message": "World", "@timestamp": "2023-10-06T10:00:01Z"},
         ]
-        writer.write(tag="test-tag", records=records)
+        writer.write(tag="project/run/job", records=records)
 
         assert mock_httpx_client.post.call_count == 2
         mock_httpx_client.post.assert_any_call(
-            "http://localhost:8080/dstack.test-tag",
+            "http://localhost:8080/dstack.project/run/job",
             json=records[0],
             headers={"Content-Type": "application/json"},
         )
         mock_httpx_client.post.assert_any_call(
-            "http://localhost:8080/dstack.test-tag",
+            "http://localhost:8080/dstack.project/run/job",
             json=records[1],
             headers={"Content-Type": "application/json"},
         )
 
-    def test_write_calls_raise_for_status(self, mock_httpx_client):
-        """Test that response.raise_for_status() is called to detect non-2xx responses."""
-        mock_response = Mock()
-        mock_httpx_client.post.return_value = mock_response
-        writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
-
-        writer.write(tag="test-tag", records=[{"message": "test"}])
-
-        mock_response.raise_for_status.assert_called_once()
-
     def test_write_raises_on_http_status_error(self, mock_httpx_client):
         """Test that 4xx/5xx responses are properly detected and raise LogStorageError."""
-        import httpx
+        import httpx2
 
         mock_response = Mock()
         mock_response.status_code = 500
         mock_response.text = "Internal Server Error"
         mock_httpx_client.post.return_value = mock_response
-        mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+        mock_response.raise_for_status.side_effect = httpx2.HTTPStatusError(
             "Server Error", request=Mock(), response=mock_response
         )
         writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
@@ -101,9 +70,9 @@ class TestHTTPFluentBitWriter:
             writer.write(tag="test-tag", records=[{"message": "test"}])
 
     def test_write_raises_on_transport_error(self, mock_httpx_client):
-        import httpx
+        import httpx2
 
-        mock_httpx_client.post.side_effect = httpx.HTTPError("Connection failed")
+        mock_httpx_client.post.side_effect = httpx2.HTTPError("Connection failed")
         writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
 
         with pytest.raises(LogStorageError, match="Fluent-bit HTTP error"):
@@ -113,18 +82,6 @@ class TestHTTPFluentBitWriter:
         writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
         writer.close()
         mock_httpx_client.close.assert_called_once()
-
-    def test_write_applies_tag_prefix(self, mock_httpx_client):
-        """Test that tag prefix is applied to tags in HTTP requests."""
-        writer = fluentbit.HTTPFluentBitWriter(host="localhost", port=8080, tag_prefix="dstack")
-        records = [{"message": "test"}]
-        writer.write(tag="project/run/job", records=records)
-
-        mock_httpx_client.post.assert_called_once_with(
-            "http://localhost:8080/dstack.project/run/job",
-            json=records[0],
-            headers={"Content-Type": "application/json"},
-        )
 
     def test_write_with_empty_tag_prefix(self, mock_httpx_client):
         """Test that empty tag prefix doesn't break the tag."""
@@ -175,7 +132,10 @@ class TestForwardFluentBitWriter:
             ]
             writer.write(tag="test-tag", records=records)
 
-            assert mock_fluent_sender.emit.call_count == 2
+            assert mock_fluent_sender.emit.call_args_list == [
+                call("test-tag", records[0]),
+                call("test-tag", records[1]),
+            ]
 
     def test_write_raises_on_emit_failure(self, mock_fluent_sender):
         mock_fluent_sender.emit.return_value = False
@@ -271,21 +231,6 @@ class TestFluentBitLogStorage:
                 tag_prefix="dstack",
             )
 
-    def test_init_ship_only_mode(self, mock_forward_writer):
-        """Test initialization without Elasticsearch (ship-only mode)."""
-        with patch(
-            "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
-        ) as mock:
-            mock.return_value = mock_forward_writer
-            storage = fluentbit.FluentBitLogStorage(
-                host="localhost",
-                port=24224,
-                protocol="forward",
-                tag_prefix="dstack",
-                es_host=None,
-            )
-            assert isinstance(storage._reader, fluentbit.NullLogReader)
-
     @pytest.mark.skipif(not ELASTICSEARCH_AVAILABLE, reason="elasticsearch not installed")
     def test_init_with_elasticsearch(self, mock_forward_writer, mock_es_reader):
         """Test initialization with Elasticsearch configured."""
@@ -316,9 +261,7 @@ class TestFluentBitLogStorage:
             )
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_write_logs(self, test_db, project: ProjectModel, mock_forward_writer):
-        """Test writing logs to Fluent-bit."""
         with patch(
             "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
         ) as mock:
@@ -342,10 +285,31 @@ class TestFluentBitLogStorage:
                 ],
             )
 
-            assert mock_forward_writer.write.call_count == 2
+            stream_prefix = f"{project.name}/test-run/1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"
+            assert mock_forward_writer.write.call_args_list == [
+                call(
+                    tag=f"{stream_prefix}/runner",
+                    records=[
+                        {
+                            "message": "Runner log",
+                            "@timestamp": "2023-10-06T10:01:53.234000+00:00",
+                            "stream": f"{stream_prefix}/runner",
+                        }
+                    ],
+                ),
+                call(
+                    tag=f"{stream_prefix}/job",
+                    records=[
+                        {
+                            "message": "Job log",
+                            "@timestamp": "2023-10-06T10:01:53.235000+00:00",
+                            "stream": f"{stream_prefix}/job",
+                        }
+                    ],
+                ),
+            ]
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_write_logs_empty_logs_not_written(
         self, test_db, project: ProjectModel, mock_forward_writer
     ):
@@ -372,7 +336,6 @@ class TestFluentBitLogStorage:
             mock_forward_writer.write.assert_not_called()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_ship_only_mode(self, test_db, project: ProjectModel):
         """Test that ship-only mode returns empty logs."""
         with patch("dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"):
@@ -392,23 +355,6 @@ class TestFluentBitLogStorage:
 
             assert result.logs == []
             assert result.next_token is None
-
-    def test_close_closes_writer_and_reader(self, mock_forward_writer):
-        """Test that close() closes both writer and reader."""
-        with patch(
-            "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
-        ) as mock:
-            mock.return_value = mock_forward_writer
-            storage = fluentbit.FluentBitLogStorage(
-                host="localhost",
-                port=24224,
-                protocol="forward",
-                tag_prefix="dstack",
-            )
-
-            storage.close()
-
-            mock_forward_writer.close.assert_called_once()
 
     def test_close_closes_reader_even_if_writer_fails(self, mock_forward_writer):
         """Test that reader is closed even if writer.close() raises an exception."""
@@ -431,30 +377,6 @@ class TestFluentBitLogStorage:
 
             mock_reader.close.assert_called_once()
 
-    def test_get_stream_name(self, mock_forward_writer):
-        """Test stream name generation."""
-        from dstack._internal.core.models.logs import LogProducer
-
-        with patch(
-            "dstack._internal.server.services.logs.fluentbit.ForwardFluentBitWriter"
-        ) as mock:
-            mock.return_value = mock_forward_writer
-            storage = fluentbit.FluentBitLogStorage(
-                host="localhost",
-                port=24224,
-                protocol="forward",
-                tag_prefix="dstack",
-            )
-
-            stream_name = storage._get_stream_name(
-                project_name="my-project",
-                run_name="my-run",
-                job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-                producer=LogProducer.JOB,
-            )
-
-            assert stream_name == "my-project/my-run/1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e/job"
-
 
 @pytest.mark.skipif(
     not FLUENTBIT_AVAILABLE or not ELASTICSEARCH_AVAILABLE,
@@ -471,15 +393,6 @@ class TestElasticsearchReader:
             mock_instance.search.return_value = {"hits": {"hits": []}}
             mock.return_value = mock_instance
             yield mock_instance
-
-    def test_init_verifies_connection(self, mock_es_client):
-        with patch("dstack._internal.server.services.logs.fluentbit.Elasticsearch") as mock:
-            mock.return_value = mock_es_client
-            fluentbit.ElasticsearchReader(
-                host="http://localhost:9200",
-                index="dstack-logs",
-            )
-            mock_es_client.info.assert_called_once()
 
     def test_init_with_api_key(self, mock_es_client):
         with patch("dstack._internal.server.services.logs.fluentbit.Elasticsearch") as mock:

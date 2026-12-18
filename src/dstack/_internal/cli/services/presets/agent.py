@@ -482,10 +482,10 @@ async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
         await asyncio.to_thread(_terminate_windows_process_tree, proc.pid)
         await proc.wait()
         return
-    # The Windows branch returns above; Pyright still checks these POSIX-only APIs on Windows.
+    # The Windows branch returns above; type checkers still check these POSIX-only APIs on Windows.
     if hasattr(os, "killpg"):
         with suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGTERM)  # pyright: ignore[reportAttributeAccessIssue]
+            os.killpg(proc.pid, signal.SIGTERM)
     else:
         proc.terminate()
     try:
@@ -493,9 +493,9 @@ async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
     except asyncio.TimeoutError:
         if hasattr(os, "killpg"):
             with suppress(ProcessLookupError):
-                os.killpg(  # pyright: ignore[reportAttributeAccessIssue]
+                os.killpg(
                     proc.pid,
-                    signal.SIGKILL,  # pyright: ignore[reportAttributeAccessIssue]
+                    signal.SIGKILL,
                 )
         else:
             proc.kill()
@@ -511,13 +511,13 @@ def terminate_agent_process(agent: Optional[PresetSessionProcess]) -> None:
         _terminate_windows_process_tree(agent_pid)
         return
     with suppress(OSError):
-        os.killpg(agent_pid, signal.SIGTERM)  # pyright: ignore[reportAttributeAccessIssue]
+        os.killpg(agent_pid, signal.SIGTERM)
     for _ in range(_TERMINATE_GRACE_SECONDS * 10):
         if not pid_running(agent_pid):
             return
         time.sleep(0.1)
     with suppress(OSError):
-        os.killpg(agent_pid, signal.SIGKILL)  # pyright: ignore[reportAttributeAccessIssue]
+        os.killpg(agent_pid, signal.SIGKILL)
 
 
 def _terminate_windows_process_tree(pid: int) -> None:

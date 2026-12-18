@@ -26,6 +26,8 @@ OK
 
 </div>
 
+Secret names can contain only letters, digits, and underscores, and can't start with a digit.
+
 The same command can be used to update an existing secret:
 
 <div class="termy">
@@ -84,7 +86,7 @@ OK
 
 ## Use secrets
 
-You can use the `${{ secrets.<secret_name> }}` syntax to reference secrets in run configurations. Currently, secrets interpolation is supported in `env` and `registry_auth` properties.
+You can use the `${{ secrets.<secret_name> }}` syntax to reference secrets in run configurations. Currently, secrets interpolation is supported in `env` and `registry_auth` properties. Gateway configurations also support secrets in [`otel`](gateways.md#opentelemetry) `endpoint` and `headers`.
 
 ### `env`
 

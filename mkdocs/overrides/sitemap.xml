@@ -8,10 +8,4 @@
     </url>
     {%- endif -%}
 {% endfor %}
-{# Vite product pages are overlaid onto the MkDocs build. #}
-{% for path in ['products/sky/', 'products/factory/'] %}
-    <url>
-         <loc>{{ (config.site_url.rstrip('/') ~ '/' ~ path)|e }}</loc>
-    </url>
-{% endfor %}
 </urlset>

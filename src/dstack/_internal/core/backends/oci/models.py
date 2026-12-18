@@ -89,7 +89,8 @@ AnyOCIBackendConfig = Union[OCIBackendConfig, OCIBackendConfigWithCreds]
 
 
 class OCIStoredConfig(OCIBackendConfig):
-    compartment_id: str
+    # Stored configs always have a compartment: one is created if the user config omits it.
+    compartment_id: str  # ty: ignore[incompatible-mutable-override]
     subnet_ids_per_region: Dict[str, str]
 
 

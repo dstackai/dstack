@@ -68,3 +68,34 @@ class TestListResourceAdvice:
 
         with pytest.raises(TimeoutError):
             resources.list_resource_advice(Mock(), "tenant-id")
+
+
+class TestCreateInstance:
+    def test_requests_managed_boot_disk(self, mocker):
+        client = mocker.patch.object(resources, "InstanceServiceClient").return_value
+
+        resources.create_instance(
+            sdk=Mock(),
+            name="dstack-main-fleet-0",
+            project_id="project-id",
+            user_data="",
+            platform="gpu-h100-sxm",
+            preset="1gpu-16vcpu-200gb",
+            cluster_id=None,
+            disk_size_mib=100 * 1024,
+            image_family="ubuntu24.04-cuda13.0",
+            subnet_id="subnet-1",
+            preemptible=False,
+            pricing_policy_id=None,
+            labels={"owner": "dstack"},
+        )
+
+        # Nebius deletes a managed disk with its instance
+        boot_disk = client.create.call_args.args[0].spec.boot_disk
+        assert boot_disk.existing_disk is None
+        assert boot_disk.managed_disk.name == "dstack-main-fleet-0"
+        assert boot_disk.managed_disk.labels == {"owner": "dstack"}
+        assert boot_disk.managed_disk.spec.size_mebibytes == 100 * 1024
+        assert boot_disk.managed_disk.spec.source_image_family.image_family == (
+            "ubuntu24.04-cuda13.0"
+        )

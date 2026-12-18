@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Generator
 from unittest.mock import patch
 
+import httpx2
 import pytest
 from rich.console import Console
 from rich.live import Live
@@ -16,9 +17,13 @@ from dstack._internal import settings
 from dstack._internal.cli.utils.common import (
     _get_cli_log_file,
     configure_logging,
+    confirm_ask,
     error_console,
+    resolve_url,
     warn,
 )
+from dstack._internal.core.errors import CLIError
+from tests.http_mock import HTTPMock
 
 
 @pytest.fixture
@@ -174,3 +179,40 @@ class TestErrorConsole:
         with Live("Working...", console=live_console, auto_refresh=False):
             with pytest.raises(io.UnsupportedOperation):
                 error_console.file.fileno()
+
+
+class TestResolveURL:
+    def test_returns_url_after_redirects(self, http_mock: HTTPMock):
+        http_mock.get(
+            "http://server.test/",
+            status_code=301,
+            headers={"Location": "https://server.test/"},
+        )
+        http_mock.get("https://server.test/", text="ok")
+
+        assert resolve_url("server.test") == "https://server.test/"
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            httpx2.ConnectError("refused"),
+            httpx2.ReadTimeout("slow"),
+            httpx2.RemoteProtocolError("disconnected"),
+        ],
+    )
+    def test_raises_value_error_on_request_errors(self, http_mock: HTTPMock, exc: Exception):
+        http_mock.get("http://server.test/", exc=exc)
+
+        with pytest.raises(ValueError, match="Failed to resolve url http://server.test"):
+            resolve_url("server.test")
+
+    def test_raises_value_error_on_invalid_url(self):
+        with pytest.raises(ValueError, match="Failed to resolve url"):
+            resolve_url("http://server.test:abc")
+
+
+class TestConfirmAsk:
+    def test_raises_cli_error_when_input_is_closed(self):
+        with patch("dstack._internal.cli.utils.common.Confirm.ask", side_effect=EOFError):
+            with pytest.raises(CLIError, match="no input available"):
+                confirm_ask("Proceed?")

@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, Self
 
 import dstack._internal.core.services.api_client as api_client_service
 from dstack._internal.core.errors import ConfigurationError
@@ -94,3 +94,15 @@ class Client:
     @property
     def client(self) -> APIClient:
         return self._client
+
+    def close(self) -> None:
+        """
+        Closes the connections to the server. The client must not be used after that.
+        """
+        self._client.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()

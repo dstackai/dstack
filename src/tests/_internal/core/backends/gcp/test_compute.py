@@ -9,11 +9,23 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import compute_v1, tpu_v2
 from gpuhunt import AcceleratorVendor, CatalogItem
 
-from dstack._internal.core.backends.gcp.compute import GCPCompute
+from dstack._internal.core.backends.gcp.compute import ZONE_OPERATION_REQUEST_TIMEOUT, GCPCompute
 from dstack._internal.core.backends.gcp.models import GCPConfig, GCPDefaultCreds
-from dstack._internal.core.errors import ComputeError
+from dstack._internal.core.errors import (
+    ComputeError,
+    InstancePreemptedError,
+    NoCapacityError,
+    ProvisioningError,
+)
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
+from dstack._internal.core.models.resources import ResourcesSpec
+from dstack._internal.core.models.runs import Requirements
+from dstack._internal.server.testing.common import (
+    get_instance_configuration,
+    get_instance_offer_with_availability,
+    get_job_provisioning_data,
+)
 
 PROJECT_ID = "test-project"
 PROVIDER_REF = "abc123def456"
@@ -28,6 +40,90 @@ def _get_compute(mocker, regions: list[str], tpu: bool = False) -> GCPCompute:
     return GCPCompute(
         GCPConfig(project_id=PROJECT_ID, regions=regions, creds=GCPDefaultCreds(), tpu=tpu)
     )
+
+
+class TestUpdateProvisioningData:
+    def test_late_stockout(self, mocker):
+        compute = _get_compute(mocker, regions=["us-central1"])
+        mocker.patch("dstack._internal.core.backends.gcp.resources.create_runner_firewall_rules")
+        mocker.patch.object(compute, "_get_vpc_subnet", return_value="test-subnet")
+        operation = Mock()
+        operation.name = "insert-1"
+        operation.result.side_effect = TimeoutError
+        mocker.patch.object(compute.instances_client, "insert", return_value=operation)
+        offer = get_instance_offer_with_availability(
+            backend=BackendType.GCP,
+            region="us-central1",
+            availability_zones=["us-central1-b"],
+            instance_type="e2-standard-2",
+            spot=True,
+        )
+        data = compute.create_instance(offer, get_instance_configuration(), None)
+
+        mocker.patch.object(
+            compute.instances_client,
+            "get",
+            side_effect=google.api_core.exceptions.NotFound("VM not found"),
+        )
+        operations = mocker.patch.object(
+            compute.zone_operations_client,
+            "get",
+            side_effect=[
+                compute_v1.Operation(status="RUNNING"),
+                compute_v1.Operation(
+                    status="DONE",
+                    error={"errors": [{"code": "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS"}]},
+                ),
+            ],
+        )
+        compute.update_provisioning_data(data, "", "")
+        assert data.hostname is None
+        with pytest.raises(NoCapacityError):
+            compute.update_provisioning_data(data, "", "")
+        operations.assert_called_with(
+            project=PROJECT_ID,
+            zone="us-central1-b",
+            operation="insert-1",
+            retry=None,
+            timeout=ZONE_OPERATION_REQUEST_TIMEOUT,
+        )
+
+    @pytest.mark.parametrize(
+        ("list_result", "expected_error"),
+        [
+            (
+                [compute_v1.Operation(operation_type="compute.instances.preempted")],
+                InstancePreemptedError,
+            ),
+            ([], ProvisioningError),
+            (google.api_core.exceptions.Forbidden("Denied"), ProvisioningError),
+        ],
+        ids=["preempted", "other-stop", "no-permission"],
+    )
+    def test_stopping_spot_vm(self, mocker, list_result, expected_error):
+        compute = _get_compute(mocker, regions=["us-central1"])
+        data = get_job_provisioning_data(backend=BackendType.GCP, spot=True, hostname=None)
+        data.backend_data = json.dumps({"zone": "us-central1-b", "create_operation": "insert-1"})
+        mocker.patch.object(
+            compute.instances_client, "get", return_value=compute_v1.Instance(status="STOPPING")
+        )
+        mocker.patch.object(
+            compute.zone_operations_client,
+            "get",
+            return_value=compute_v1.Operation(status="DONE", target_id=123),
+        )
+        events = mocker.patch.object(
+            compute.zone_operations_client, "list", side_effect=[list_result]
+        )
+        with pytest.raises(ProvisioningError) as exc:
+            compute.update_provisioning_data(data, "", "")
+        assert type(exc.value) is expected_error
+        request = events.call_args.kwargs["request"]
+        assert request.zone == "us-central1-b"
+        assert (
+            request.filter
+            == '(targetId = "123") AND (operationType = "compute.instances.preempted")'
+        )
 
 
 class TestGetAllOffersWithAvailability:
@@ -64,7 +160,7 @@ class TestGetAllOffersWithAvailability:
                 disk_size=None,
             )
             for name, vendor, gpu_name in [
-                ("n2-standard-4", None, None),
+                ("n4-standard-4", None, None),
                 ("g2-standard-4", AcceleratorVendor.NVIDIA, "L4"),
                 ("v5litepod-8", AcceleratorVendor.GOOGLE, "v5litepod-8"),
             ]
@@ -73,10 +169,94 @@ class TestGetAllOffersWithAvailability:
 
         offers = compute.get_all_offers_with_availability(unallocated_resources=False)
 
-        expected_names = ["n2-standard-4", "g2-standard-4"]
+        expected_names = ["n4-standard-4", "g2-standard-4"]
         if tpu_config.get("tpu"):
             expected_names.append("v5litepod-8")
         assert [offer.instance.name for offer in offers] == expected_names
+
+    @pytest.mark.parametrize(
+        ("experimental_instance_types", "tpu", "expected_names"),
+        [
+            pytest.param(None, False, ["n4-standard-4"], id="unset"),
+            pytest.param(
+                ["x1-standard-4"], False, ["n4-standard-4", "x1-standard-4"], id="listed"
+            ),
+            pytest.param(["v5litepod-8"], False, ["n4-standard-4"], id="listed-tpu-disabled"),
+            pytest.param(
+                ["v5litepod-8"], True, ["n4-standard-4", "v5litepod-8"], id="listed-tpu-enabled"
+            ),
+        ],
+    )
+    def test_returns_unsupported_instance_types_only_if_experimental(
+        self, mocker, experimental_instance_types, tpu, expected_names
+    ):
+        mocker.patch(
+            "dstack._internal.core.backends.gcp.auth.authenticate",
+            return_value=(AnonymousCredentials(), None),
+        )
+        compute = GCPCompute(
+            GCPConfig(
+                project_id="test-project",
+                regions=["us-central1"],
+                creds=GCPDefaultCreds(),
+                tpu=tpu,
+                experimental_instance_types=experimental_instance_types,
+            )
+        )
+        mocker.patch.object(compute.regions_client, "list", return_value=[])
+        mocker.patch("gpuhunt.default_catalog").return_value.query.return_value = [
+            _get_catalog_item("n4-standard-4"),
+            _get_catalog_item("x1-standard-4"),
+            _get_catalog_item("v5litepod-8", AcceleratorVendor.GOOGLE, "v5litepod-8"),
+        ]
+
+        offers = compute.get_all_offers_with_availability(unallocated_resources=False)
+
+        assert [offer.instance.name for offer in offers] == expected_names
+
+
+class TestGetOffersPostFilter:
+    def test_removes_reserved_only_offers_without_reservation(self, mocker):
+        compute = _get_compute(mocker, regions=["us-central1"])
+        offer = get_instance_offer_with_availability(backend=BackendType.GCP)
+        reserved_only_offer = offer.model_copy(
+            update={"backend_data": {"is_dws_calendar_mode": True}}
+        )
+        regular_offer = offer.model_copy(update={"backend_data": {"is_dws_calendar_mode": False}})
+
+        post_filter = compute.get_offers_post_filter(Requirements(resources=ResourcesSpec()))
+
+        assert post_filter is not None
+        assert not post_filter(reserved_only_offer)
+        assert post_filter(regular_offer)
+        assert post_filter(offer)
+
+    def test_keeps_all_offers_with_reservation(self, mocker):
+        compute = _get_compute(mocker, regions=["us-central1"])
+        requirements = Requirements(resources=ResourcesSpec(), reservation="test-reservation")
+
+        assert compute.get_offers_post_filter(requirements) is None
+
+
+def _get_catalog_item(
+    instance_name: str,
+    gpu_vendor: Optional[AcceleratorVendor] = None,
+    gpu_name: Optional[str] = None,
+) -> CatalogItem:
+    return CatalogItem(
+        provider="gcp",
+        instance_name=instance_name,
+        location="us-central1-a",
+        price=1.0,
+        cpu=4,
+        memory=16,
+        gpu_count=int(gpu_vendor is not None),
+        gpu_vendor=gpu_vendor,
+        gpu_name=gpu_name,
+        gpu_memory=16 if gpu_vendor is not None else None,
+        spot=False,
+        disk_size=None,
+    )
 
 
 def _get_vm(

@@ -2,7 +2,7 @@ import json
 from base64 import b64encode
 
 import pytest
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 
 from dstack._internal.core.models.auth import OAuthProviderInfo
 from dstack._internal.server.services.auth import register_provider

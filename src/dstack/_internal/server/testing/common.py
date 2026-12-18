@@ -9,7 +9,7 @@ from unittest.mock import Mock
 from uuid import UUID
 
 import gpuhunt
-import requests
+import httpx2
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -37,6 +37,7 @@ from dstack._internal.core.models.compute_groups import (
 from dstack._internal.core.models.configurations import (
     AnyRunConfiguration,
     DevEnvironmentConfiguration,
+    ServiceConfiguration,
 )
 from dstack._internal.core.models.duration import OptionalIdleDuration
 from dstack._internal.core.models.envs import Env
@@ -96,7 +97,9 @@ from dstack._internal.core.models.runs import (
     RunSpec,
     RunStatus,
     RunTerminationReason,
+    ServiceSpec,
 )
+from dstack._internal.core.models.services import AnyModel
 from dstack._internal.core.models.users import GlobalRole
 from dstack._internal.core.models.volumes import (
     AnyVolumeConfiguration,
@@ -115,6 +118,7 @@ from dstack._internal.server.models import (
     EventModel,
     ExportedFleetModel,
     ExportedGatewayModel,
+    ExportedModelModel,
     ExportModel,
     FileArchiveModel,
     FleetModel,
@@ -129,6 +133,7 @@ from dstack._internal.server.models import (
     PlacementGroupModel,
     ProbeModel,
     ProjectModel,
+    ReadinessGateModel,
     RepoCredsModel,
     RepoModel,
     RunModel,
@@ -144,8 +149,11 @@ from dstack._internal.server.services.permissions import (
     get_default_permissions,
     set_default_permissions,
 )
+from dstack._internal.server.services.readiness_gates import ROUTABLE_READINESS_GATE_TYPE
 from dstack._internal.server.services.runner.client import RunnerJobSubmissionMismatchError
+from dstack._internal.server.services.services.options import get_service_options
 from dstack._internal.server.services.users import get_token_hash
+from dstack._internal.utils.common import get_or_error, interpolate_gateway_domain
 
 
 def mock_lease(value: Any) -> Mock:
@@ -371,7 +379,7 @@ def get_run_spec(
     repo_data: AnyRunRepoData = LocalRunRepoData(repo_dir="/"),
     repo_code_hash: Optional[str] = None,
 ) -> RunSpec:
-    if callable(profile):
+    if profile is not None and not isinstance(profile, Profile):
         profile = profile()
     return RunSpec(
         run_name=run_name,
@@ -438,6 +446,47 @@ async def create_run(
         gateway=gateway,
     )
     session.add(run)
+    await session.commit()
+    return run
+
+
+async def create_service_run(
+    session: AsyncSession,
+    project: ProjectModel,
+    repo: RepoModel,
+    user: UserModel,
+    gateway: Optional[GatewayModel] = None,
+    run_name: str = "test-service",
+    model: Optional[AnyModel] = None,
+    status: RunStatus = RunStatus.RUNNING,
+) -> RunModel:
+    """
+    Creates a run of a service that runs on `gateway` or, without it, on the in-server proxy.
+    Fills `service_spec` the way submitting the run does, with the options of `model`.
+    """
+    configuration = ServiceConfiguration(commands=["serve"], port=8000, model=model)
+    run = await create_run(
+        session=session,
+        project=project,
+        repo=repo,
+        user=user,
+        gateway=gateway,
+        run_name=run_name,
+        status=status,
+        run_spec=get_run_spec(run_name=run_name, repo_id=repo.name, configuration=configuration),
+    )
+    if gateway is None:
+        service_url = f"/proxy/services/{project.name}/{run_name}/"
+    else:
+        domain = interpolate_gateway_domain(
+            domain=get_or_error(gateway.wildcard_domain),
+            run_project_name=project.name,
+            exception_type=None,
+        )
+        service_url = f"https://{run_name}.{domain}"
+    run.service_spec = ServiceSpec(
+        url=service_url, options=get_service_options(configuration)
+    ).model_dump_json()
     await session.commit()
     return run
 
@@ -573,6 +622,8 @@ def get_job_runtime_data(
     memory: Optional[float] = None,
     ports: Optional[dict[int, int]] = None,
     offer: Optional[InstanceOfferWithAvailability] = None,
+    blocks: Optional[int] = None,
+    total_blocks: Optional[int] = None,
     volume_names: Optional[list[str]] = None,
     working_dir: Optional[str] = None,
     username: Optional[str] = None,
@@ -584,6 +635,8 @@ def get_job_runtime_data(
         memory=Memory(memory) if memory is not None else None,
         ports=ports,
         offer=offer,
+        blocks=blocks,
+        total_blocks=total_blocks,
         volume_names=volume_names,
         working_dir=working_dir,
         username=username,
@@ -640,6 +693,7 @@ async def create_export(
     exported_gateways: Optional[list[GatewayModel]] = None,
     name: str = "test-export",
     is_global: bool = False,
+    exported_models: Optional[list[str]] = None,
 ) -> ExportModel:
     export = ExportModel(
         name=name,
@@ -649,6 +703,9 @@ async def create_export(
         exported_fleets=[ExportedFleetModel(fleet=fleet) for fleet in exported_fleets],
         exported_gateways=[
             ExportedGatewayModel(gateway=gateway) for gateway in (exported_gateways or [])
+        ],
+        exported_models=[
+            ExportedModelModel(name=model_name) for model_name in (exported_models or [])
         ],
     )
     session.add(export)
@@ -674,6 +731,18 @@ async def create_probe(
     session.add(probe)
     await session.commit()
     return probe
+
+
+async def create_readiness_gate(
+    session: AsyncSession,
+    job: JobModel,
+    type: str = ROUTABLE_READINESS_GATE_TYPE,
+    opened: bool = False,
+) -> ReadinessGateModel:
+    gate = ReadinessGateModel(job=job, type=type, opened=opened)
+    session.add(gate)
+    await session.commit()
+    return gate
 
 
 async def create_gateway(
@@ -735,7 +804,7 @@ async def create_gateway_replica(
     session: AsyncSession,
     backend: BackendModel,
     gateway_id: Optional[UUID] = None,
-    ip_address: Optional[str] = "1.1.1.1",
+    ip_address: Optional[str] = "192.0.2.1",
     region: Optional[str] = "us",
     instance_id: Optional[str] = "i-1234567890",
     ssh_private_key: str = "",
@@ -935,7 +1004,12 @@ async def create_instance(
         instance_id = uuid.uuid4()
     if region is None:
         region = "" if backend == BackendType.KUBERNETES else "eu-west"
+    if offer == "auto":
+        offer = get_instance_offer_with_availability(
+            backend=backend, region=region, spot=spot, price=price
+        )
     if job_provisioning_data == "auto":
+        # Like most backends, provision what the offer has
         job_provisioning_data = get_job_provisioning_data(
             dockerized=True,
             backend=backend,
@@ -944,10 +1018,8 @@ async def create_instance(
             spot=spot,
             hostname="running_instance.ip",
             internal_ip=None,
-        )
-    if offer == "auto":
-        offer = get_instance_offer_with_availability(
-            backend=backend, region=region, spot=spot, price=price
+            instance_type=offer.instance if offer is not None else None,
+            price=offer.price if offer is not None else price,
         )
     if profile is None:
         profile = Profile(name="test_name")
@@ -1395,10 +1467,11 @@ def get_runner_job_submission_mismatch_error(
     path: str = "/api/pull",
 ) -> RunnerJobSubmissionMismatchError:
     """The error `RunnerClient` raises when the runner has no job, e.g., after a restart."""
-    response = requests.Response()
-    response.status_code = HTTPStatus.CONFLICT
-    response._content = b"no job submitted"
-    response.request = requests.Request(method="GET", url=f"http://localhost{path}").prepare()
+    response = httpx2.Response(
+        HTTPStatus.CONFLICT,
+        content=b"no job submitted",
+        request=httpx2.Request("GET", f"http://localhost{path}"),
+    )
     return RunnerJobSubmissionMismatchError(response)
 
 

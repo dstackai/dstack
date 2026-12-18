@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Outlet, useNavigate, useParams } from 'react-router-dom';
 import { product } from 'product';
@@ -6,8 +6,8 @@ import { product } from 'product';
 import { Box, ConfirmationDialog, ContentLayout, Tabs } from 'components';
 import { DetailsHeader } from 'components';
 
-import { useNotifications /* usePermissionGuard*/ } from 'hooks';
-import { getServerError, riseRouterException } from 'libs';
+import { useNotFoundPage, useNotifications /* usePermissionGuard*/ } from 'hooks';
+import { getServerError } from 'libs';
 import { ROUTES } from 'routes';
 import { useDeleteUsersMutation, useGetUserQuery } from 'services/user';
 
@@ -32,13 +32,7 @@ export const UserDetails: React.FC = () => {
     const [pushNotification] = useNotifications();
     // const [isAvailableDeleteUser] = usePermissionGuard({ allowedGlobalRoles: [GlobalUserRole.ADMIN] });
 
-    useEffect(() => {
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        if (userError?.status === 404) {
-            riseRouterException();
-        }
-    }, [userError]);
+    useNotFoundPage(userError);
 
     const toggleDeleteConfirm = () => {
         setShowConfirmDelete((val) => !val);

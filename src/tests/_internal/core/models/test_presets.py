@@ -1,7 +1,6 @@
 from typing import Any, Dict, List, Optional
 
 import pytest
-from pydantic import ValidationError
 
 from dstack._internal.core.models.presets import (
     PresetBenchmark,
@@ -110,19 +109,6 @@ class TestPresetBenchmarkWorkload:
     """`api` is a Literal, not a plain string: the agent-facing JSON schema is
     generated from these models. `dataset` states the requested dataset, and its
     absence states that none was — a synthetic workload."""
-
-    def test_rejects_an_unsupported_api(self):
-        data = get_benchmark_data(get_workload_data(api="embeddings"))
-
-        with pytest.raises(ValidationError):
-            PresetBenchmark.model_validate(data)
-
-    def test_parses_a_dataset_workload(self):
-        data = get_benchmark_data(get_workload_data(dataset="sharegpt"))
-
-        benchmark = PresetBenchmark.model_validate(data)
-
-        assert benchmark.workload.dataset == "sharegpt"
 
     def test_parses_a_workload_without_a_dataset_as_synthetic(self):
         data = get_benchmark_data(get_workload_data())

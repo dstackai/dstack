@@ -20,6 +20,7 @@ from dstack._internal.server.services.runs.plan import (
     get_offers_in_run_candidate_fleets,
     get_targeted_instance_offers,
 )
+from dstack._internal.server.services.runs.spec import validate_run_spec_fleets
 from dstack._internal.utils.common import get_or_error, run_async
 
 
@@ -180,6 +181,7 @@ async def _get_gpu_offers(
 ) -> list[InstanceOfferWithAvailability]:
     """Fetches all available instance offers that match the run spec's GPU requirements."""
     # NOTE: Basically, this is a simplified version of get_job_plans(); keep them in sync
+    validate_run_spec_fleets(run_spec, require_fleets=False)
     jobs = await get_jobs_from_run_spec(run_spec=run_spec, secrets={}, replica_num=0)
     if len(jobs) == 0:
         return []

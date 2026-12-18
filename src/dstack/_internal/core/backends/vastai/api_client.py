@@ -1,12 +1,14 @@
 import json
-from typing import Optional, Union
-
-import httpx
+from typing import Any, Optional, Union
 
 import dstack._internal.utils.docker as docker
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
 from dstack._internal.core.errors import ComputeError
 from dstack._internal.core.models.common import RegistryAuth
+from dstack._internal.utils.http import HTTPClient
+
+LIST_INSTANCES_PAGE_LIMIT = 25
+LIST_INSTANCES_MAX_PAGES = 100
 
 
 class VastAIRateLimitError(Exception):
@@ -32,11 +34,14 @@ class VastAICreateInstanceError(Exception):
 
 class VastAIAPIClient:
     def __init__(self, api_key: str):
-        self.s = httpx.Client(
+        self.s = HTTPClient(
             base_url="https://console.vast.ai/api/",
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=30,
         )
+
+    def close(self) -> None:
+        self.s.close()
 
     def create_instance(
         self,
@@ -112,6 +117,32 @@ class VastAIAPIClient:
             if data.get("error") != "no_such_instance":
                 raise ComputeError(resp.text)
 
+    def list_instances(self) -> list[dict[str, Any]]:
+        """
+        Lists all instances of the account by following `next_token` of `/v1/instances/`.
+        Raises if a page is not a successful listing or if there are more than
+        `LIST_INSTANCES_MAX_PAGES` pages, so that a partial listing is never returned.
+        """
+        instances: list[dict[str, Any]] = []
+        params: dict[str, Any] = {
+            "order_by": json.dumps([{"col": "id", "dir": "asc"}]),
+            "limit": LIST_INSTANCES_PAGE_LIMIT,
+        }
+        for _ in range(LIST_INSTANCES_MAX_PAGES):
+            resp = self.s.get("/v1/instances/", params=params)
+            if resp.status_code == 429:
+                raise ComputeError("Vast.ai rate limit reached while listing instances")
+            resp.raise_for_status()
+            data = resp.json()
+            if not isinstance(data.get("instances"), list):
+                raise ComputeError(f"Unexpected Vast.ai instances listing: {resp.text}")
+            instances.extend(data["instances"])
+            next_token = data.get("next_token")
+            if not next_token:
+                return instances
+            params["after_token"] = next_token
+        raise ComputeError(f"Vast.ai instances listing exceeded {LIST_INSTANCES_MAX_PAGES} pages")
+
     def get_instance(self, instance_id: Union[str, int]) -> Optional[dict]:
         resp = self.s.get(f"/v0/instances/{instance_id}/")
         if resp.status_code == 429:
@@ -121,8 +152,11 @@ class VastAIAPIClient:
         return data["instances"]
 
     def auth_test(self) -> bool:
-        try:
-            self.s.get("/v1/instances/").raise_for_status()
-            return True
-        except httpx.HTTPError:
+        """
+        Returns `False` if the API key is rejected. Raises on other errors, e.g. network errors.
+        """
+        resp = self.s.get("/v1/instances/")
+        if resp.status_code in (401, 403):
             return False
+        resp.raise_for_status()
+        return True

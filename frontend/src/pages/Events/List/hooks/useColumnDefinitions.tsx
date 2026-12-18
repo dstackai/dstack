@@ -112,7 +112,12 @@ export const useColumnsDefinitions = () => {
                                             {target.project_name}
                                         </NavigateLink>
                                     )}
-                                    /{target.name}
+                                    /
+                                    <NavigateLink
+                                        href={ROUTES.PROJECT.DETAILS.JOBS.DETAILS.FORMAT(target.project_name ?? '', target.id)}
+                                    >
+                                        {target.name}
+                                    </NavigateLink>
                                 </div>
                             );
 
@@ -125,7 +130,10 @@ export const useColumnsDefinitions = () => {
                                             {target.project_name}
                                         </NavigateLink>
                                     )}
-                                    /{target.name}
+                                    /
+                                    <NavigateLink href={ROUTES.VOLUMES.DETAILS.FORMAT(target.project_name ?? '', target.id)}>
+                                        {target.name}
+                                    </NavigateLink>
                                 </div>
                             );
 
@@ -138,7 +146,12 @@ export const useColumnsDefinitions = () => {
                                             {target.project_name}
                                         </NavigateLink>
                                     )}
-                                    /{target.name}
+                                    /
+                                    <NavigateLink
+                                        href={`${ROUTES.PROJECT.DETAILS.SETTINGS.FORMAT(target.project_name ?? '')}#gateways`}
+                                    >
+                                        {target.name}
+                                    </NavigateLink>
                                 </div>
                             );
 
@@ -151,7 +164,12 @@ export const useColumnsDefinitions = () => {
                                             {target.project_name}
                                         </NavigateLink>
                                     )}
-                                    /{target.name}
+                                    /
+                                    <NavigateLink
+                                        href={`${ROUTES.PROJECT.DETAILS.SETTINGS.FORMAT(target.project_name ?? '')}#gateways`}
+                                    >
+                                        {target.name}
+                                    </NavigateLink>
                                 </div>
                             );
 
@@ -164,7 +182,12 @@ export const useColumnsDefinitions = () => {
                                             {target.project_name}
                                         </NavigateLink>
                                     )}
-                                    /{target.name}
+                                    /
+                                    <NavigateLink
+                                        href={`${ROUTES.PROJECT.DETAILS.SETTINGS.FORMAT(target.project_name ?? '')}#secrets`}
+                                    >
+                                        {target.name}
+                                    </NavigateLink>
                                 </div>
                             );
 

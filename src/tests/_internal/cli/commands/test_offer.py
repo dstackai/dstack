@@ -60,7 +60,22 @@ class TestPrintOffersTableFleetHint:
             )
 
         output = capture.get()
-        shown_footer = "Shown 3 of 10 offers, $3max"
+        shown_footer = "Shown 3 of 10 offers, $3 max"
         assert shown_footer in output
         assert " ".join(_FLEET_HINT.split()) in " ".join(output.split())
         assert output.index(shown_footer) < output.index(_FLEET_HINT_START)
+
+
+class TestPrintOffersTableFooter:
+    def test_formats_max_price(self):
+        offers = [_get_offer(1)]
+
+        with console.capture() as capture:
+            _print_offers_table(
+                offers=offers,
+                total_offers=10,
+                max_price=16.94678,
+                show_fleet_hint=False,
+            )
+
+        assert "Shown 1 of 10 offers, $16.9468 max" in capture.get()

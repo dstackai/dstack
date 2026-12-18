@@ -202,6 +202,15 @@ class BaseModel(DeclarativeBase):
 
 
 class PipelineModelMixin:
+    __tablename__: str
+
+    # `sort_order` keeps `id` first, since mixin columns otherwise come after the model's own.
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType(binary=False),
+        primary_key=True,
+        default=uuid.uuid4,
+        sort_order=-1,
+    )
     lock_expires_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
     lock_token: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType(binary=False))
     lock_owner: Mapped[Optional[str]] = mapped_column(String(100))
@@ -409,9 +418,6 @@ class FileArchiveModel(BaseModel):
 class RunModel(PipelineModelMixin, BaseModel):
     __tablename__ = "runs"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     deleted: Mapped[bool] = mapped_column(Boolean, default=False)
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -442,10 +448,21 @@ class RunModel(PipelineModelMixin, BaseModel):
     termination_reason: Mapped[Optional[RunTerminationReason]] = mapped_column(
         EnumAsString(RunTerminationReason, 100)
     )
+    termination_reason_message: Mapped[Optional[str]] = mapped_column(Text)
+    """`termination_reason_message` details a run-level failure that no job explains,
+    e.g. job specs that cannot be built on resubmission. Set together with `termination_reason`.
+    """
     resubmission_attempt: Mapped[int] = mapped_column(Integer, default=0)
     """`resubmission_attempt` counts consecutive transitions to pending without provisioning.
     It can be used to choose a retry delay based on the attempt number.
     """
+    job_submission_failures: Mapped[int] = mapped_column(Integer, server_default="0")
+    """`job_submission_failures` counts consecutive failures to create new job submissions,
+    e.g. when the image config cannot be fetched from the registry.
+    Jobs are not built again until the retry delay since `job_submission_failed_at` passes.
+    Reset once jobs are built.
+    """
+    job_submission_failed_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
     run_spec: Mapped[str] = mapped_column(Text)
     service_spec: Mapped[Optional[str]] = mapped_column(Text)
     priority: Mapped[int] = mapped_column(Integer, default=0)
@@ -469,7 +486,8 @@ class RunModel(PipelineModelMixin, BaseModel):
     )
 
     __table_args__ = (
-        Index("ix_submitted_at_id", submitted_at.desc(), id),
+        Index("ix_submitted_at_id", submitted_at.desc(), "id"),
+        Index("ix_runs_project_id_submitted_at_id", project_id, submitted_at.desc(), "id"),
         Index(
             "ix_runs_pipeline_fetch_q",
             last_processed_at.asc(),
@@ -487,9 +505,6 @@ class ServiceRouterWorkerSyncModel(PipelineModelMixin, BaseModel):
 
     __tablename__ = "service_router_worker_sync"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     run_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("runs.id", ondelete="CASCADE"), unique=True, index=True
     )
@@ -512,10 +527,6 @@ class ServiceRouterWorkerSyncModel(PipelineModelMixin, BaseModel):
 
 class JobModel(PipelineModelMixin, BaseModel):
     __tablename__ = "jobs"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
 
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
@@ -573,6 +584,11 @@ class JobModel(PipelineModelMixin, BaseModel):
     over its last logs. `None` until the job starts terminating, and only set for jobs that are
     given time to finish -- the rest are stopped on their first terminating pass.
     """
+    unregister_deadline: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
+    """`unregister_deadline` is when a terminating service replica stops waiting to be
+    unregistered from gateway replicas and is terminated anyway. `None` until the replica is
+    found still registered on a terminating pass.
+    """
     volumes_detached_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
     instance_assigned: Mapped[bool] = mapped_column(Boolean, default=False)
     """`instance_assigned` shows whether instance assignment has already been attempted.
@@ -589,9 +605,10 @@ class JobModel(PipelineModelMixin, BaseModel):
     probes: Mapped[list["ProbeModel"]] = relationship(
         back_populates="job", order_by="ProbeModel.probe_num"
     )
+    readiness_gates: Mapped[list["ReadinessGateModel"]] = relationship(back_populates="job")
     ready: Mapped[bool] = mapped_column(Boolean, server_default=false())
-    """Whether the replica is ready to receive service requests based on probe statuses.
-    Always `False` for non-service runs.
+    """Whether the replica is ready to receive service requests based on probe statuses and
+    readiness gates. Always `False` for non-service runs.
     """
     registered: Mapped[bool] = mapped_column(Boolean, server_default=false())
     """Whether the replica should be registered to receive service requests from dstack-proxy.
@@ -632,9 +649,6 @@ class JobModel(PipelineModelMixin, BaseModel):
 class GatewayModel(PipelineModelMixin, BaseModel):
     __tablename__ = "gateways"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(100))
     region: Mapped[str] = mapped_column(String(100))
     wildcard_domain: Mapped[Optional[str]] = mapped_column(String(100))
@@ -705,9 +719,6 @@ class GatewayReplicaModel(PipelineModelMixin, BaseModel):
     # "gateway compute" is a legacy term superseded by "gateway replica"
     __tablename__ = "gateway_computes"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
     last_processed_at: Mapped[datetime] = mapped_column(NaiveDateTime)
@@ -876,9 +887,6 @@ class PoolModel(BaseModel):
 class FleetModel(PipelineModelMixin, BaseModel):
     __tablename__ = "fleets"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(100))
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -887,6 +895,9 @@ class FleetModel(PipelineModelMixin, BaseModel):
     created_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
     last_processed_at: Mapped[datetime] = mapped_column(
         NaiveDateTime, default=get_current_datetime
+    )
+    skip_min_processing_interval: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
     )
     deleted: Mapped[bool] = mapped_column(Boolean, default=False)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
@@ -927,9 +938,6 @@ class FleetModel(PipelineModelMixin, BaseModel):
 class InstanceModel(PipelineModelMixin, BaseModel):
     __tablename__ = "instances"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(50))
 
     instance_num: Mapped[int] = mapped_column(Integer, default=0)
@@ -1090,9 +1098,6 @@ class InstanceHealthCheckModel(BaseModel):
 class VolumeModel(PipelineModelMixin, BaseModel):
     __tablename__ = "volumes"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(100))
 
     user_id: Mapped["UserModel"] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -1150,9 +1155,6 @@ class VolumeAttachmentModel(BaseModel):
 class PlacementGroupModel(PipelineModelMixin, BaseModel):
     __tablename__ = "placement_groups"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     name: Mapped[str] = mapped_column(String(100))
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -1185,10 +1187,6 @@ class PlacementGroupModel(PipelineModelMixin, BaseModel):
 
 class ComputeGroupModel(PipelineModelMixin, BaseModel):
     __tablename__ = "compute_groups"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
     project: Mapped["ProjectModel"] = relationship(foreign_keys=[project_id])
@@ -1277,6 +1275,30 @@ class ProbeModel(BaseModel):
     due: Mapped[datetime] = mapped_column(NaiveDateTime)
     success_streak: Mapped[int] = mapped_column(BigInteger)
     active: Mapped[bool] = mapped_column(Boolean)
+
+
+class ReadinessGateModel(BaseModel):
+    """
+    A condition, other than probes, that a service replica must meet to be ready, such as
+    being routable by the service's router. Unlike probes, gates are not configurable and are
+    opened by the server itself. Created when the job starts running.
+    """
+
+    __tablename__ = "readiness_gates"
+    __table_args__ = (UniqueConstraint("job_id", "type", name="uq_readiness_gates_job_id_type"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
+    job: Mapped["JobModel"] = relationship(back_populates="readiness_gates")
+    type: Mapped[str] = mapped_column(String(100))
+    """`type` is a qualified name such as `dstack.ai/routable`. Gates opened by `dstack` itself
+    use the `dstack.ai/` prefix. Not an enum, so that older server replicas can read gates of
+    unknown types.
+    """
+    opened: Mapped[bool] = mapped_column(Boolean)
+    """Once opened, a gate is never closed again."""
 
 
 class SecretModel(BaseModel):
@@ -1377,6 +1399,10 @@ class ExportModel(BaseModel):
         back_populates="export",
         cascade=CASCADE_DEFAULT_WITH_DELETE_ORPHAN,
     )
+    exported_models: Mapped[List["ExportedModelModel"]] = relationship(
+        back_populates="export",
+        cascade=CASCADE_DEFAULT_WITH_DELETE_ORPHAN,
+    )
 
 
 class ImportModel(BaseModel):
@@ -1443,6 +1469,26 @@ class ExportedGatewayModel(BaseModel):
     gateway: Mapped["GatewayModel"] = relationship()
 
 
+class ExportedModelModel(BaseModel):
+    __tablename__ = "exported_models"
+    __table_args__ = (
+        UniqueConstraint("export_id", "name", name="uq_exported_models_export_id_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
+    )
+    export_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("exports.id", ondelete="CASCADE"), index=True
+    )
+    export: Mapped["ExportModel"] = relationship()
+    name: Mapped[str] = mapped_column(Text)
+    """`name` is the name of the model in the export's project. The export holds the model
+    by its name and not by the service that declares it, so the model stays exported
+    when the service is stopped and applied again or replaced by another service.
+    """
+
+
 class UserPublicKeyModel(BaseModel):
     __tablename__ = "user_public_keys"
     __table_args__ = (
@@ -1467,9 +1513,6 @@ class UserPublicKeyModel(BaseModel):
 class OrphanCleanupModel(PipelineModelMixin, BaseModel):
     __tablename__ = "orphan_cleanups"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
-    )
     backend_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("backends.id", ondelete="CASCADE"), unique=True
     )

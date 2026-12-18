@@ -105,7 +105,8 @@ LOCATIONS = [
     },
 ]
 REGIONS = [r for loc in LOCATIONS for r in loc["regions"]]
-DEFAULT_REGIONS = REGIONS
+NON_DEFAULT_REGIONS = {"europe-southwest1", "southamerica-west1", "asia-northeast2"}
+DEFAULT_REGIONS = [region for region in REGIONS if region not in NON_DEFAULT_REGIONS]
 MAIN_REGION = "us-east1"
 
 

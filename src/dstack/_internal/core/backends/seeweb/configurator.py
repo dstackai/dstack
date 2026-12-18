@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 
 from dstack._internal.core.backends.base.configurator import (
     BackendRecord,
@@ -28,7 +29,9 @@ class SeewebConfigurator(
     BACKEND_CLASS = SeewebBackend
 
     def validate_config(self, config: SeewebBackendConfigWithCreds, default_creds_enabled: bool):
-        if not SeewebApiClient(config.creds.api_token).validate_api_key():
+        with closing(SeewebApiClient(config.creds.api_token)) as client:
+            is_valid = client.validate_api_key()
+        if not is_valid:
             raise_invalid_credentials_error(fields=[["creds", "api_token"]])
 
     def create_backend(

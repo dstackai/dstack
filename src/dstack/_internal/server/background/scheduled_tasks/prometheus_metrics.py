@@ -78,7 +78,8 @@ async def delete_prometheus_metrics():
 async def _collect_jobs_metrics(job_models: list[JobModel], collected_at: datetime):
     results = await gather_map_async(job_models, _collect_job_metrics, return_exceptions=True)
     async with get_session_ctx() as session:
-        for job_model, result in results:
+        # Acquire row locks in a consistent order across server replicas.
+        for job_model, result in sorted(results, key=lambda item: item[0].id):
             if result is None:
                 continue
             if isinstance(result, BaseException):

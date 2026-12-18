@@ -335,39 +335,27 @@ class TestIntersectListsCaseInsensitive:
 
 
 class TestCombineOptionalIdleDuration:
-    def test_both_none_returns_none(self):
-        assert _combine_idle_duration_optional(None, None) is None
-
-    def test_first_none_returns_second(self):
-        assert _combine_idle_duration_optional(None, 3600) == 3600
-
-    def test_second_none_returns_first(self):
-        assert _combine_idle_duration_optional(7200, None) == 7200
-
-    def test_both_positive_returns_minimum(self):
-        assert _combine_idle_duration_optional(3600, 7200) == 3600
-        assert _combine_idle_duration_optional(7200, 3600) == 3600
-
-    def test_both_negative_returns_minimum(self):
-        assert _combine_idle_duration_optional(-1, -2) == -2
-        assert _combine_idle_duration_optional(-2, -1) == -2
-
-    def test_both_zero_returns_zero(self):
-        assert _combine_idle_duration_optional(0, 0) == 0
-
-    def test_positive_and_negative_returns_positive(self):
-        assert _combine_idle_duration_optional(3600, -1) == 3600
-
-    def test_negative_and_positive_returns_positive(self):
-        assert _combine_idle_duration_optional(-1, 3600) == 3600
-
-    def test_zero_and_positive_returns_zero(self):
-        assert _combine_idle_duration_optional(0, 3600) == 0
-        assert _combine_idle_duration_optional(3600, 0) == 0
-
-    def test_zero_and_negative_returns_zero(self):
-        assert _combine_idle_duration_optional(0, -1) == 0
-        assert _combine_idle_duration_optional(-1, 0) == 0
+    @pytest.mark.parametrize(
+        ("value1", "value2", "expected"),
+        [
+            pytest.param(None, None, None, id="both-none"),
+            pytest.param(None, 3600, 3600, id="first-none"),
+            pytest.param(7200, None, 7200, id="second-none"),
+            pytest.param(3600, 7200, 3600, id="both-positive"),
+            pytest.param(7200, 3600, 3600, id="both-positive-reversed"),
+            pytest.param(-1, -2, -2, id="both-negative"),
+            pytest.param(-2, -1, -2, id="both-negative-reversed"),
+            pytest.param(0, 0, 0, id="both-zero"),
+            pytest.param(3600, -1, 3600, id="positive-and-negative"),
+            pytest.param(-1, 3600, 3600, id="negative-and-positive"),
+            pytest.param(0, 3600, 0, id="zero-and-positive"),
+            pytest.param(3600, 0, 0, id="positive-and-zero"),
+            pytest.param(0, -1, 0, id="zero-and-negative"),
+            pytest.param(-1, 0, 0, id="negative-and-zero"),
+        ],
+    )
+    def test_combines(self, value1: Optional[int], value2: Optional[int], expected: Optional[int]):
+        assert _combine_idle_duration_optional(value1, value2) == expected
 
 
 class TestCombineSpotPolicy:
@@ -563,10 +551,11 @@ class TestCombineBackendOptionsOptional:
         assert combine_opts_none is not opts
 
     def test_combines_same_backend_type(self):
-        opts1 = [VastAIProfileOptions(min_score=100, min_reliability=0.7)]
+        opts1 = [VastAIProfileOptions(min_score=100, min_reliability=0.7, min_inet_down=1000)]
         opts2 = [VastAIProfileOptions(min_score=300, min_reliability=0.95)]
         result = _combine_backend_options_optional(opts1, opts2)
         assert result is not None
         assert len(result) == 1
         assert result[0].min_score == 300
         assert result[0].min_reliability == 0.95
+        assert result[0].min_inet_down == 1000

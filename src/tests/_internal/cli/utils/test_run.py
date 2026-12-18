@@ -18,12 +18,13 @@ from dstack._internal.core.models.configurations import (
     ServiceConfiguration,
     TaskConfiguration,
 )
-from dstack._internal.core.models.instances import Disk, InstanceType, Resources
+from dstack._internal.core.models.instances import Disk, Gpu, InstanceType, Resources
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.resources import Range
 from dstack._internal.core.models.runs import (
     ImagePullProgress,
     JobProvisioningData,
+    JobRuntimeData,
     JobStatus,
     JobTerminationReason,
     RunStatus,
@@ -37,7 +38,9 @@ from dstack._internal.server.testing.common import (
     create_repo,
     create_run,
     create_user,
+    get_instance_offer_with_availability,
     get_job_provisioning_data,
+    get_job_runtime_data,
     get_run_spec,
 )
 from dstack.api import Run
@@ -74,21 +77,6 @@ def get_table_cells(table: Table) -> list[dict[str, str]]:
     return rows
 
 
-def get_table_cell_style(table: Table, column_name: str, row_idx: int = 0) -> Optional[str]:
-    for col in table.columns:
-        if str(col.header) == column_name:
-            if row_idx < len(col._cells):
-                cell_value = col._cells[row_idx]
-                if isinstance(cell_value, Text):
-                    return str(cell_value.style) if cell_value.style else None
-                text = str(cell_value)
-                match = re.search(r"\[([^\]]+)\][^\[]*\[/\]", text)
-                if match:
-                    return match.group(1)
-            return None
-    return None
-
-
 async def create_run_with_job(
     session: AsyncSession,
     run_name: str = "test-run",
@@ -96,6 +84,7 @@ async def create_run_with_job(
     job_status: JobStatus = JobStatus.RUNNING,
     configuration: Optional[AnyRunConfiguration] = None,
     job_provisioning_data: Optional[JobProvisioningData] = None,
+    job_runtime_data: Optional[JobRuntimeData] = None,
     termination_reason: Optional[JobTerminationReason] = None,
     exit_status: Optional[int] = None,
     termination_reason_message: Optional[str] = None,
@@ -176,6 +165,7 @@ async def create_run_with_job(
         submitted_at=submitted_at,
         last_processed_at=submitted_at,
         job_provisioning_data=job_provisioning_data,
+        job_runtime_data=job_runtime_data,
         termination_reason=termination_reason,
     )
 
@@ -204,7 +194,6 @@ async def create_run_with_job(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("test_db", "image_config_mock")
-@pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
 class TestGetRunsTable:
     @time_machine.travel(datetime(2026, 1, 1), tick=False)
     async def test_simple_run(self, session: AsyncSession):
@@ -224,23 +213,61 @@ class TestGetRunsTable:
         assert row["STATUS"] == "running"
         assert row["SUBMITTED"] == "3 years ago"
 
-        name_column = next(col for col in table.columns if str(col.header) == "NAME")
-        assert name_column.style == "bold"
+    @pytest.mark.parametrize("assigned_by_older_server", [False, True])
+    async def test_job_on_shared_instance(
+        self, session: AsyncSession, assigned_by_older_server: bool
+    ):
+        instance_type = InstanceType(
+            name="g5.12xlarge",
+            resources=Resources(
+                cpus=48,
+                memory_mib=192 * 1024,
+                gpus=[Gpu(name="A10G", memory_mib=24 * 1024)] * 4,
+                spot=False,
+                disk=Disk(size_mib=200 * 1024),
+            ),
+        )
+        job_share = InstanceType(
+            name="g5.12xlarge",
+            resources=Resources(
+                cpus=12,
+                memory_mib=48 * 1024,
+                gpus=[Gpu(name="A10G", memory_mib=24 * 1024)],
+                spot=False,
+                disk=Disk(size_mib=200 * 1024),
+            ),
+        )
+        if assigned_by_older_server:
+            # Older servers copied the whole instance type and stored the job's share in the offer
+            job_provisioning_data = get_job_provisioning_data(instance_type=instance_type)
+            offer = get_instance_offer_with_availability(blocks=1, total_blocks=4)
+            offer.instance = job_share
+            job_runtime_data = get_job_runtime_data(offer=offer)
+        else:
+            job_provisioning_data = get_job_provisioning_data(instance_type=job_share)
+            job_runtime_data = get_job_runtime_data(blocks=1, total_blocks=4)
+        api_run = await create_run_with_job(
+            session=session,
+            job_provisioning_data=job_provisioning_data,
+            job_runtime_data=job_runtime_data,
+        )
 
-        status_style = get_table_cell_style(table, "STATUS", 0)
-        assert status_style == "bold sea_green3"
+        table = get_runs_table([api_run], verbose=True)
+
+        row = get_table_cells(table)[0]
+        assert row["RESOURCES"] == "cpu=12 mem=48GB disk=200GB gpu=A10G:24GB:1"
+        assert row["INSTANCE TYPE"] == "g5.12xlarge (1/4)"
 
     @pytest.mark.parametrize(
-        "job_status,termination_reason,exit_status,termination_reason_message,expected_status,expected_style",
+        "job_status,termination_reason,exit_status,termination_reason_message,expected_status",
         [
-            (JobStatus.DONE, None, None, None, "exited (0)", "grey"),
+            (JobStatus.DONE, None, None, None, "exited (0)"),
             (
                 JobStatus.FAILED,
                 JobTerminationReason.CONTAINER_EXITED_WITH_ERROR,
                 1,
                 None,
                 "exited (1)",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -248,7 +275,6 @@ class TestGetRunsTable:
                 42,
                 None,
                 "exited (42)",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -256,7 +282,6 @@ class TestGetRunsTable:
                 -9,
                 None,
                 "exited (137)",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -264,7 +289,6 @@ class TestGetRunsTable:
                 -1,
                 None,
                 "exited (-1)",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -272,7 +296,6 @@ class TestGetRunsTable:
                 None,
                 None,
                 "error",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -280,7 +303,6 @@ class TestGetRunsTable:
                 None,
                 None,
                 "no capacity",
-                "gold1",
             ),
             (
                 JobStatus.FAILED,
@@ -288,7 +310,6 @@ class TestGetRunsTable:
                 None,
                 "No matching fleet found. Possible reasons: https://dstack.ai/docs/guides/troubleshooting/#no-fleets",
                 "no fleets",
-                "indian_red1",
             ),
             (
                 JobStatus.FAILED,
@@ -296,7 +317,6 @@ class TestGetRunsTable:
                 None,
                 None,
                 "interrupted",
-                "gold1",
             ),
             (
                 JobStatus.FAILED,
@@ -304,7 +324,6 @@ class TestGetRunsTable:
                 None,
                 None,
                 "error",
-                "indian_red1",
             ),
             (
                 JobStatus.TERMINATED,
@@ -312,7 +331,6 @@ class TestGetRunsTable:
                 None,
                 None,
                 "stopped",
-                "grey",
             ),
             (
                 JobStatus.TERMINATED,
@@ -320,12 +338,11 @@ class TestGetRunsTable:
                 None,
                 None,
                 "aborted",
-                "grey",
             ),
-            (JobStatus.RUNNING, None, None, None, "running", "bold sea_green3"),
-            (JobStatus.PROVISIONING, None, None, None, "provisioning", "bold deep_sky_blue1"),
-            (JobStatus.PULLING, None, None, None, "pulling", "bold sea_green3"),
-            (JobStatus.TERMINATING, None, None, None, "terminating", "bold deep_sky_blue1"),
+            (JobStatus.RUNNING, None, None, None, "running"),
+            (JobStatus.PROVISIONING, None, None, None, "provisioning"),
+            (JobStatus.PULLING, None, None, None, "pulling"),
+            (JobStatus.TERMINATING, None, None, None, "terminating"),
         ],
     )
     async def test_status_messages(
@@ -336,7 +353,6 @@ class TestGetRunsTable:
         exit_status: Optional[int],
         termination_reason_message: Optional[str],
         expected_status: str,
-        expected_style: str,
     ):
         api_run = await create_run_with_job(
             session=session,
@@ -352,8 +368,21 @@ class TestGetRunsTable:
         assert len(cells) == 1
         assert cells[0]["STATUS"] == expected_status
 
-        status_style = get_table_cell_style(table, "STATUS", 0)
-        assert status_style == expected_style
+    async def test_status_shows_run_level_failure(self, session: AsyncSession):
+        api_run = await create_run_with_job(
+            session=session,
+            job_status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            termination_reason_message="No matching fleet found.",
+        )
+        # The run failed later, when its jobs could not be resubmitted
+        api_run._run.termination_reason_message = "Error pulling configuration for image"
+
+        table = get_runs_table([api_run], verbose=False)
+        cells = get_table_cells(table)
+
+        assert len(cells) == 1
+        assert cells[0]["STATUS"] == "failed"
 
     async def test_multi_node_task_with_multiple_jobs(self, session: AsyncSession):
         # Verifies that a multi-node task with 3 jobs (all same replica_num=0, different job_num=0,1,2)

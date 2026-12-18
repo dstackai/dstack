@@ -13,11 +13,11 @@ from typing import Annotated, Any, Dict, Literal, Optional, Type, Union, get_arg
 
 import mkdocs_gen_files
 import yaml
+from mkdocs.structure.files import File
 from pydantic import BaseModel, RootModel
 from pydantic_core import PydanticUndefined
 
 from dstack._internal.core.models.resources import Range
-from mkdocs.structure.files import File
 
 FILE_PATTERN = "docs/reference/**.md"
 logger = logging.getLogger("mkdocs.plugins.dstack.schema")
@@ -134,7 +134,7 @@ def get_friendly_type(annotation: Any) -> str:
     # Handle Literal — list values
     if get_origin(annotation) is Literal:
         values = [v.value if isinstance(v, Enum) else v for v in get_args(annotation)]
-        return " | ".join(f'"{v}"' for v in values)
+        return " | ".join(_format_literal_value(v) for v in values)
 
     # Handle list
     if get_origin(annotation) is list:
@@ -210,6 +210,15 @@ def get_friendly_type(annotation: Any) -> str:
         return annotation.__name__
 
     return str(annotation)
+
+
+def _format_literal_value(value: Any) -> str:
+    """Spells a `Literal` value the way it's written in YAML."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return f'"{value}"'
+    return str(value)
 
 
 def _enrich_type_from_schema(friendly_type: str, prop_schema: Dict[str, Any]) -> str:

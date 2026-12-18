@@ -16,22 +16,10 @@ export function useLayoutContext() {
 
 const pageMetadata: Record<string, { title: string; description: string; url: string; image: string }> = {
   [ROUTES.HOME]: {
-    title: 'dstack — The orchestration stack for heterogeneous AI compute',
-    description: 'dstack is a unified control plane for GPU provisioning and orchestration that works with any GPU cloud, Kubernetes, or on-prem clusters.',
+    title: 'dstack — The open AI factory stack',
+    description: 'dstack is an open-source orchestration layer for AI workloads on heterogeneous accelerators. It standardizes how data-center operators and cloud tenants manage compute, run training, and deploy serverless inference on GPU clouds, Kubernetes, VMs or bare-metal clusters.',
     url: 'https://dstack.ai/',
     image: 'https://dstack.ai/static-assets/static-assets/images/dstack-social.png',
-  },
-  [ROUTES.SKY]: {
-    title: 'dstack Sky — One account across GPU clouds',
-    description: 'dstack Sky combines GPU capacity from multiple cloud partners with competitive pricing, unified billing, and AI-native orchestration.',
-    url: 'https://dstack.ai/products/sky/',
-    image: 'https://dstack.ai/static-assets/static-assets/images/dstack-sky-social.png',
-  },
-  [ROUTES.FACTORY]: {
-    title: 'dstack Factory — A heterogeneous stack for AI token factories',
-    description: 'dstack Factory is a heterogeneous orchestration stack for AI token factories. It streamlines capacity management, training, and inference deployment and optimization. It includes day-0 support for frontier open models, multi-tenancy, and billing automation.',
-    url: 'https://dstack.ai/products/factory/',
-    image: 'https://dstack.ai/static-assets/static-assets/images/dstack-factory-social.png',
   },
 };
 

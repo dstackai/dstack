@@ -259,6 +259,38 @@ class TestServerConfigManager:
             imports = imports_res.scalars().all()
             assert len(imports) == 1
 
+    class TestInitConfig:
+        def test_writes_config_with_main_project_commented_out(self, tmp_path: Path):
+            with patch.object(settings, "SERVER_DIR_PATH", tmp_path):
+                ServerConfigManager().init_config()
+                manager = ServerConfigManager()
+                assert manager.load_config()
+            assert manager.config is not None
+            assert manager.config.projects is None
+            assert manager.config.encryption is not None
+            assert manager.config.encryption.keys == []
+            assert "# - name: main" in (tmp_path / "config.yml").read_text()
+
+        @pytest.mark.asyncio
+        @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+        async def test_keeps_main_project_backends_on_restart(
+            self, test_db, session: AsyncSession, tmp_path: Path
+        ):
+            owner = await create_user(session=session)
+            project = await create_project(
+                session=session, owner=owner, name=settings.DEFAULT_PROJECT_NAME
+            )
+            with patch.object(settings, "SERVER_DIR_PATH", tmp_path):
+                ServerConfigManager().init_config()
+                await create_backend(session=session, project_id=project.id)
+                manager = ServerConfigManager()
+                assert manager.load_config()
+                await manager.apply_config(session, owner)
+            res = await session.execute(
+                select(BackendModel).where(BackendModel.project_id == project.id)
+            )
+            assert len(res.scalars().all()) == 1
+
 
 class TestCrusoeBackendConfig:
     def test_config_parsing(self, tmp_path: Path):
@@ -432,7 +464,7 @@ class TestKubernetesBackendConfig:
         backend = KubernetesBackend(cast(KubernetesConfig, backend_config))
 
         cluster = backend.compute().region_cluster_map[""]
-        assert cluster.api_client.configuration.host == (  # pyright: ignore[reportAttributeAccessIssue]
+        assert cluster.api_client.configuration.host == (
             "https://gpu-cluster.internal.example.com:6443"
         )
         assert cluster.proxy_jump.hostname == "204.12.171.137"

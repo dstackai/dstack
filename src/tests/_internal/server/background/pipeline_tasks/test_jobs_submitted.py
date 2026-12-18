@@ -24,6 +24,7 @@ from dstack._internal.core.models.configurations import (
     TaskConfiguration,
 )
 from dstack._internal.core.models.envs import Env
+from dstack._internal.core.models.events import EventTargetType
 from dstack._internal.core.models.fleets import FleetNodesSpec, InstanceGroupPlacement
 from dstack._internal.core.models.instances import InstanceStatus
 from dstack._internal.core.models.placement import PlacementGroup
@@ -36,7 +37,12 @@ from dstack._internal.core.models.profiles import (
     Profile,
 )
 from dstack._internal.core.models.resources import CPUSpec, Memory, Range, ResourcesSpec
-from dstack._internal.core.models.runs import JobRuntimeData, JobStatus, JobTerminationReason
+from dstack._internal.core.models.runs import (
+    JobProvisioningData,
+    JobRuntimeData,
+    JobStatus,
+    JobTerminationReason,
+)
 from dstack._internal.core.models.users import GlobalRole
 from dstack._internal.core.models.volumes import (
     VolumeAttachmentData,
@@ -88,6 +94,7 @@ from dstack._internal.server.testing.common import (
     get_run_spec,
     get_ssh_fleet_configuration,
     get_volume_provisioning_data,
+    list_events,
     mock_lease,
 )
 from dstack._internal.utils.common import get_current_datetime, get_or_error
@@ -693,6 +700,8 @@ class TestJobSubmittedWorker:
         assert job.lock_owner is None
         assert job.lock_token is None
         assert job.lock_expires_at is None
+        await session.refresh(fleet)
+        assert fleet.skip_min_processing_interval
         hint_fetch = cast(Mock, worker._pipeline_hinter.hint_fetch)
         hint_fetch.assert_has_calls([call(FleetModel.__name__), call(JobModel.__name__)])
 
@@ -927,8 +936,8 @@ class TestJobSubmittedWorker:
             backend_mock.TYPE = BackendType.AWS
             backend_mock.compute.return_value = compute_mock
             compute_mock.get_offers.return_value = [offer]
-            compute_mock.is_suitable_placement_group.side_effect = (
-                lambda placement_group, _: placement_group.name == selected_pg.name
+            compute_mock.is_suitable_placement_group.side_effect = lambda placement_group, _: (
+                placement_group.name == selected_pg.name
             )
             compute_mock.run_job.return_value = get_job_provisioning_data(
                 backend=BackendType.AWS,
@@ -1193,6 +1202,47 @@ class TestJobSubmittedWorker:
         assert instance.status == InstanceStatus.BUSY
         assert instance.busy_blocks == 1
         get_targeted_instance_offers_mock.assert_not_awaited()
+
+    async def test_assigns_job_to_share_of_shared_instance(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.IDLE,
+            offer=get_instance_offer_with_availability(cpu_count=8, memory_gib=32),
+            job_provisioning_data=get_job_provisioning_data(
+                dockerized=True, hostname="1.2.3.4", cpu_count=8, memory_gib=32
+            ),
+            total_blocks=2,
+            busy_blocks=0,
+        )
+        instance_provisioning_data = instance.job_provisioning_data
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        job = await create_job(session=session, run=run)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        await session.refresh(instance)
+        assert job.instance is not None and job.instance.id == instance.id
+        assert instance.busy_blocks == 1
+        assert instance.job_provisioning_data == instance_provisioning_data
+        job_runtime_data = validate_json_extra_ignore(
+            JobRuntimeData, get_or_error(job.job_runtime_data)
+        )
+        assert (job_runtime_data.blocks, job_runtime_data.total_blocks) == (1, 2)
+        job_provisioning_data = validate_json_extra_ignore(
+            JobProvisioningData, get_or_error(job.job_provisioning_data)
+        )
+        assert job_provisioning_data.hostname == "1.2.3.4"
+        assert job_provisioning_data.instance_type.resources.cpus == 4
+        assert job_provisioning_data.instance_type.resources.memory_mib == 16 * 1024
 
     async def test_assigns_job_to_specific_instance(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
@@ -1557,12 +1607,14 @@ class TestJobSubmittedWorker:
                 cpu_count=2,
                 memory_gib=4,
                 total_blocks=2,
+                price=1,
             ),
             job_provisioning_data=get_job_provisioning_data(
                 backend=BackendType.REMOTE,
                 region="remote",
                 cpu_count=2,
                 memory_gib=4,
+                price=1,
             ),
         )
         selected_worker = await create_instance(
@@ -1583,12 +1635,14 @@ class TestJobSubmittedWorker:
                 cpu_count=2,
                 memory_gib=4,
                 total_blocks=2,
+                price=2,
             ),
             job_provisioning_data=get_job_provisioning_data(
                 backend=BackendType.REMOTE,
                 region="remote",
                 cpu_count=2,
                 memory_gib=4,
+                price=2,
             ),
         )
         run_spec = get_run_spec(
@@ -1678,7 +1732,6 @@ class TestJobSubmittedWorker:
             backend=BackendType.AWS,
             region="eu-west-1",
             price=1,
-            job_provisioning_data=get_job_provisioning_data(region="eu-west-1"),
         )
         selected_worker = await create_instance(
             session=session,
@@ -1689,7 +1742,6 @@ class TestJobSubmittedWorker:
             backend=BackendType.AWS,
             region="eu-west-1",
             price=2,
-            job_provisioning_data=get_job_provisioning_data(region="eu-west-1"),
         )
         run_spec = get_run_spec(
             repo_id=repo.name,
@@ -2424,7 +2476,7 @@ class TestJobSubmittedWorker:
             waiting_master_job=True,
         )
 
-        offer = get_instance_offer_with_availability(backend=BackendType.RUNPOD)
+        offer = get_instance_offer_with_availability(backend=BackendType.SLURM)
         backend_mock = Mock()
         with patch(
             "dstack._internal.server.services.backends.cache.lease_project_backends",
@@ -2432,12 +2484,12 @@ class TestJobSubmittedWorker:
         ):
             compute_mock = Mock(spec=ComputeMockSpec)
             backend_mock.compute.return_value = compute_mock
-            backend_mock.TYPE = BackendType.RUNPOD
+            backend_mock.TYPE = BackendType.SLURM
             compute_mock.get_offers.return_value = [offer]
             compute_mock.run_jobs.return_value = get_compute_group_provisioning_data(
                 job_provisioning_datas=[
-                    get_job_provisioning_data(dockerized=True, backend=BackendType.RUNPOD),
-                    get_job_provisioning_data(dockerized=True, backend=BackendType.RUNPOD),
+                    get_job_provisioning_data(dockerized=True, backend=BackendType.SLURM),
+                    get_job_provisioning_data(dockerized=True, backend=BackendType.SLURM),
                 ]
             )
 
@@ -2459,7 +2511,7 @@ class TestJobSubmittedWorker:
     ):
         """1-node hetero groups use run_job (not run_jobs).
 
-        RunPod Instant Clusters reject pod_count=1; Slurm gets node_count=1 from run_job.
+        Slurm gets node_count=1 from run_job.
         """
         project = await create_project(session=session)
         user = await create_user(session=session)
@@ -2496,7 +2548,7 @@ class TestJobSubmittedWorker:
             waiting_master_job=True,
         )
 
-        offer = get_instance_offer_with_availability(backend=BackendType.RUNPOD)
+        offer = get_instance_offer_with_availability(backend=BackendType.SLURM)
         backend_mock = Mock()
         with patch(
             "dstack._internal.server.services.backends.cache.lease_project_backends",
@@ -2504,10 +2556,10 @@ class TestJobSubmittedWorker:
         ):
             compute_mock = Mock(spec=ComputeMockSpec)
             backend_mock.compute.return_value = compute_mock
-            backend_mock.TYPE = BackendType.RUNPOD
+            backend_mock.TYPE = BackendType.SLURM
             compute_mock.get_offers.return_value = [offer]
             compute_mock.run_job.return_value = get_job_provisioning_data(
-                dockerized=True, backend=BackendType.RUNPOD
+                dockerized=True, backend=BackendType.SLURM
             )
 
             await _process_job(session=session, worker=worker, job_model=job0)
@@ -2806,6 +2858,15 @@ class TestJobSubmittedWorker:
         assert volume.lock_token is None
         assert volume.lock_expires_at is None
         backend_mock.compute.return_value.attach_volume.assert_called_once()
+        attach_events = [
+            e for e in await list_events(session) if e.message == "Volume attached to instance"
+        ]
+        assert len(attach_events) == 1
+        assert {(t.entity_type, t.entity_id) for t in attach_events[0].targets} == {
+            (EventTargetType.VOLUME, volume.id),
+            (EventTargetType.INSTANCE, instance.id),
+            (EventTargetType.JOB, job.id),
+        }
 
     async def test_terminates_job_when_volume_is_locked_for_processing(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
@@ -3079,7 +3140,7 @@ class TestJobSubmittedWorker:
             waiting_master_job=True,
         )
 
-        offer = get_instance_offer_with_availability(backend=BackendType.RUNPOD)
+        offer = get_instance_offer_with_availability(backend=BackendType.SLURM)
         backend_mock = Mock()
         with patch(
             "dstack._internal.server.services.backends.cache.lease_project_backends",
@@ -3087,12 +3148,12 @@ class TestJobSubmittedWorker:
         ):
             compute_mock = Mock(spec=ComputeMockSpec)
             backend_mock.compute.return_value = compute_mock
-            backend_mock.TYPE = BackendType.RUNPOD
+            backend_mock.TYPE = BackendType.SLURM
             compute_mock.get_offers.return_value = [offer]
             compute_mock.run_jobs.return_value = get_compute_group_provisioning_data(
                 job_provisioning_datas=[
-                    get_job_provisioning_data(dockerized=False, backend=BackendType.RUNPOD),
-                    get_job_provisioning_data(dockerized=False, backend=BackendType.RUNPOD),
+                    get_job_provisioning_data(dockerized=False, backend=BackendType.SLURM),
+                    get_job_provisioning_data(dockerized=False, backend=BackendType.SLURM),
                 ]
             )
 

@@ -11,6 +11,14 @@ from dstack._internal.core.services.configs import ConfigManager
 from dstack.api import Client
 
 
+def set_completer(action: argparse.Action, completer: BaseCompleter) -> None:
+    """
+    Sets the completer that argcomplete uses for the argument's values.
+    """
+    # argcomplete reads the `completer` attribute, which `argparse.Action` does not declare.
+    setattr(action, "completer", completer)
+
+
 class BaseAPINameCompleter(BaseCompleter, ABC):
     """
     Base class for name completers that fetch resource names via the API.
