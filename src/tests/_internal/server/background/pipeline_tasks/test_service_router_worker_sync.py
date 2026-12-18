@@ -588,7 +588,9 @@ class TestServiceRouterWorkerSyncWorker:
         ssh_error = SSHError("connection refused")
         tunnel_mock.return_value.__aenter__ = AsyncMock(side_effect=ssh_error)
         tunnel_mock.return_value.__aexit__ = AsyncMock(return_value=False)
-        with patch("dstack._internal.server.services.ssh.SSHTunnel", tunnel_mock):
+        with patch(
+            "dstack._internal.server.services.ssh_targets.containers.SSHTunnel", tunnel_mock
+        ):
             await worker.process(item)
 
         assert (

@@ -14,7 +14,7 @@ from dstack._internal.core.services.ssh.tunnel import (
 )
 from dstack._internal.server.models import JobModel
 from dstack._internal.server.services.jobs import get_job_spec
-from dstack._internal.server.services.ssh import container_ssh_tunnel
+from dstack._internal.server.services.ssh_targets.containers import container_ssh_tunnel
 from dstack._internal.utils.common import get_or_error
 
 SSH_CONNECT_TIMEOUT = timedelta(seconds=10)

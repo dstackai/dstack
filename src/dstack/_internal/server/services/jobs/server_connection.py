@@ -21,7 +21,7 @@ from dstack._internal.core.services.ssh.tunnel import (
 )
 from dstack._internal.server import settings
 from dstack._internal.server.models import JobModel
-from dstack._internal.server.services.ssh import get_container_ssh_credentials
+from dstack._internal.server.services.ssh_targets.containers import get_container_ssh_credentials
 from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.path import make_tmp_symlink_to_dir

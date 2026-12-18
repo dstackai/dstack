@@ -1,0 +1,168 @@
+import shutil
+import threading
+from collections.abc import Generator, Hashable
+from contextlib import contextmanager
+from pathlib import Path
+from weakref import WeakValueDictionary
+
+from dstack._internal.core.errors import SSHError
+from dstack._internal.server.services.ssh_connections.connection import (
+    SSHMasterConnection,
+    get_conn_dir_name,
+)
+from dstack._internal.server.services.ssh_connections.spec import (
+    SSHConnectionKey,
+    SSHConnectionSpec,
+)
+from dstack._internal.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+# The pool has a sync interface because runner/shim clients and their callers are sync.
+class SSHConnectionPool:
+    """
+    A cache of SSH master connections, keyed by `SSHConnectionSpec.key`.
+
+    Connections are opened lazily and kept until they die (`ControlPersist` reaps idle ones),
+    are invalidated by a caller, or are dropped with their owner.
+
+    The pool owns its base dir exclusively: `start()` removes everything in it, so multiple
+    processes must not share one base dir.
+    """
+
+    def __init__(self, base_dir: Path):
+        """
+        Args:
+            base_dir: The dir for connection dirs.
+        """
+        self._base_dir = base_dir
+        self._connections: dict[SSHConnectionKey, SSHMasterConnection] = {}
+        """
+        Opened connections. An entry is added, replaced, or removed only by a thread holding
+        the key's access lock, so a thread holding it can read the entry without `_state_lock`.
+        """
+        # Use `WeakValueDictionary` for automatic GC of unused locks and avoid manual refcounting.
+        # A lock is expected to exist only while a thread holds a strong reference to it.
+        self._access_locks: WeakValueDictionary[SSHConnectionKey, threading.Lock] = (
+            WeakValueDictionary()
+        )
+        """Per-key locks that serialize opening, checking, and closing a key's connection."""
+        self._closed = False
+        self._state_lock = threading.Lock()
+        """
+        Guards `_connections` writes and iteration, `_access_locks`, and `_closed`.
+        Held only for the operations on them, never while opening or closing a connection.
+        Lock order: a key's access lock, then `_state_lock`.
+        """
+
+    @contextmanager
+    def connection(self, spec: SSHConnectionSpec) -> Generator[SSHMasterConnection, None, None]:
+        """
+        Yields an open connection for `spec`.
+
+        If `spec.reusable`, the connection is taken from the pool or opened and cached,
+        and stays open after the block. Otherwise, a connection is opened for the block
+        and closed after it.
+
+        Raises:
+            SSHError: the connection could not be opened, or the pool is closed.
+        """
+        if spec.reusable:
+            yield self._get_or_open(spec)
+            return
+        conn = SSHMasterConnection(spec)
+        conn.open()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def invalidate(self, conn: SSHMasterConnection) -> None:
+        """
+        Drops `conn` from the pool and closes it, so that the next call opens a new connection.
+        Does nothing if the pool no longer holds this exact connection, e.g. if another caller
+        has already replaced it.
+        """
+        with self._get_access_lock(conn.key):
+            if self._connections.get(conn.key) is not conn:
+                return
+            self._drop_locked(conn.key)
+
+    def drop_owner(self, owner: Hashable) -> None:
+        """Drops and closes all pooled connections of `owner`."""
+        with self._state_lock:
+            candidates = [
+                key for key, conn in self._connections.items() if conn.spec.owner == owner
+            ]
+        for key in candidates:
+            with self._get_access_lock(key):
+                conn = self._connections.get(key)
+                if conn is not None and conn.spec.owner == owner:
+                    self._drop_locked(key)
+
+    def start(self) -> None:
+        """
+        Removes connection dirs left by a previous process (e.g. after SIGKILL).
+        Must be called before the pool is used.
+        Leftover live masters are reaped by `ControlPersist`.
+        """
+        shutil.rmtree(self._base_dir, ignore_errors=True)
+
+    def close(self) -> None:
+        """
+        Closes all connections and prevents new ones from being opened.
+        Safe to call concurrently with in-flight `connection()` calls,
+        which raise `SSHError` after `close()`.
+        """
+        with self._state_lock:
+            self._closed = True
+            # self._connections holds cached connections, and
+            # self._access_locks may hold mid-open connections not yet cached.
+            keys = set(self._connections) | set(self._access_locks.keys())
+        logger.debug("Closing %d SSH connection(s)", len(keys))
+        for key in keys:
+            self._drop(key)
+
+    def _get_or_open(self, spec: SSHConnectionSpec) -> SSHMasterConnection:
+        key = spec.key
+        with self._get_access_lock(key):
+            with self._state_lock:
+                closed = self._closed
+            if closed:
+                raise SSHError("The SSH connection pool is closed")
+            conn = self._connections.get(key)
+            if conn is not None:
+                if conn.is_alive():
+                    return conn
+                # The master process is gone — evict and reopen.
+                logger.debug("SSH connection %s is dead, reopening", key)
+                self._drop_locked(key)
+            conn = SSHMasterConnection(spec, conn_dir=self._base_dir / get_conn_dir_name(key))
+            conn.open()
+            with self._state_lock:
+                self._connections[key] = conn
+            return conn
+
+    def _drop(self, key: SSHConnectionKey) -> None:
+        with self._get_access_lock(key):
+            self._drop_locked(key)
+
+    def _drop_locked(self, key: SSHConnectionKey) -> None:
+        with self._state_lock:
+            conn = self._connections.pop(key, None)
+        if conn is None:
+            return
+        try:
+            conn.close()
+        except Exception:
+            logger.exception("Failed to close SSH connection %s", key)
+
+    def _get_access_lock(self, key: SSHConnectionKey) -> threading.Lock:
+        with self._state_lock:
+            lock = self._access_locks.get(key)
+            if lock is not None:
+                return lock
+            lock = threading.Lock()
+            self._access_locks[key] = lock
+            return lock

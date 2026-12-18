@@ -12,7 +12,7 @@ from dstack._internal.core.models.runs import (
     JobRuntimeData,
 )
 from dstack._internal.server.models import ProjectModel, RunModel
-from dstack._internal.server.services.ssh import get_container_ssh_credentials
+from dstack._internal.server.services.ssh_targets.containers import get_container_ssh_credentials
 from dstack._internal.server.testing.common import (
     create_instance,
     create_job,

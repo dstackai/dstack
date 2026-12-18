@@ -140,7 +140,9 @@ def worker() -> JobRunningWorker:
 @pytest.fixture
 def ssh_tunnel_mock(monkeypatch: pytest.MonkeyPatch) -> Mock:
     mock = MagicMock(spec_set=SSHTunnel)
-    monkeypatch.setattr("dstack._internal.server.services.runner.pool.SSHTunnel", mock)
+    monkeypatch.setattr(
+        "dstack._internal.server.services.ssh_connections.connection.SSHTunnel", mock
+    )
     return mock
 
 
@@ -507,7 +509,9 @@ class TestJobRunningWorker:
         )
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -587,7 +591,9 @@ class TestJobRunningWorker:
         before_processed_at = job.last_processed_at
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch.object(RunnerClient, "_healthcheck") as healthcheck_mock,
             patch.object(RunnerClient, "submit_job") as submit_job_mock,
             patch.object(RunnerClient, "upload_code") as upload_code_mock,
@@ -1184,7 +1190,7 @@ class TestJobRunningWorker:
 
         try:
             with (
-                patch("dstack._internal.server.services.runner.pool.SSHTunnel"),
+                patch("dstack._internal.server.services.ssh_connections.connection.SSHTunnel"),
                 patch.object(RunnerClient, "_healthcheck") as healthcheck_mock,
                 patch.object(RunnerClient, "submit_job") as submit_job_mock,
             ):
@@ -1323,7 +1329,9 @@ class TestJobRunningWorker:
         )
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
         ):
             from dstack._internal.core.errors import SSHError
 
@@ -1339,7 +1347,9 @@ class TestJobRunningWorker:
         assert events[0].message == "Job became unreachable"
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             time_machine.travel(job.disconnected_at + timedelta(minutes=5), tick=False),
         ):
             from dstack._internal.core.errors import SSHError
@@ -1422,7 +1432,7 @@ class TestJobRunningWorker:
             instance_assigned=True,
         )
         monkeypatch.setattr(
-            "dstack._internal.server.services.runner.pool.SSHTunnel",
+            "dstack._internal.server.services.ssh_connections.connection.SSHTunnel",
             Mock(return_value=MagicMock()),
         )
         shim_client_mock = Mock()
@@ -1498,7 +1508,7 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel"),
+            patch("dstack._internal.server.services.ssh_connections.connection.SSHTunnel"),
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -1821,7 +1831,9 @@ class TestJobRunningWorker:
 
         with (
             patch.object(server_settings, "SERVER_DIR_PATH", tmp_path),
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -1845,7 +1857,9 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -1897,7 +1911,7 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel"),
+            patch("dstack._internal.server.services.ssh_connections.connection.SSHTunnel"),
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -1937,7 +1951,9 @@ class TestJobRunningWorker:
         )
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
         ):
             ssh_tunnel_cls.side_effect = SSHError
             await _process_job(session, worker, job)
@@ -1951,7 +1967,9 @@ class TestJobRunningWorker:
         assert events[0].message == "Job became unreachable"
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             time_machine.travel(job.disconnected_at + timedelta(minutes=5), tick=False),
         ):
             ssh_tunnel_cls.side_effect = SSHError
@@ -2061,7 +2079,9 @@ class TestJobRunningWorker:
             instance_assigned=True,
         )
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2184,7 +2204,7 @@ class TestJobRunningWorker:
             instance_assigned=True,
         )
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel"),
+            patch("dstack._internal.server.services.ssh_connections.connection.SSHTunnel"),
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2295,7 +2315,9 @@ class TestJobRunningWorker:
             )
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2384,7 +2406,9 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2475,7 +2499,9 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2559,7 +2585,9 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2656,7 +2684,9 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,

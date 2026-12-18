@@ -60,6 +60,7 @@ from dstack._internal.server.services.instances import (
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.runner import client as runner_client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
+from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
 from dstack._internal.utils.common import get_current_datetime, get_or_error, run_async
 from dstack._internal.utils.logging import get_logger
 
@@ -275,7 +276,7 @@ async def _run_instance_check(
             check_instance_health=check_instance_health,
             check_instance_info=check_instance_info,
         )
-    except runner_client.PeerConnectionError as e:
+    except PeerConnectionError as e:
         return InstanceCheck(reachable=False, message=f"SSH or tunnel error: {e}")
 
 
