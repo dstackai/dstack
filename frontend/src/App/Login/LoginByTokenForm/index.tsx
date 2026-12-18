@@ -48,11 +48,12 @@ export const LoginByTokenForm: React.FC = () => {
                     control={control}
                     name="token"
                     type={isTokenVisible ? 'text' : 'password'}
-                    secondaryControl={
+                    inlineAction={
                         <TokenVisibilityButton
                             disabled={isLoading || !token}
                             visible={isTokenVisible}
                             onChange={setIsTokenVisible}
+                            variant="inline-icon"
                         />
                     }
                     disabled={isLoading}

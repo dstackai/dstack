@@ -8,4 +8,6 @@ export type FormInputProps<T extends FieldValues> = Omit<InputProps, 'value' | '
     Pick<ControllerProps<T>, 'control' | 'name' | 'rules' | 'defaultValue'> & {
         leftContent?: ReactNode;
         hotspotId?: string;
+        /** Rendered inside the input at its right edge. */
+        inlineAction?: ReactNode;
     };
