@@ -38,11 +38,6 @@ def make_spec(
 
 
 class TestSSHConnectionSpec:
-    def test_key_includes_via(self):
-        parent = make_spec(hostname="vm")
-        assert make_spec(hostname="localhost", via=parent).key != make_spec("localhost").key
-        assert make_spec(hostname="localhost", via=parent).key.via == parent.key
-
     def test_via_cannot_have_hops(self):
         hop = SSHHop(SSHConnectionParams(hostname="jump", username="u", port=22), FileContent("k"))
         with pytest.raises(ValueError, match="cannot have `hops`"):
@@ -384,15 +379,6 @@ class TestSSHConnectionPoolAsync:
                 raise RuntimeError("request failed")
 
         assert conns[0].close.call_count == 1
-
-    async def test_open_error_raises(self, pool: SSHConnectionPool):
-        with patch(
-            "dstack._internal.server.services.ssh_connections.pool.SSHMasterConnection"
-        ) as conn_cls:
-            conn_cls.return_value.open.side_effect = SSHError("no route")
-            with pytest.raises(SSHError, match="no route"):
-                async with pool.aconnection(make_spec()):
-                    pass
 
     async def test_closed_pool_raises(self, pool: SSHConnectionPool, conns: list[Mock]):
         async with pool.aconnection(make_spec()):

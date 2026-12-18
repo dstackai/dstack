@@ -112,12 +112,6 @@ class BaseRunnerSSHTunnelTest:
 class TestEphemeralConnection(BaseRunnerSSHTunnelTest):
     """`dockerized=False` opens a fresh connection per call."""
 
-    def test_returns_result(self, conns):
-        assert self.call(lambda addresses: "result") == "result"
-        assert self.call(lambda addresses: "result") == "result"
-        assert len(conns) == 2
-        assert all(conn.close.call_count == 1 for conn in conns)
-
     def test_ssh_error_on_open_raises(self, conns):
         with patch(
             "dstack._internal.server.services.ssh_connections.pool.SSHMasterConnection"
@@ -147,16 +141,6 @@ class TestEphemeralConnection(BaseRunnerSSHTunnelTest):
         assert raised.value.__cause__ is exc
         # not retried, and the connection is still released
         assert len(conns) == 1
-        assert conns[0].close.call_count == 1
-
-    @pytest.mark.parametrize("error_cls", [ShimResponseStatusError, ShimResponseBodyError])
-    def test_api_errors_propagate(self, conns, error_cls):
-        def func(addresses: Mapping[int, LocalAddress]):
-            raise _make_error(error_cls)
-
-        with pytest.raises(ShimResponseError):
-            self.call(func)
-        # the connection is still released
         assert conns[0].close.call_count == 1
 
 

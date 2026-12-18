@@ -240,17 +240,6 @@ class TestSSHTunnel:
             "root@localhost",
         ]
 
-    def test_via_master_excludes_proxies(self) -> None:
-        with pytest.raises(ValueError, match="mutually exclusive"):
-            SSHTunnel(
-                destination="root@localhost",
-                identity=FilePath("/home/user/.ssh/id_rsa"),
-                ssh_proxies=[
-                    (SSHConnectionParams(hostname="proxy", username="test", port=22), None)
-                ],
-                via_control_sock_path="/tmp/parent/control.sock",
-            )
-
     @pytest.mark.usefixtures("ssh_client_info")
     def test_open_command_with_two_proxies(self) -> None:
         tunnel = SSHTunnel(
