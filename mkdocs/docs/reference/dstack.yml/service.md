@@ -279,3 +279,11 @@ Backend-specific options that only take effect for offers of the respective back
       show_root_heading: false
       type:
         required: true
+
+#### `backend_options[n][type=verda]` { #backend_options-verda data-toc-label="verda" }
+
+#SCHEMA# dstack._internal.core.backends.verda.profile_options.VerdaProfileOptions
+    overrides:
+      show_root_heading: false
+      type:
+        required: true

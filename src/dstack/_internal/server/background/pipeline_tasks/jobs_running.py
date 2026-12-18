@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, contains_eager, joinedload, load_only, selectinload
 
 from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT, DSTACK_SHIM_HTTP_PORT
+from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import (
     NetworkMode,
     RegistryAuth,
@@ -676,6 +677,14 @@ async def _process_provisioning_status(
             # Expected while the instance is still booting
             logger.debug("%s: shim is unreachable: %s", fmt(context.job_model), e)
             success = False
+        except _UnsupportedFilesystem as e:
+            _terminate_job(
+                job_model=context.job_model,
+                job_update_map=result.job_update_map,
+                termination_reason=JobTerminationReason.VOLUME_ERROR,
+                termination_reason_message=str(e),
+            )
+            return
         except client.ShimResponseError as e:
             logger.warning(
                 "%s: shim did not accept the task submission: %s", fmt(context.job_model), e
@@ -1390,6 +1399,10 @@ def _should_wait_for_replica_provisioning(context: _ProcessContext) -> bool:
     return False
 
 
+class _UnsupportedFilesystem(Exception):
+    pass
+
+
 @runner_ssh_tunnel
 def _process_provisioning_with_shim(
     addresses: Mapping[int, client.LocalAddress],
@@ -1411,6 +1424,10 @@ def _process_provisioning_with_shim(
         logger.debug("%s: shim is not available yet", fmt(job_model))
         return False
 
+    if any(v.get_backend() == BackendType.VERDA for v in volumes) and (
+        not resp.verda_sfs or not shim_client.is_api_v2_supported()
+    ):
+        raise _UnsupportedFilesystem("Verda SFS requires a compatible shim with mount.nfs")
     image_name, registry_auth = resolve_provisioning_image(job_spec.image_name, registry_auth, jpd)
 
     registry_username = ""
@@ -1429,6 +1446,12 @@ def _process_provisioning_with_shim(
         else:
             assert False, f"unexpected mount point: {mount!r}"
 
+    volumes = [
+        volume.model_copy(update={"name": f"{volume.name}-{job_model.id}"})
+        if volume.configuration.shared_attachment
+        else volume
+        for volume in volumes
+    ]
     for volume, volume_mount in zip(volumes, volume_mounts):
         volume_mount.name = volume.name
 

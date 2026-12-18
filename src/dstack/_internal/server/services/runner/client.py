@@ -642,6 +642,7 @@ class ShimClient:
         message: Optional[str] = None,
         *,
         timeout: int = 10,
+        request_timeout: int = REQUEST_TIMEOUT,
     ) -> None:
         if not self.is_api_v2_supported():
             raise ShimAPIVersionError()
@@ -650,7 +651,13 @@ class ShimClient:
             termination_message=message or "",
             timeout=timeout,
         )
-        self._request("POST", f"/api/tasks/{task_id}/terminate", body, raise_for_status=True)
+        self._request(
+            "POST",
+            f"/api/tasks/{task_id}/terminate",
+            body,
+            raise_for_status=True,
+            timeout=request_timeout,
+        )
 
     def remove_task(self, task_id: "_TaskID") -> None:
         if not self.is_api_v2_supported():
@@ -732,12 +739,13 @@ class ShimClient:
         body: Optional[CoreModel] = None,
         *,
         raise_for_status: bool = False,
+        timeout: int = REQUEST_TIMEOUT,
     ) -> httpx2.Response:
         if body is not None:
             json = body.model_dump()
         else:
             json = None
-        resp = self._client.request(method, path, json=json)
+        resp = self._client.request(method, path, json=json, timeout=timeout)
         if raise_for_status:
             self._raise_for_status(resp)
         return resp
@@ -840,11 +848,13 @@ def _volume_to_shim_volume_info(volume: Volume, instance_id: str) -> ShimVolumeI
     attachment_data = volume.get_attachment_data_for_instance(instance_id)
     if attachment_data is not None:
         device_name = attachment_data.device_name
+    nfs_source = attachment_data.nfs_source if attachment_data else None
     return ShimVolumeInfo(
+        nfs_source=nfs_source,
         backend=volume.configuration.backend.value,
         name=volume.name,
         volume_id=get_or_error(volume.volume_id),
-        init_fs=not volume.external,
+        init_fs=not volume.external and nfs_source is None,
         device_name=device_name,
     )
 

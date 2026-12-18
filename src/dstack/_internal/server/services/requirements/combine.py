@@ -86,7 +86,7 @@ def _combine_backend_options(
     by_type: dict[str, AnyBackendProfileOptions] = {opt.type: opt for opt in value1}
     for opt in value2:
         if opt.type in by_type:
-            by_type[opt.type] = by_type[opt.type].combine(opt)
+            by_type[opt.type] = by_type[opt.type].combine_matching(opt)
         else:
             by_type[opt.type] = opt.model_copy(deep=True)
     return list(by_type.values())

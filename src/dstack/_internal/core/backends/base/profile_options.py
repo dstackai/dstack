@@ -2,11 +2,18 @@ from abc import ABC, abstractmethod
 from typing import Generic, Optional, Sequence, Type, TypeVar
 
 from dstack._internal.core.models.common import CoreModel
+from dstack._internal.utils.combine import CombineError
 
 T = TypeVar("T", bound="BackendProfileOptions")
 
 
 class BackendProfileOptions(CoreModel, ABC, Generic[T]):
+    def combine_matching(self: T, other: "BackendProfileOptions") -> T:
+        if not isinstance(other, type(self)):
+            raise CombineError("Cannot combine options for different backends")
+
+        return self.combine(other)
+
     @abstractmethod
     def combine(self, other: T) -> T: ...
 

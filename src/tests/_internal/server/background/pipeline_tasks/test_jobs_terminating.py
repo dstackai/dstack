@@ -20,7 +20,7 @@ from dstack._internal.core.models.runs import (
     RunStatus,
     RunTerminationReason,
 )
-from dstack._internal.core.models.volumes import VolumeStatus
+from dstack._internal.core.models.volumes import VerdaVolumeConfiguration, VolumeStatus
 from dstack._internal.core.services.ssh.tunnel import SSHTunnel
 from dstack._internal.server.background.pipeline_tasks.jobs_terminating import (
     JobTerminatingFetcher,
@@ -1316,6 +1316,58 @@ class TestJobTerminatingWorker:
         assert job.instance_assigned
         assert job.instance is None
         assert instance.busy_blocks == 1
+
+    async def test_verda_detaches_only_after_last_job(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            backend=BackendType.VERDA,
+            configuration=VerdaVolumeConfiguration(
+                name="models", region="FIN-01", volume_id=str(uuid.uuid4())
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(),
+        )
+        instance = await create_instance(
+            session=session, project=project, status=InstanceStatus.BUSY, volumes=[volume]
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        jobs = [
+            await create_job(
+                session=session,
+                run=run,
+                status=JobStatus.TERMINATING,
+                job_num=i,
+                termination_reason=JobTerminationReason.TERMINATED_BY_USER,
+                job_provisioning_data=get_job_provisioning_data(
+                    backend=BackendType.VERDA, region="FIN-01"
+                ),
+                job_runtime_data=get_job_runtime_data(volume_names=["models"]),
+                instance=instance,
+            )
+            for i in range(2)
+        ]
+        for job in jobs:
+            _lock_job(job)
+        await session.commit()
+        backend = Mock()
+        compute = Mock(spec=ComputeMockSpec)
+        backend.compute.return_value = compute
+        compute.is_volume_detached.return_value = True
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(backend),
+        ):
+            await worker.process(_job_to_pipeline_item(jobs[0]))
+            compute.detach_volume.assert_not_called()
+            await worker.process(_job_to_pipeline_item(jobs[1]))
+            compute.detach_volume.assert_called_once()
 
     async def test_detaches_job_volumes_on_shared_instance(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker

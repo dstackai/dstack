@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,10 +24,41 @@ func prepareVolumes(ctx context.Context, taskConfig TaskConfig) error {
 	}
 	log.Debug(ctx, "Preparing volumes...")
 	for _, volume := range taskConfig.Volumes {
-		err := formatAndMountVolume(ctx, volume)
+		var err error
+		if volume.Backend == "verda" {
+			err = mountVerdaSFS(ctx, volume)
+		} else {
+			err = formatAndMountVolume(ctx, volume)
+		}
 		if err != nil {
 			return fmt.Errorf("format and mount volume: %w", err)
 		}
+	}
+	return nil
+}
+
+var verdaSource = regexp.MustCompile(`^nfs[.][a-z0-9-]+[.]datacrunch[.]io:/?[a-zA-Z0-9_-]+$`)
+
+func mountVerdaSFS(ctx context.Context, volume VolumeInfo) error {
+	if volume.InitFs || !verdaSource.MatchString(volume.NFSSource) ||
+		volume.Name == "" || volume.Name == "." || volume.Name == ".." ||
+		filepath.Base(volume.Name) != volume.Name {
+		return errors.New("invalid Verda shared filesystem")
+	}
+
+	target := getVolumeMountPoint(volume.Name)
+	if err := os.MkdirAll(target, 0755); err != nil {
+		return err
+	}
+
+	info, err := os.Lstat(target)
+	if err != nil || !info.IsDir() {
+		return errors.New("invalid NFS mount directory")
+	}
+
+	cmd := exec.CommandContext(ctx, "mount", "-t", "nfs", "-o", "nconnect=16", volume.NFSSource, target)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("mount NFS: %w: %s", err, output)
 	}
 	return nil
 }

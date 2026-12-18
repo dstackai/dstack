@@ -45,6 +45,7 @@ from dstack._internal.core.models.runs import (
 )
 from dstack._internal.core.models.users import GlobalRole
 from dstack._internal.core.models.volumes import (
+    VerdaVolumeConfiguration,
     VolumeAttachmentData,
     VolumeMountPoint,
     VolumeStatus,
@@ -2789,6 +2790,93 @@ class TestJobSubmittedWorker:
         assert job.lock_expires_at is None
         assert instance.status == InstanceStatus.IDLE
         assert instance.busy_blocks == 0
+
+    @pytest.mark.parametrize("new_instance", [False, True])
+    async def test_retries_shared_filesystem_after_concurrent_attachment(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker, new_instance: bool
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            configuration=VerdaVolumeConfiguration(name="models", region="FIN-01", size="50GB"),
+            volume_provisioning_data=get_volume_provisioning_data(),
+            backend=BackendType.VERDA,
+            region="FIN-01",
+        )
+        volume.lock_owner = f"{JobSubmittedPipeline.__name__}:{uuid.uuid4()}"
+        volume.lock_token = uuid.uuid4()
+        volume.lock_expires_at = get_current_datetime() + timedelta(minutes=1)
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.BUSY,
+            busy_blocks=1,
+            backend=BackendType.VERDA,
+            region="FIN-01",
+        )
+        run_spec = get_run_spec(repo_id=repo.name)
+        run_spec.configuration.volumes = [VolumeMountPoint(name=volume.name, path="/volume")]
+        run = await create_run(
+            session=session, project=project, repo=repo, user=user, run_spec=run_spec
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            fleet=fleet,
+            instance=instance,
+            instance_assigned=True,
+        )
+
+        if new_instance:
+            instance.status = InstanceStatus.PENDING
+            instance.provisioning_job_id = job.id
+            instance.job_provisioning_data = None
+            instance.offer = None
+
+        compute = Mock(spec=ComputeMockSpec)
+        compute.get_offers.return_value = [
+            get_instance_offer_with_availability(backend=BackendType.VERDA, region="FIN-01")
+        ]
+        compute.run_job.return_value = get_job_provisioning_data(
+            dockerized=True, backend=BackendType.VERDA, region="FIN-01"
+        )
+        compute.attach_volume.return_value = VolumeAttachmentData()
+        backend = Mock(TYPE=BackendType.VERDA)
+        backend.compute.return_value = compute
+        with (
+            patch(
+                "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+                mock_lease(backend),
+            ),
+            patch(
+                "dstack._internal.server.services.backends.cache.lease_project_backends",
+                mock_lease([backend]),
+            ),
+        ):
+            await _process_job(session=session, worker=worker, job_model=job)
+
+            await session.refresh(job)
+            assert job.status == JobStatus.SUBMITTED
+            assert job.lock_token is None
+            compute.attach_volume.assert_not_called()
+
+            volume.lock_owner = None
+            volume.lock_token = None
+            volume.lock_expires_at = None
+            await _process_job(session=session, worker=worker, job_model=job)
+
+        await session.refresh(job)
+        assert job.status == JobStatus.PROVISIONING
+        assert job.instance_id == instance.id
+        assert compute.run_job.call_count == int(new_instance)
+        compute.attach_volume.assert_called_once()
 
     async def test_attaches_volume_on_existing_instance(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker

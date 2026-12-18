@@ -654,14 +654,23 @@ class TestShimClientV2(BaseShimClientTest):
         }
         self.assert_request(http_mock, 1, "POST", "/api/tasks", expected_request)
 
-    def test_terminate_task(self, client: ShimClient, http_mock: HTTPMock):
+    @pytest.mark.parametrize("request_timeout", [9, 30])
+    def test_terminate_task(self, client: ShimClient, http_mock: HTTPMock, request_timeout: int):
         task_id = "c514f4ee-dfe7-472c-99a3-047178aafb5b"
         url = f"/api/tasks/{task_id}/terminate"
         http_mock.post(SHIM_URL + url, status_code=200)
 
-        client.terminate_task(uuid.UUID(task_id), "TEST_REASON", "test message", timeout=5)
+        client.terminate_task(
+            uuid.UUID(task_id),
+            "TEST_REASON",
+            "test message",
+            timeout=5,
+            request_timeout=request_timeout,
+        )
 
         assert http_mock.call_count == 2
+        assert http_mock.last_request.timeout["read"] == request_timeout
+        assert http_mock.request_history[0].timeout["read"] == 9
         self.assert_request(http_mock, 0, "GET", "/api/healthcheck")
         expected_request = {
             "termination_reason": "TEST_REASON",

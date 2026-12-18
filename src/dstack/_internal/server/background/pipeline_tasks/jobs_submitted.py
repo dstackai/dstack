@@ -418,6 +418,7 @@ class _TerminateSubmittedJobResult:
 class _VolumeAttachmentPayload:
     volume_model: VolumeModel
     attachment_data: str
+    reused: bool = False
 
 
 @dataclass
@@ -425,6 +426,7 @@ class _VolumeAttachmentResult:
     attachments: list[_VolumeAttachmentPayload]
     locked_volume_ids: list[uuid.UUID]
     termination_message: Optional[str] = None
+    retry: bool = False
 
 
 @dataclass
@@ -1418,7 +1420,7 @@ async def _process_existing_instance_provisioning(
     item: JobSubmittedPipelineItem,
     context: _SubmittedJobContext,
     prepared_job_volumes: _PreparedJobVolumes,
-) -> _ExistingInstanceProvisioning:
+) -> Union[_ExistingInstanceProvisioning, _RetrySubmittedJobResult]:
     instance_model = get_or_error(context.job_model.instance)
     volume_attachment_result = await _process_volume_attachments(
         item=item,
@@ -1427,6 +1429,9 @@ async def _process_existing_instance_provisioning(
         prepared_job_volumes=prepared_job_volumes,
         job_provisioning_data=get_or_error(get_instance_provisioning_data(instance_model)),
     )
+    if volume_attachment_result.retry:
+        return _RetrySubmittedJobResult()
+
     return _ExistingInstanceProvisioning(
         volume_attachment_result=volume_attachment_result,
     )
@@ -1627,6 +1632,8 @@ async def _apply_new_capacity_provisioning(
         placement_group_cleanup=provisioning.placement_group_cleanup,
     )
 
+    attachment = provisioning.volume_attachment_result
+    retry_attachment = attachment is not None and attachment.retry
     instance_models, _ = await _materialize_newly_provisioned_capacity(
         session=session,
         context=fresh_context,
@@ -1634,14 +1641,22 @@ async def _apply_new_capacity_provisioning(
         provisioning_data=provisioning.provisioning_data,
         offer=provisioning.offer,
         effective_profile=provisioning.effective_profile,
+        retry_attachment=retry_attachment,
     )
-    if provisioning.volume_attachment_result is not None:
+    if retry_attachment:
+        await _unlock_related_fleet(
+            session=session, item=item, fleet_id=provisioning.locked_fleet_id
+        )
+        await _reset_job_lock_for_retry(session=session, item=item)
+        return
+
+    if attachment is not None:
         assert len(instance_models) == 1
         await _apply_volume_attachment_result(
             session=session,
             job_model=fresh_context.job_model,
             instance_model=instance_models[0],
-            volume_attachment_result=provisioning.volume_attachment_result,
+            volume_attachment_result=attachment,
         )
     _release_replica_jobs_from_master_wait(
         job_model=fresh_context.job_model,
@@ -1673,6 +1688,7 @@ async def _materialize_newly_provisioned_capacity(
     provisioning_data: Union[JobProvisioningData, ComputeGroupProvisioningData],
     offer: InstanceOfferWithAvailability,
     effective_profile: Profile,
+    retry_attachment: bool,
 ) -> tuple[list[InstanceModel], Optional[ComputeGroupModel]]:
     (
         provisioned_jobs,
@@ -1695,6 +1711,7 @@ async def _materialize_newly_provisioned_capacity(
         job_provisioning_datas=job_provisioning_datas,
         offer=offer,
         effective_profile=effective_profile,
+        retry_attachment=retry_attachment,
     )
 
     logger.info(
@@ -1735,6 +1752,7 @@ async def _promote_or_create_instance_models_for_provisioned_jobs(
     job_provisioning_datas: list[JobProvisioningData],
     offer: InstanceOfferWithAvailability,
     effective_profile: Profile,
+    retry_attachment: bool,
 ) -> list[InstanceModel]:
     provisioned_job_models = _get_job_models_for_jobs(context.run_model.jobs, provisioned_jobs)
     instance_models: list[InstanceModel] = []
@@ -1748,8 +1766,9 @@ async def _promote_or_create_instance_models_for_provisioned_jobs(
     ):
         provisioned_job_model.fleet_id = fleet_model.id
         provisioned_job_model.job_provisioning_data = job_provisioning_data.model_dump_json()
-        switch_job_status(session, provisioned_job_model, JobStatus.PROVISIONING)
-        provisioned_job_model.skip_min_processing_interval = True
+        if not retry_attachment:
+            switch_job_status(session, provisioned_job_model, JobStatus.PROVISIONING)
+            provisioned_job_model.skip_min_processing_interval = True
 
         # If a placeholder instance exists, promote it instead of creating a new one.
         # Safe to update the placeholder without locking: nobody else should update the placeholder.
@@ -1925,6 +1944,13 @@ async def _process_volume_attachments(
             item=item, volume_model_ids=prepared_job_volumes.volume_model_ids
         )
         if volume_models is None:
+            if all(
+                volume.configuration.shared_attachment
+                for group in prepared_job_volumes.volumes
+                for volume in group
+            ):
+                return _VolumeAttachmentResult(attachments=[], locked_volume_ids=[], retry=True)
+
             return _VolumeAttachmentResult(
                 attachments=[],
                 locked_volume_ids=[],
@@ -1960,6 +1986,19 @@ async def _process_volume_attachments(
                         continue
                     if volume.provisioning_data is None or not volume.provisioning_data.attachable:
                         continue
+                    if volume.configuration.shared_attachment:
+                        existing = volume.get_attachment_data_for_instance(
+                            job_provisioning_data.instance_id
+                        )
+                        if existing is not None:
+                            attachments.append(
+                                _VolumeAttachmentPayload(
+                                    volume_model=volume_model,
+                                    attachment_data=existing.model_dump_json(),
+                                    reused=True,
+                                )
+                            )
+                            break
                     attachment_data = await run_async(
                         compute.attach_volume,
                         volume=volume,
@@ -2148,6 +2187,8 @@ async def _apply_volume_attachment_result(
             .values(last_job_processed_at=now)
         )
         for attachment in volume_attachment_result.attachments:
+            if attachment.reused:
+                continue
             session.add(
                 VolumeAttachmentModel(
                     volume_id=attachment.volume_model.id,

@@ -16,7 +16,12 @@ from dstack._internal.core.backends.base.compute import (
     get_shim_commands,
 )
 from dstack._internal.core.backends.base.offers import get_catalog_offers
-from dstack._internal.core.backends.verda.models import VerdaConfig
+from dstack._internal.core.backends.base.profile_options import get_backend_profile_options
+from dstack._internal.core.backends.verda.api_client import VerdaVolumeClient
+from dstack._internal.core.backends.verda.boot_volume import VerdaBootVolumeSupport
+from dstack._internal.core.backends.verda.models import VerdaConfig, VerdaInstanceBackendData
+from dstack._internal.core.backends.verda.profile_options import VerdaProfileOptions
+from dstack._internal.core.backends.verda.shared_filesystem import VerdaSharedFilesystemSupport
 from dstack._internal.core.errors import (
     BackendError,
     NoCapacityError,
@@ -24,7 +29,6 @@ from dstack._internal.core.errors import (
     ProvisioningError,
 )
 from dstack._internal.core.models.backends.base import BackendType
-from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
 from dstack._internal.core.models.instances import (
     InstanceAvailability,
     InstanceConfiguration,
@@ -33,7 +37,7 @@ from dstack._internal.core.models.instances import (
 )
 from dstack._internal.core.models.placement import PlacementGroup
 from dstack._internal.core.models.resources import Memory, Range
-from dstack._internal.core.models.runs import JobProvisioningData
+from dstack._internal.core.models.runs import JobProvisioningData, Requirements
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger("verda.compute")
@@ -50,6 +54,8 @@ class VerdaCompute(
     ComputeWithCreateInstanceSupport,
     ComputeWithPrivilegedSupport,
     ComputeWithInstanceVolumesSupport,
+    VerdaBootVolumeSupport,
+    VerdaSharedFilesystemSupport,
     Compute,
 ):
     def __init__(self, config: VerdaConfig, backend_type: BackendType):
@@ -60,6 +66,31 @@ class VerdaCompute(
             client_secret=self.config.creds.client_secret,
         )
         self.backend_type = backend_type
+        self.storage = VerdaVolumeClient(self.client)
+
+    def get_offers_modifiers(self, requirements: Requirements, full_offers: bool):
+        options = get_backend_profile_options(requirements.backend_options, VerdaProfileOptions)
+        if not options or not options.boot_volume:
+            return []
+
+        name = options.boot_volume
+        donor = self.get_donor(name)
+
+        def select_donor(offer: InstanceOfferWithAvailability):
+            if offer.region != donor.location:
+                return None
+            return offer.model_copy(
+                update={
+                    "backend_data": {
+                        **offer.backend_data,
+                        "boot_volume": name,
+                        "donor_id": donor.id,
+                        "donor_size": donor.size,
+                    }
+                }
+            )
+
+        return [select_donor]
 
     def get_all_offers_with_availability(
         self, unallocated_resources: bool
@@ -78,6 +109,9 @@ class VerdaCompute(
     def get_offer_disk_size_range(
         self, offer: InstanceOfferWithAvailability
     ) -> Optional[Range[Memory]]:
+        if "donor_size" in offer.backend_data:
+            size = Memory.parse(f"{offer.backend_data['donor_size']}GB")
+            return Range[Memory](min=size, max=size)
         return CONFIGURABLE_DISK_SIZE
 
     def _get_offers_with_availability(
@@ -109,33 +143,52 @@ class VerdaCompute(
         instance_config: InstanceConfiguration,
         placement_group: Optional[PlacementGroup],
     ) -> JobProvisioningData:
+        donor_name = instance_offer.backend_data.get("boot_volume")
+        if donor_name and not instance_config.provider_ref:
+            raise BackendError("A Verda clone requires a provider reference")
+
         instance_name = generate_unique_instance_name(
-            instance_config, max_length=MAX_INSTANCE_NAME_LEN
+            instance_config,
+            max_length=MAX_INSTANCE_NAME_LEN - 5 if donor_name else MAX_INSTANCE_NAME_LEN,
+            with_provider_ref=bool(donor_name),
         )
         public_keys = instance_config.get_public_keys()
         ssh_ids: List[str] = []
         startup_script_id: Optional[str] = None
+        clone_id = None
+        disk_size = round(instance_offer.instance.resources.disk.size_mib / 1024)
+
         try:
-            for idx, ssh_public_key in enumerate(public_keys):
-                ssh_ids.append(
-                    _create_ssh_key(
-                        client=self.client,
-                        name=f"{instance_name}-{idx}.key",
-                        public_key=ssh_public_key,
+            if donor_name:
+                donor = (self.config.boot_volumes or {}).get(donor_name)
+                if (
+                    donor is None
+                    or donor.volume_id.lower() != instance_offer.backend_data["donor_id"].lower()
+                ):
+                    raise BackendError("Verda donor changed after offer selection")
+                clone_id = self.clone_boot_volume(
+                    donor_name, instance_name, instance_offer.region, disk_size, public_keys
+                )
+            else:
+                for idx, ssh_public_key in enumerate(public_keys):
+                    ssh_ids.append(
+                        _create_ssh_key(
+                            client=self.client,
+                            name=f"{instance_name}-{idx}.key",
+                            public_key=ssh_public_key,
+                        )
                     )
+
+                commands = get_shim_commands()
+                startup_script = " ".join([" && ".join(commands)])
+                script_name = f"{instance_name}.sh"
+                startup_script_id = _create_startup_script(
+                    client=self.client,
+                    name=script_name,
+                    script=startup_script,
                 )
 
-            commands = get_shim_commands()
-            startup_script = " ".join([" && ".join(commands)])
-            script_name = f"{instance_name}.sh"
-            startup_script_id = _create_startup_script(
-                client=self.client,
-                name=script_name,
-                script=startup_script,
-            )
-
-            disk_size = round(instance_offer.instance.resources.disk.size_mib / 1024)
-            image_id = _get_vm_image_id(instance_offer)
+            image_id = clone_id or _get_vm_image_id(instance_offer)
 
             logger.debug(
                 "Deploying Verda instance",
@@ -161,6 +214,7 @@ class VerdaCompute(
                 disk_size=disk_size,
                 is_spot=instance_offer.instance.resources.spot,
                 location=instance_offer.region,
+                use_existing_disk=clone_id is not None,
             )
         except Exception:
             # startup_script_id and ssh_key_ids are per-instance. Ensure no leaks on failures.
@@ -179,6 +233,7 @@ class VerdaCompute(
                     ssh_ids,
                 )
             raise
+
         return JobProvisioningData(
             backend=instance_offer.backend,
             instance_type=instance_offer.instance,
@@ -192,6 +247,9 @@ class VerdaCompute(
             dockerized=True,
             ssh_proxy=None,
             backend_data=VerdaInstanceBackendData(
+                boot_volume=donor_name,
+                donor_id=instance_offer.backend_data.get("donor_id"),
+                clone_id=clone_id,
                 startup_script_id=startup_script_id,
                 ssh_key_ids=ssh_ids,
             ).model_dump_json(),
@@ -201,8 +259,15 @@ class VerdaCompute(
         self, instance_id: str, region: str, backend_data: Optional[str] = None
     ):
         backend_data_parsed = VerdaInstanceBackendData.load(backend_data)
+        clone_id = backend_data_parsed.clone_id
+        if clone_id and (
+            clone_id == backend_data_parsed.donor_id or self.config.is_donor(clone_id)
+        ):
+            raise BackendError("Refusing to delete an unverified Verda boot disk")
+
         try:
             self.client.instances.action(
+                volume_ids=[clone_id] if clone_id else None,
                 id_list=[instance_id],
                 action="delete",
                 delete_permanently=True,
@@ -305,10 +370,11 @@ def _deploy_instance(
     ssh_key_ids: List[str],
     hostname: str,
     description: str,
-    startup_script_id: str,
+    startup_script_id: Optional[str],
     disk_size: int,
     is_spot: bool,
     location: str,
+    use_existing_disk: bool = False,
 ) -> Instance:
     try:
         instance = client.instances.create(
@@ -321,7 +387,7 @@ def _deploy_instance(
             pricing="FIXED_PRICE",
             is_spot=is_spot,
             location=location,
-            os_volume={"name": "OS volume", "size": disk_size},
+            os_volume=None if use_existing_disk else {"name": "OS volume", "size": disk_size},
             wait_for_status=None,  # return asap
         )
     except APIException as e:
@@ -329,14 +395,3 @@ def _deploy_instance(
         raise NoCapacityError(f"Verda API error: {e.message}")
 
     return instance
-
-
-class VerdaInstanceBackendData(CoreModel):
-    startup_script_id: Optional[str] = None
-    ssh_key_ids: Optional[List[str]] = None
-
-    @classmethod
-    def load(cls, raw: Optional[str]) -> "VerdaInstanceBackendData":
-        if raw is None:
-            return cls()
-        return validate_json_extra_ignore(cls, raw)

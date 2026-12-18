@@ -9,6 +9,7 @@ import gpuhunt
 
 from dstack._internal.core.backends.base.backend import Backend
 from dstack._internal.core.backends.base.compute import ComputeWithPlacementGroupSupport
+from dstack._internal.core.backends.base.profile_options import get_backend_profile_options
 from dstack._internal.core.backends.features import (
     BACKENDS_WITH_CREATE_INSTANCE_SUPPORT,
     BACKENDS_WITH_INSTANCE_VOLUMES_SUPPORT,
@@ -16,6 +17,7 @@ from dstack._internal.core.backends.features import (
     BACKENDS_WITH_PRIVILEGED_SUPPORT,
     BACKENDS_WITH_RESERVATION_SUPPORT,
 )
+from dstack._internal.core.backends.verda.profile_options import VerdaProfileOptions
 from dstack._internal.core.errors import (
     BackendError,
 )
@@ -74,6 +76,25 @@ async def get_offers_by_requirements(
             )
             for v in volumes[0]
         }
+
+    verda = get_backend_profile_options(requirements.backend_options, VerdaProfileOptions)
+    if verda and verda.boot_volume:
+        if backend_types is not None and BackendType.VERDA not in backend_types:
+            return []
+        backend_types = [BackendType.VERDA]
+
+    if (
+        volumes
+        and verda
+        and not verda.allows_filesystems(
+            v.name for group in volumes for v in group if v.get_backend() == BackendType.VERDA
+        )
+    ):
+        backend_types = [
+            backend
+            for backend in (backend_types if backend_types is not None else BackendType)
+            if backend != BackendType.VERDA
+        ]
 
     if multinode:
         if backend_types is None:

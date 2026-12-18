@@ -13,6 +13,7 @@ from dstack._internal.core.backends.base.backend import Backend
 from dstack._internal.core.backends.base.compute import ComputeWithVolumeSupport
 from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT, DSTACK_SHIM_HTTP_PORT
 from dstack._internal.core.errors import BackendError
+from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.gateways import GatewayReplicaStatus
 from dstack._internal.core.models.instances import InstanceStatus, InstanceTerminationReason
 from dstack._internal.core.models.runs import (
@@ -78,6 +79,7 @@ from dstack._internal.server.services.pipelines import PipelineHinterProtocol
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
 from dstack._internal.server.services.volumes import (
+    get_volume_configuration,
     volume_model_to_volume,
 )
 from dstack._internal.server.utils import tracing
@@ -412,7 +414,9 @@ async def _lock_related_instance(
                     VolumeAttachmentModel.volume
                 )
             )
-            .options(joinedload(InstanceModel.jobs).load_only(JobModel.id))
+            .options(
+                joinedload(InstanceModel.jobs).load_only(JobModel.id, JobModel.job_runtime_data)
+            )
             .with_for_update(skip_locked=True, key_share=True, of=InstanceModel)
         )
         instance_model = res.unique().scalar_one_or_none()
@@ -434,8 +438,12 @@ async def _load_job_volume_models(
     jrd = get_job_runtime_data(job_model)
     volume_names = (
         jrd.volume_names
-        if jrd and jrd.volume_names
-        else [va.volume.name for va in instance_model.volume_attachments]
+        if jrd and jrd.volume_names is not None
+        else [
+            va.volume.name
+            for va in instance_model.volume_attachments
+            if not get_volume_configuration(va.volume).shared_attachment
+        ]
     )
     if len(volume_names) == 0:
         return []
@@ -1013,6 +1021,16 @@ async def _stop_container(
     ssh_private_keys: tuple[str, Optional[str]],
 ) -> bool:
     if job_provisioning_data.dockerized:
+        runtime = get_job_runtime_data(job_model)
+        has_verda_sfs = (
+            job_provisioning_data.get_base_backend() == BackendType.VERDA
+            and runtime is not None
+            and bool(runtime.volume_names)
+        )
+        request_timeout = (
+            settings.SERVER_VERDA_SFS_STOP_TIMEOUT if has_verda_sfs else client.REQUEST_TIMEOUT
+        )
+
         try:
             return await common.run_async(
                 _shim_submit_stop,
@@ -1020,6 +1038,7 @@ async def _stop_container(
                 job_provisioning_data,
                 None,
                 job_model,
+                request_timeout,
             )
         except client.PeerConnectionError as e:
             logger.debug("%s: can't stop container, shim is unreachable: %s", fmt(job_model), e)
@@ -1028,7 +1047,9 @@ async def _stop_container(
 
 
 @runner_ssh_tunnel
-def _shim_submit_stop(addresses: Mapping[int, client.LocalAddress], job_model: JobModel) -> bool:
+def _shim_submit_stop(
+    addresses: Mapping[int, client.LocalAddress], job_model: JobModel, request_timeout: int
+) -> bool:
     shim_client = client.ShimClient.from_address(addresses[DSTACK_SHIM_HTTP_PORT])
 
     try:
@@ -1048,6 +1069,7 @@ def _shim_submit_stop(addresses: Mapping[int, client.LocalAddress], job_model: J
                 reason=reason,
                 message=job_model.termination_reason_message,
                 timeout=0,
+                request_timeout=request_timeout,
             )
             if not settings.SERVER_KEEP_SHIM_TASKS:
                 shim_client.remove_task(task_id=job_model.id)
@@ -1082,6 +1104,13 @@ async def _detach_volumes_from_job_instance(
         detached_volumes = []
         all_detached = True
         for volume_model in volume_models:
+            if get_volume_configuration(volume_model).shared_attachment and any(
+                other.id != job_model.id
+                and (runtime := get_job_runtime_data(other)) is not None
+                and volume_model.name in (runtime.volume_names or [])
+                for other in instance_model.jobs
+            ):
+                continue
             detached = await _detach_volume_from_job_instance(
                 backend=backend,
                 job_model=job_model,
