@@ -1,9 +1,12 @@
+import shlex
+import time
 from typing import Dict, List, Optional
 
 from verda import VerdaClient
 from verda.exceptions import APIException
 from verda.instances import Instance
 
+from dstack._internal.core.backends.base.authorized_keys import get_add_authorized_keys_script
 from dstack._internal.core.backends.base.backend import Compute
 from dstack._internal.core.backends.base.compute import (
     ComputeWithAllOffersCached,
@@ -24,6 +27,7 @@ from dstack._internal.core.errors import (
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
 from dstack._internal.core.models.instances import (
+    Disk,
     InstanceAvailability,
     InstanceConfiguration,
     InstanceOffer,
@@ -41,6 +45,8 @@ MAX_INSTANCE_NAME_LEN = 60
 IMAGE_SIZE = Memory.parse("50GB")
 
 CONFIGURABLE_DISK_SIZE = Range[Memory](min=IMAGE_SIZE, max=None)
+
+OS_VOLUME_CLONE_TIMEOUT_SECONDS = 120
 
 
 class VerdaCompute(
@@ -66,12 +72,17 @@ class VerdaCompute(
             backend=self.backend_type,
             locations=self.config.regions,
         )
+        if self.config.os_volume_id is not None:
+            offers = _get_os_volume_offers(self.client, offers, self.config.os_volume_id)
         offers_with_availability = self._get_offers_with_availability(offers)
         return offers_with_availability
 
     def get_offer_disk_size_range(
         self, offer: InstanceOfferWithAvailability
     ) -> Optional[Range[Memory]]:
+        if self.config.os_volume_id is not None:
+            # The instance disk is a clone of the OS volume.
+            return None
         return CONFIGURABLE_DISK_SIZE
 
     def _get_offers_with_availability(
@@ -103,23 +114,33 @@ class VerdaCompute(
         instance_config: InstanceConfiguration,
         placement_group: Optional[PlacementGroup],
     ) -> JobProvisioningData:
+        """
+        If `os_volume_id` is set, waits for the clone of the OS volume before creating
+        the instance, up to `OS_VOLUME_CLONE_TIMEOUT_SECONDS`. Otherwise, does not wait.
+        """
         instance_name = generate_unique_instance_name(
             instance_config, max_length=MAX_INSTANCE_NAME_LEN
         )
         public_keys = instance_config.get_public_keys()
+        os_volume_id = self.config.os_volume_id
         ssh_ids: List[str] = []
         startup_script_id: Optional[str] = None
+        os_volume_clone_id: Optional[str] = None
         try:
-            for idx, ssh_public_key in enumerate(public_keys):
-                ssh_ids.append(
-                    _create_ssh_key(
-                        client=self.client,
-                        name=f"{instance_name}-{idx}.key",
-                        public_key=ssh_public_key,
+            if os_volume_id is None:
+                for idx, ssh_public_key in enumerate(public_keys):
+                    ssh_ids.append(
+                        _create_ssh_key(
+                            client=self.client,
+                            name=f"{instance_name}-{idx}.key",
+                            public_key=ssh_public_key,
+                        )
                     )
-                )
 
             commands = get_shim_commands()
+            if os_volume_id is not None:
+                # Verda rejects new SSH keys for instances created from existing OS volumes.
+                commands = [_get_add_ssh_keys_command(public_keys)] + commands
             startup_script = " ".join([" && ".join(commands)])
             script_name = f"{instance_name}.sh"
             startup_script_id = _create_startup_script(
@@ -128,8 +149,19 @@ class VerdaCompute(
                 script=startup_script,
             )
 
-            disk_size = round(instance_offer.instance.resources.disk.size_mib / 1024)
-            image_id = _get_vm_image_id(instance_offer)
+            if os_volume_id is None:
+                image_id = _get_vm_image_id(instance_offer)
+                disk_size = round(instance_offer.instance.resources.disk.size_mib / 1024)
+            else:
+                os_volume_clone_id = _clone_os_volume(
+                    client=self.client,
+                    os_volume_id=os_volume_id,
+                    name=instance_name,
+                )
+                _wait_for_os_volume_clone(self.client, os_volume_clone_id)
+                image_id = os_volume_clone_id
+                # The clone keeps the size of the OS volume.
+                disk_size = None
 
             logger.debug(
                 "Deploying Verda instance",
@@ -157,7 +189,8 @@ class VerdaCompute(
                 location=instance_offer.region,
             )
         except Exception:
-            # startup_script_id and ssh_key_ids are per-instance. Ensure no leaks on failures.
+            # startup_script_id, ssh_key_ids, and the OS volume clone are per-instance.
+            # Ensure no leaks on failures.
             try:
                 _delete_startup_script(self.client, startup_script_id)
             except Exception:
@@ -171,6 +204,13 @@ class VerdaCompute(
                 logger.exception(
                     "Failed to cleanup ssh keys %s after provisioning failure.",
                     ssh_ids,
+                )
+            try:
+                _delete_os_volume_clone(self.client, os_volume_clone_id)
+            except Exception:
+                logger.exception(
+                    "Failed to cleanup OS volume clone %s after provisioning failure.",
+                    os_volume_clone_id,
                 )
             raise
         return JobProvisioningData(
@@ -232,6 +272,20 @@ class VerdaCompute(
             provisioning_data.hostname = instance.ip
 
 
+def _get_os_volume_offers(
+    client: VerdaClient, offers: List[InstanceOffer], os_volume_id: str
+) -> List[InstanceOffer]:
+    try:
+        os_volume = client.volumes.get_by_id(os_volume_id)
+    except APIException as e:
+        raise BackendError(f"Verda API error while getting OS volume: {e.message}")
+    disk = Disk(size_mib=os_volume.size * 1024)
+    os_volume_offers = [offer for offer in offers if offer.region == os_volume.location]
+    for offer in os_volume_offers:
+        offer.instance.resources.disk = disk
+    return os_volume_offers
+
+
 def _get_vm_image_id(instance_offer: InstanceOfferWithAvailability) -> str:
     # https://api.datacrunch.io/v1/docs#tag/images/GET/v1/images
     gpus = instance_offer.instance.resources.gpus
@@ -249,6 +303,12 @@ def _create_ssh_key(client: VerdaClient, name: str, public_key: str) -> str:
         return key.id
     except APIException as e:
         raise BackendError(f"Verda API error while creating SSH key: {e.message}")
+
+
+def _get_add_ssh_keys_command(public_keys: List[str]) -> str:
+    script = get_add_authorized_keys_script(public_keys)
+    # `~` in the script must resolve to the home directory of `root`, the SSH user.
+    return shlex.join(["env", "HOME=/root", "sh", "-c", script])
 
 
 def _create_startup_script(client: VerdaClient, name: str, script: str) -> str:
@@ -271,6 +331,34 @@ def _delete_ssh_keys(client: VerdaClient, ssh_key_ids: Optional[List[str]]) -> N
     client.ssh_keys.delete(ssh_key_ids)
 
 
+def _clone_os_volume(client: VerdaClient, os_volume_id: str, name: str) -> str:
+    try:
+        clone = client.volumes.clone(os_volume_id, name=name)
+    except APIException as e:
+        raise BackendError(f"Verda API error while cloning OS volume: {e.message}")
+    return clone.id
+
+
+def _wait_for_os_volume_clone(client: VerdaClient, clone_id: str) -> None:
+    deadline = time.monotonic() + OS_VOLUME_CLONE_TIMEOUT_SECONDS
+    while True:
+        try:
+            clone = client.volumes.get_by_id(clone_id)
+        except APIException as e:
+            raise BackendError(f"Verda API error while getting OS volume clone: {e.message}")
+        if clone.status == "detached":
+            return
+        if time.monotonic() >= deadline:
+            raise BackendError(f"Timed out waiting for Verda OS volume clone {clone_id}")
+        time.sleep(2)
+
+
+def _delete_os_volume_clone(client: VerdaClient, clone_id: Optional[str]) -> None:
+    if clone_id is None:
+        return
+    client.volumes.delete(clone_id, is_permanent=True)
+
+
 def _get_instance_by_id(
     client: VerdaClient,
     instance_id: str,
@@ -291,10 +379,14 @@ def _deploy_instance(
     hostname: str,
     description: str,
     startup_script_id: str,
-    disk_size: int,
+    disk_size: Optional[int],
     is_spot: bool,
     location: str,
 ) -> Instance:
+    """
+    `disk_size` is the size of the new OS volume in GB,
+    or `None` if `image` is an existing OS volume.
+    """
     try:
         instance = client.instances.create(
             instance_type=instance_type,
@@ -306,7 +398,9 @@ def _deploy_instance(
             pricing="FIXED_PRICE",
             is_spot=is_spot,
             location=location,
-            os_volume={"name": "OS volume", "size": disk_size},
+            os_volume=(
+                {"name": "OS volume", "size": disk_size} if disk_size is not None else None
+            ),
             wait_for_status=None,  # return asap
         )
     except APIException as e:
