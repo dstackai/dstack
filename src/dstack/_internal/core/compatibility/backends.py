@@ -23,12 +23,9 @@ def get_backend_config_excludes(config: AnyBackendConfigWithCreds) -> IncludeExc
         and config.experimental_instance_types is None
     ):
         excludes["experimental_instance_types"] = True
-    if (
-        isinstance(config, VerdaBackendConfigWithCreds)
-        and config.experimental_instance_types is None
-    ):
-        excludes["experimental_instance_types"] = True
     if isinstance(config, VerdaBackendConfigWithCreds):
+        if config.experimental_instance_types is None:
+            excludes["experimental_instance_types"] = True
         if config.boot_volumes is None:
             excludes["boot_volumes"] = True
         if config.shared_filesystem is None:

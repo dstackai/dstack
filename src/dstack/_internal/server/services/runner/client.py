@@ -642,7 +642,7 @@ class ShimClient:
         message: Optional[str] = None,
         *,
         timeout: int = 10,
-        request_timeout: int = REQUEST_TIMEOUT,
+        request_timeout: Optional[int] = None,
     ) -> None:
         if not self.is_api_v2_supported():
             raise ShimAPIVersionError()
@@ -739,13 +739,18 @@ class ShimClient:
         body: Optional[CoreModel] = None,
         *,
         raise_for_status: bool = False,
-        timeout: int = REQUEST_TIMEOUT,
+        timeout: Optional[int] = None,
     ) -> httpx2.Response:
         if body is not None:
             json = body.model_dump()
         else:
             json = None
-        resp = self._client.request(method, path, json=json, timeout=timeout)
+        resp = self._client.request(
+            method,
+            path,
+            json=json,
+            timeout=httpx2.USE_CLIENT_DEFAULT if timeout is None else timeout,
+        )
         if raise_for_status:
             self._raise_for_status(resp)
         return resp

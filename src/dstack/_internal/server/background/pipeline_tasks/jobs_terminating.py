@@ -1027,9 +1027,6 @@ async def _stop_container(
             and runtime is not None
             and bool(runtime.volume_names)
         )
-        request_timeout = (
-            settings.SERVER_VERDA_SFS_STOP_TIMEOUT if has_verda_sfs else client.REQUEST_TIMEOUT
-        )
 
         try:
             return await common.run_async(
@@ -1038,7 +1035,7 @@ async def _stop_container(
                 job_provisioning_data,
                 None,
                 job_model,
-                request_timeout,
+                settings.SERVER_VERDA_SFS_STOP_TIMEOUT if has_verda_sfs else None,
             )
         except client.PeerConnectionError as e:
             logger.debug("%s: can't stop container, shim is unreachable: %s", fmt(job_model), e)
@@ -1048,7 +1045,9 @@ async def _stop_container(
 
 @runner_ssh_tunnel
 def _shim_submit_stop(
-    addresses: Mapping[int, client.LocalAddress], job_model: JobModel, request_timeout: int
+    addresses: Mapping[int, client.LocalAddress],
+    job_model: JobModel,
+    request_timeout: Optional[int],
 ) -> bool:
     shim_client = client.ShimClient.from_address(addresses[DSTACK_SHIM_HTTP_PORT])
 

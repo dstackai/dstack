@@ -36,11 +36,7 @@ func (b blockBackend) PrepareVolume(ctx context.Context, volume VolumeInfo, targ
 	if fsCreated {
 		fsRootPerms = 0o777
 	}
-	err = mountDisk(ctx, deviceName, target, fsRootPerms)
-	if err != nil {
-		return fmt.Errorf("mount disk: %w", err)
-	}
-	return nil
+	return mountDisk(ctx, deviceName, target, fsRootPerms)
 }
 
 // initFileSystem creates an ext4 file system on a disk only if it does not
