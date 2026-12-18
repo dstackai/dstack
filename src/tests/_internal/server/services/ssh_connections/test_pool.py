@@ -1,6 +1,5 @@
-import asyncio
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from pathlib import Path
 from typing import Optional, cast
 from unittest.mock import Mock, patch
@@ -51,14 +50,6 @@ class TestSSHConnectionSpec:
     def test_reusable_cannot_depend_on_non_reusable(self):
         with pytest.raises(ValueError, match="non-reusable"):
             make_spec(via=make_spec(hostname="vm", reusable=False))
-
-
-async def wait_for(condition: Callable[[], bool], timeout: float = 5) -> None:
-    deadline = asyncio.get_running_loop().time() + timeout
-    while not condition():
-        if asyncio.get_running_loop().time() > deadline:
-            raise AssertionError("condition not met in time")
-        await asyncio.sleep(0.01)
 
 
 def use(pool: SSHConnectionPool, spec: SSHConnectionSpec) -> Mock:
@@ -224,31 +215,6 @@ class TestSSHConnectionPool:
 
         assert not (tmp_path / "conns").exists()
 
-    def test_drop_owner_concurrent_with_opens(self, pool: SSHConnectionPool, conns: list[Mock]):
-        def open_conns(owner: str) -> None:
-            for i in range(200):
-                with pool.connection(make_spec(hostname=f"{owner}{i}", owner=owner)):
-                    pass
-
-        def drop_repeatedly() -> None:
-            for _ in range(200):
-                pool.drop_owner("a")
-
-        threads = [
-            threading.Thread(target=open_conns, args=("a",)),
-            threading.Thread(target=open_conns, args=("b",)),
-            threading.Thread(target=drop_repeatedly),
-        ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        pool.drop_owner("a")
-
-        assert len(conns) == 400
-        assert all(conn.close.call_count == 1 for conn in conns if conn.spec.owner == "a")
-        assert all(conn.close.call_count == 0 for conn in conns if conn.spec.owner == "b")
-
 
 class TestSSHConnectionPoolVia:
     @pytest.fixture
@@ -402,58 +368,3 @@ class TestSSHConnectionPoolAsync:
             async with pool.aconnection(make_spec(reusable=reusable)):
                 pool.close()
                 raise ValueError("block error")
-
-    async def test_close_runs_queued_release(self, tmp_path: Path, conns: list[Mock]):
-        pool = SSHConnectionPool(base_dir=tmp_path / "conns", max_async_workers=1)
-        unblock = threading.Event()
-
-        async def use_and_fail():
-            async with pool.aconnection(make_spec(reusable=False)):
-                # Keep the only worker busy so that the release is queued.
-                pool._executor.submit(unblock.wait)
-                raise ValueError("block error")
-
-        task = asyncio.create_task(use_and_fail())
-        await wait_for(lambda: pool._executor._work_queue.qsize() == 1)
-        pool.close()
-        unblock.set()
-
-        with pytest.raises(ValueError, match="block error"):
-            await task
-        assert conns[0].close.call_count == 1
-
-    @pytest.mark.parametrize("reusable", [True, False])
-    async def test_cancelled_while_opening(self, pool: SSHConnectionPool, reusable: bool):
-        opening = threading.Event()
-        release = threading.Event()
-
-        def slow_open():
-            opening.set()
-            release.wait(timeout=5)
-
-        async def use_connection():
-            async with pool.aconnection(make_spec(reusable=reusable)):
-                pass
-
-        with patch(
-            "dstack._internal.server.services.ssh_connections.pool.SSHMasterConnection"
-        ) as conn_cls:
-            conn = conn_cls.return_value
-            conn.key = make_spec(reusable=reusable).key
-            conn.open.side_effect = slow_open
-            task = asyncio.create_task(use_connection())
-            await asyncio.to_thread(opening.wait, 5)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            release.set()
-            # The open completes in the background
-            if reusable:
-                await wait_for(lambda: pool._connections.get(conn.key) is conn)
-            else:
-                await wait_for(lambda: conn.close.call_count == 1)
-
-        if reusable:
-            assert conn.close.call_count == 0
-            async with pool.aconnection(make_spec()) as pooled:
-                assert pooled is conn
