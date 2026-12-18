@@ -7,11 +7,9 @@ import (
 func GetBackend(backendType string) (Backend, error) {
 	switch backendType {
 	case "aws":
-		return blockBackend{deviceResolver: NewAWSBackend()}, nil
+		return NewAWSBackend(), nil
 	case "gcp":
-		return blockBackend{deviceResolver: NewGCPBackend()}, nil
-	case "verda":
-		return verdaBackend{}, nil
+		return NewGCPBackend(), nil
 	}
 	return nil, fmt.Errorf("unknown backend: %q", backendType)
 }

@@ -14,10 +14,14 @@ func TestVerdaSFS(t *testing.T) {
 		{Name: "../models", NFSSource: source},
 		{Name: "models", NFSSource: "host:/tmp"},
 		{Name: "models", NFSSource: source + "; true"},
-		{Name: "models"},
 	} {
 		volume.Backend = "verda"
 		err := prepareVolumes(context.Background(), TaskConfig{Volumes: []VolumeInfo{volume}})
 		require.ErrorContains(t, err, "invalid Verda shared filesystem")
 	}
+
+	err := prepareVolumes(context.Background(), TaskConfig{
+		Volumes: []VolumeInfo{{Backend: "verda", Name: "models"}},
+	})
+	require.ErrorContains(t, err, `unknown backend: "verda"`)
 }

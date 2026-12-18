@@ -1,4 +1,4 @@
-package backends
+package shim
 
 import (
 	"context"
@@ -12,15 +12,14 @@ import (
 
 var verdaSource = regexp.MustCompile(`^nfs[.][a-z0-9-]+[.]datacrunch[.]io:/?[a-zA-Z0-9_-]+$`)
 
-type verdaBackend struct{}
-
-func (verdaBackend) PrepareVolume(ctx context.Context, volume VolumeInfo, target string) error {
+func mountVerdaSFS(ctx context.Context, volume VolumeInfo) error {
 	if volume.InitFs || !verdaSource.MatchString(volume.NFSSource) ||
 		volume.Name == "" || volume.Name == "." || volume.Name == ".." ||
 		filepath.Base(volume.Name) != volume.Name {
 		return errors.New("invalid Verda shared filesystem")
 	}
 
+	target := getVolumeMountPoint(volume.Name)
 	if err := os.MkdirAll(target, 0755); err != nil {
 		return err
 	}
