@@ -11,7 +11,6 @@ from dstack._internal.core.services.ssh.tunnel import SSH_DEFAULT_OPTIONS
 from dstack._internal.server import settings
 from dstack._internal.server.models import JobModel
 from dstack._internal.server.services.instances import (
-    get_instance_remote_connection_info,
     get_instance_ssh_private_keys,
 )
 from dstack._internal.server.services.jobs import get_job_provisioning_data, get_job_runtime_data
@@ -41,11 +40,6 @@ def get_container_ssh_credentials(
     """
     Returns the information needed to connect to the SSH server inside the job container.
 
-    The user of the target host (container) is set to:
-        * VM-based backends and SSH instances: "root"
-        * container-based backends: `JobProvisioningData.username`, which is, as of 2026-03-10,
-        is always "root" on all supported backends (Runpod, Vast.ai, Kubernetes)
-
     Args:
         job: `JobModel` with `project`, `instance` and `instance.project` fields loaded.
         job_runtime_data: Runtime data to use before it has been persisted to `job`.
@@ -54,57 +48,14 @@ def get_container_ssh_credentials(
         A list of hosts credentials as (host's `SSHConnectionParams`, private key's `FileContent`)
         pairs ordered from the first proxy jump (if any) to the target host (container).
     """
-    hosts: list[tuple[SSHConnectionParams, FileContent]] = []
-
-    instance = get_or_error(job.instance)
-
-    rci = get_instance_remote_connection_info(instance)
-    if rci is not None and (head_proxy := rci.ssh_proxy) is not None:
-        head_key = FileContent(get_or_error(get_or_error(rci.ssh_proxy_keys)[0].private))
-        hosts.append((head_proxy, head_key))
-
-    jpd = get_job_provisioning_data(job)
-    assert jpd is not None
-    assert jpd.hostname is not None
-    assert jpd.ssh_port is not None
-
-    job_project_key = FileContent(job.project.ssh_private_key)
-
-    if jpd.dockerized:
-        instance_proxy = SSHConnectionParams(
-            hostname=jpd.hostname,
-            username=jpd.username,
-            port=jpd.ssh_port,
-        )
-        instance_project_key = FileContent(instance.project.ssh_private_key)
-        hosts.append((instance_proxy, instance_project_key))
-        jrd = job_runtime_data or get_job_runtime_data(job)
-        target_host = SSHConnectionParams(
-            hostname="localhost",
-            username="root",
-            port=_get_container_ssh_port(jrd),
-        )
-        hosts.append((target_host, job_project_key))
-    else:
-        if jpd.ssh_proxy is not None:
-            # As of 2026-03-13, the only container-based backend with SSH proxy is Kubernetes,
-            # which is implemented as follows: the jump pod (JobProvisioningData.ssh_proxy)
-            # is created once per project via Compute.run_job() with a public key submitted as
-            # a method argument, that is, with the public key of the fleet's project. It is the
-            # job's project, since container-based backends are not used for importers' jobs
-            # (see `new_instances_in_fleet_require_create_instance_support()`).
-            hosts.append((jpd.ssh_proxy, job_project_key))
-        target_host = SSHConnectionParams(
-            hostname=jpd.hostname,
-            username=jpd.username,
-            port=jpd.ssh_port,
-        )
-        hosts.append((target_host, job_project_key))
-
-    return hosts
+    return get_job_connection_spec(job, ports=(), job_runtime_data=job_runtime_data).route()
 
 
-def get_job_connection_spec(job: JobModel, ports: Iterable[int]) -> SSHConnectionSpec:
+def get_job_connection_spec(
+    job: JobModel,
+    ports: Iterable[int],
+    job_runtime_data: Optional[JobRuntimeData] = None,
+) -> SSHConnectionSpec:
     """
     Returns the spec of a connection to the SSH server inside the job container that forwards
     `ports` of the container.
@@ -113,17 +64,23 @@ def get_job_connection_spec(job: JobModel, ports: Iterable[int]) -> SSHConnectio
     connection (see `get_instance_connection_spec()`), so that runner calls and job
     connections share one SSH connection to the instance.
 
+    The user of the target host (container) is set to:
+        * VM-based backends and SSH instances: "root"
+        * container-based backends: `JobProvisioningData.username`, which is, as of 2026-03-10,
+        is always "root" on all supported backends (Runpod, Vast.ai, Kubernetes)
+
     Args:
         job: `JobModel` with `project`, `instance` and `instance.project` fields loaded.
         ports: The container ports to forward. Connections are reused only for the same
             `ports`, so callers should pass the same `ports` for the same purpose.
+        job_runtime_data: Runtime data to use before it has been persisted to `job`.
     """
     instance = get_or_error(job.instance)
     jpd = get_job_provisioning_data(job)
     assert jpd is not None
     assert jpd.hostname is not None
     assert jpd.ssh_port is not None
-    jrd = get_job_runtime_data(job)
+    jrd = job_runtime_data or get_job_runtime_data(job)
     job_project_key = FileContent(job.project.ssh_private_key)
     reusable = settings.SERVER_SSH_POOL_ENABLED
     forwards = tuple(Forward(host="localhost", port=port) for port in ports)
@@ -160,7 +117,12 @@ def get_job_connection_spec(job: JobModel, ports: Iterable[int]) -> SSHConnectio
 
     hops: tuple[SSHHop, ...] = ()
     if jpd.ssh_proxy is not None:
-        # See `get_container_ssh_credentials()` on why the job's project key is used.
+        # As of 2026-03-13, the only container-based backend with SSH proxy is Kubernetes,
+        # which is implemented as follows: the jump pod (JobProvisioningData.ssh_proxy)
+        # is created once per project via Compute.run_job() with a public key submitted as
+        # a method argument, that is, with the public key of the fleet's project. It is the
+        # job's project, since container-based backends are not used for importers' jobs
+        # (see `new_instances_in_fleet_require_create_instance_support()`).
         hops = (SSHHop(params=jpd.ssh_proxy, identity=job_project_key),)
     return SSHConnectionSpec(
         target=SSHConnectionParams(

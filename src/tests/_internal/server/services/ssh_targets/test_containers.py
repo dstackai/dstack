@@ -250,9 +250,12 @@ class TestGetContainerSSHCredentials:
             hostname="192.168.100.50",
             username="ubuntu",
             ssh_port=22222,
-            # Actually, JobModel.job_provisioning_data.ssh_proxy is set to
-            # InstanceModel.remote_connection_info.ssh_proxy but not used in the function we test
-            ssh_proxy=None,
+            # Set to `remote_connection_info.ssh_proxy` on provisioning
+            ssh_proxy=SSHConnectionParams(
+                hostname="140.140.140.140",
+                username="bastion",
+                port=22,
+            ),
         )
         job = await create_job(
             session=session,

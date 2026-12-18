@@ -85,6 +85,16 @@ class SSHConnectionSpec:
         if self.reusable and not self.via.reusable:
             raise ValueError("A reusable connection cannot depend on a non-reusable `via`")
 
+    def route(self) -> list[tuple[SSHConnectionParams, FileContent]]:
+        """
+        Returns the hosts the connection goes through with their identities, from the first
+        hop (or the parent's first hop) to `target`.
+        """
+        route = self.via.route() if self.via is not None else []
+        route.extend((hop.params, hop.identity) for hop in self.hops)
+        route.append((self.target, self.identity))
+        return route
+
     @property
     def key(self) -> SSHConnectionKey:
         return SSHConnectionKey(
