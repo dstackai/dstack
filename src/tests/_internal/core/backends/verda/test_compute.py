@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from typing import Optional
+from typing import Dict, Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -31,11 +31,11 @@ from dstack._internal.core.models.runs import Requirements
 PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINOmx0T+hBRaJ6jCi21ZYe2NW3EZS8e0Mdwl+yZJt+kD"
 
 
-def _compute(os_volume_id: Optional[str] = None) -> VerdaCompute:
+def _compute(os_volume_ids: Optional[Dict[str, str]] = None) -> VerdaCompute:
     config = VerdaConfig(
         type="verda",
         creds=VerdaCreds(client_id="client-id", client_secret="client-secret"),
-        os_volume_id=os_volume_id,
+        os_volume_ids=os_volume_ids,
     )
     with patch("dstack._internal.core.backends.verda.compute.VerdaClient"):
         return VerdaCompute(config, BackendType.VERDA)
@@ -301,7 +301,9 @@ class TestCreateInstance:
         assert backend_data.ssh_key_ids == ["ssh-key-id-1", "ssh-key-id-2"]
 
     def test_boots_from_os_volume_clone(self):
-        compute = _compute(os_volume_id="os-volume-id")
+        compute = _compute(
+            os_volume_ids={"FIN-01": "os-volume-id", "FIN-03": "other-os-volume-id"}
+        )
         compute.client = MagicMock()
         compute.client.volumes.clone.return_value = SimpleNamespace(id="clone-id")
         compute.client.volumes.get_by_id.return_value = SimpleNamespace(status="detached")
@@ -342,7 +344,7 @@ class TestCreateInstance:
         assert deploy_kwargs["disk_size"] is None
 
     def test_deletes_os_volume_clone_if_deploy_fails(self):
-        compute = _compute(os_volume_id="os-volume-id")
+        compute = _compute(os_volume_ids={"FIN-01": "os-volume-id"})
         compute.client = MagicMock()
         compute.client.volumes.clone.return_value = SimpleNamespace(id="clone-id")
         compute.client.volumes.get_by_id.return_value = SimpleNamespace(status="detached")
@@ -368,11 +370,12 @@ class TestCreateInstance:
 
 
 class TestGetOffers:
-    def test_os_volume_fixes_offer_region_and_disk(self):
-        compute = _compute(os_volume_id="os-volume-id")
+    def test_os_volumes_fix_offer_regions_and_disk(self):
+        compute = _compute(os_volume_ids={"FIN-01": "volume-200gb", "FIN-03": "volume-100gb"})
         compute.client = MagicMock()
-        compute.client.volumes.get_by_id.return_value = SimpleNamespace(
-            location="FIN-01", size=200
+        volume_sizes = {"volume-200gb": 200, "volume-100gb": 100}
+        compute.client.volumes.get_by_id.side_effect = lambda volume_id: SimpleNamespace(
+            size=volume_sizes[volume_id]
         )
         compute.client.instances.get_availabilities.return_value = []
 
@@ -380,6 +383,7 @@ class TestGetOffers:
             "dstack._internal.core.backends.verda.compute.get_catalog_offers",
             return_value=[
                 _offer(spot=False, region="FIN-01"),
+                _offer(spot=False, region="FIN-02"),
                 _offer(spot=False, region="FIN-03"),
             ],
         ):
@@ -390,7 +394,8 @@ class TestGetOffers:
             )
 
         assert [(o.region, o.instance.resources.disk.size_mib) for o in offers] == [
-            ("FIN-01", 200 * 1024)
+            ("FIN-01", 200 * 1024),
+            ("FIN-03", 100 * 1024),
         ]
 
 

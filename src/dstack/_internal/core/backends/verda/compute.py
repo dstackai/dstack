@@ -72,15 +72,15 @@ class VerdaCompute(
             backend=self.backend_type,
             locations=self.config.regions,
         )
-        if self.config.os_volume_id is not None:
-            offers = _get_os_volume_offers(self.client, offers, self.config.os_volume_id)
+        if self.config.os_volume_ids is not None:
+            offers = _get_os_volume_offers(self.client, offers, self.config.os_volume_ids)
         offers_with_availability = self._get_offers_with_availability(offers)
         return offers_with_availability
 
     def get_offer_disk_size_range(
         self, offer: InstanceOfferWithAvailability
     ) -> Optional[Range[Memory]]:
-        if self.config.os_volume_id is not None:
+        if self.config.os_volume_ids is not None:
             # The instance disk is a clone of the OS volume.
             return None
         return CONFIGURABLE_DISK_SIZE
@@ -115,14 +115,18 @@ class VerdaCompute(
         placement_group: Optional[PlacementGroup],
     ) -> JobProvisioningData:
         """
-        If `os_volume_id` is set, waits for the clone of the OS volume before creating
+        If `os_volume_ids` is set, waits for the clone of the OS volume before creating
         the instance, up to `OS_VOLUME_CLONE_TIMEOUT_SECONDS`. Otherwise, does not wait.
         """
         instance_name = generate_unique_instance_name(
             instance_config, max_length=MAX_INSTANCE_NAME_LEN
         )
         public_keys = instance_config.get_public_keys()
-        os_volume_id = self.config.os_volume_id
+        os_volume_id: Optional[str] = None
+        if self.config.os_volume_ids is not None:
+            os_volume_id = self.config.os_volume_ids.get(instance_offer.region)
+            if os_volume_id is None:
+                raise BackendError(f"No OS volume in Verda region {instance_offer.region}")
         ssh_ids: List[str] = []
         startup_script_id: Optional[str] = None
         os_volume_clone_id: Optional[str] = None
@@ -273,16 +277,18 @@ class VerdaCompute(
 
 
 def _get_os_volume_offers(
-    client: VerdaClient, offers: List[InstanceOffer], os_volume_id: str
+    client: VerdaClient, offers: List[InstanceOffer], os_volume_ids: Dict[str, str]
 ) -> List[InstanceOffer]:
-    try:
-        os_volume = client.volumes.get_by_id(os_volume_id)
-    except APIException as e:
-        raise BackendError(f"Verda API error while getting OS volume: {e.message}")
-    disk = Disk(size_mib=os_volume.size * 1024)
-    os_volume_offers = [offer for offer in offers if offer.region == os_volume.location]
+    region_disks: Dict[str, Disk] = {}
+    for region, os_volume_id in os_volume_ids.items():
+        try:
+            os_volume = client.volumes.get_by_id(os_volume_id)
+        except APIException as e:
+            raise BackendError(f"Verda API error while getting OS volume: {e.message}")
+        region_disks[region] = Disk(size_mib=os_volume.size * 1024)
+    os_volume_offers = [offer for offer in offers if offer.region in region_disks]
     for offer in os_volume_offers:
-        offer.instance.resources.disk = disk
+        offer.instance.resources.disk = region_disks[offer.region]
     return os_volume_offers
 
 

@@ -52,7 +52,19 @@ class TestVerdaConfigurator:
                 id="not-an-os-volume",
             ),
             pytest.param(
-                Mock(return_value=SimpleNamespace(is_os_volume=True, status="attached")),
+                Mock(
+                    return_value=SimpleNamespace(
+                        is_os_volume=True, location="FIN-03", status="detached"
+                    )
+                ),
+                id="volume-in-another-region",
+            ),
+            pytest.param(
+                Mock(
+                    return_value=SimpleNamespace(
+                        is_os_volume=True, location="FIN-01", status="attached"
+                    )
+                ),
                 id="volume-not-detached",
             ),
         ],
@@ -61,7 +73,7 @@ class TestVerdaConfigurator:
         config = VerdaBackendConfigWithCreds(
             type="verda",
             creds=VerdaCreds(client_id="valid", client_secret="valid"),
-            os_volume_id="volume-id",
+            os_volume_ids={"FIN-01": "volume-id"},
         )
         with (
             patch("dstack._internal.core.backends.verda.configurator.VerdaClient") as client_cls,
@@ -69,4 +81,4 @@ class TestVerdaConfigurator:
         ):
             client_cls.return_value.volumes.get_by_id = get_volume_by_id
             VerdaConfigurator().validate_config(config, default_creds_enabled=True)
-        assert exc_info.value.fields == [["os_volume_id"]]
+        assert exc_info.value.fields == [["os_volume_ids"]]

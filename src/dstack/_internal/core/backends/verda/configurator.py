@@ -34,7 +34,7 @@ class VerdaConfigurator(
 
     def validate_config(self, config: VerdaBackendConfigWithCreds, default_creds_enabled: bool):
         client = self._validate_creds(config.creds)
-        self._check_config_os_volume(client, config)
+        self._check_config_os_volumes(client, config)
 
     def create_backend(
         self, project_name: str, config: VerdaBackendConfigWithCreds
@@ -80,23 +80,29 @@ class VerdaConfigurator(
                 )
             raise
 
-    def _check_config_os_volume(self, client: VerdaClient, config: VerdaBackendConfigWithCreds):
-        if config.os_volume_id is None:
+    def _check_config_os_volumes(self, client: VerdaClient, config: VerdaBackendConfigWithCreds):
+        if config.os_volume_ids is None:
             return
-        try:
-            volume = client.volumes.get_by_id(config.os_volume_id)
-        except APIException as e:
-            raise ServerClientError(
-                f"Failed to get OS volume {config.os_volume_id}: {e.message}",
-                fields=[["os_volume_id"]],
-            )
-        if not volume.is_os_volume:
-            raise ServerClientError(
-                f"Volume {config.os_volume_id} is not an OS volume",
-                fields=[["os_volume_id"]],
-            )
-        if volume.status != "detached":
-            raise ServerClientError(
-                f"Volume {config.os_volume_id} is not detached",
-                fields=[["os_volume_id"]],
-            )
+        for region, os_volume_id in config.os_volume_ids.items():
+            try:
+                volume = client.volumes.get_by_id(os_volume_id)
+            except APIException as e:
+                raise ServerClientError(
+                    f"Failed to get OS volume {os_volume_id}: {e.message or e.code}",
+                    fields=[["os_volume_ids"]],
+                )
+            if not volume.is_os_volume:
+                raise ServerClientError(
+                    f"Volume {os_volume_id} is not an OS volume",
+                    fields=[["os_volume_ids"]],
+                )
+            if volume.location != region:
+                raise ServerClientError(
+                    f"Volume {os_volume_id} is not in region {region}",
+                    fields=[["os_volume_ids"]],
+                )
+            if volume.status != "detached":
+                raise ServerClientError(
+                    f"Volume {os_volume_id} is not detached",
+                    fields=[["os_volume_ids"]],
+                )

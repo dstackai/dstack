@@ -1,4 +1,4 @@
-from typing import Annotated, List, Literal, Optional, Union
+from typing import Annotated, Dict, List, Literal, Optional, Union
 
 from pydantic import Field
 
@@ -21,13 +21,14 @@ class VerdaBackendConfig(CoreModel):
         Optional[List[str]],
         Field(description="The list of Verda regions. Omit to use all regions"),
     ] = None
-    os_volume_id: Annotated[
-        Optional[str],
+    os_volume_ids: Annotated[
+        Optional[Dict[str, str]],
         Field(
             description=(
-                "The ID of a detached OS volume to boot instances from."
-                " Each instance boots from its own clone of the volume."
-                " If set, instances are provisioned only in the volume's region"
+                "The mapping from Verda regions to the IDs of detached OS volumes"
+                " to boot instances from."
+                " Each instance boots from its own clone of the volume in its region."
+                " If set, instances are provisioned only in the regions with an OS volume"
             )
         ),
     ] = None
