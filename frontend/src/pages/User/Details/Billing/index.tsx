@@ -148,27 +148,41 @@ export const Billing: React.FC = () => {
             <Container>
                 <ColumnLayout columns={2} variant="text-grid">
                     <div>
-                        <Header variant="h2">{t('billing.balance')}</Header>
-
-                        {isLoading && <Loader />}
-
-                        {data && (
-                            <SpaceBetween size="s">
-                                <Box variant="awsui-value-large">{centsToFormattedString(data?.balance ?? 0, '$')}</Box>
-
-                                {isCurrentUser && (
+                        <Header
+                            variant="h2"
+                            actions={
+                                data &&
+                                isCurrentUser && (
                                     <Hotspot renderHotspot={!showPaymentModal} hotspotId={HotspotIds.ADD_TOP_UP_BALANCE}>
                                         <Button formAction="none" onClick={makePaymentClick}>
                                             {t('billing.top_up')}
                                         </Button>
                                     </Hotspot>
-                                )}
-                            </SpaceBetween>
-                        )}
+                                )
+                            }
+                        >
+                            {t('billing.balance')}
+                        </Header>
+
+                        {isLoading && <Loader />}
+
+                        {data && <Box variant="awsui-value-large">{centsToFormattedString(data?.balance ?? 0, '$')}</Box>}
                     </div>
 
                     <div>
-                        <Header variant="h2">{t('billing.payment_method')}</Header>
+                        <Header
+                            variant="h2"
+                            actions={
+                                isCurrentUser &&
+                                card !== undefined && (
+                                    <Button formAction="none" loading={isLoadingBillingPortal} onClick={openBillingPortal}>
+                                        {card ? t('billing.change_payment_method') : t('common.add')}
+                                    </Button>
+                                )
+                            }
+                        >
+                            {t('billing.payment_method')}
+                        </Header>
 
                         {isLoadingCard && <StatusIndicator type="loading">{t('common.loading')}</StatusIndicator>}
 
@@ -193,29 +207,14 @@ export const Billing: React.FC = () => {
                                 }
                                 stretch
                             >
-                                {card !== undefined && (
-                                    <SpaceBetween direction="horizontal" size="m" alignItems="center">
-                                        {card ? (
-                                            <Box>
-                                                {t('billing.payment_method_card', {
-                                                    brand: capitalize(card.brand),
-                                                    last4: card.last4,
-                                                })}
-                                            </Box>
-                                        ) : (
-                                            <Box color="text-status-inactive">{t('billing.payment_method_not_added')}</Box>
-                                        )}
+                                {card && (
+                                    <Box>
+                                        {t('billing.payment_method_card', { brand: capitalize(card.brand), last4: card.last4 })}
+                                    </Box>
+                                )}
 
-                                        {isCurrentUser && (
-                                            <Button
-                                                formAction="none"
-                                                loading={isLoadingBillingPortal}
-                                                onClick={openBillingPortal}
-                                            >
-                                                {card ? t('billing.change_payment_method') : t('common.add')}
-                                            </Button>
-                                        )}
-                                    </SpaceBetween>
+                                {card === null && (
+                                    <Box color="text-status-inactive">{t('billing.payment_method_not_added')}</Box>
                                 )}
                             </FormField>
                         )}
