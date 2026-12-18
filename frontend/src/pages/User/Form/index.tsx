@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 
 import {
-    Box,
     Button,
     ColumnLayout,
     Container,
@@ -12,13 +11,9 @@ import {
     FormSelect,
     FormUI,
     Header,
-    Popover,
     SpaceBetween,
-    StatusIndicator,
-    TokenVisibilityButton,
+    TokenField,
 } from 'components';
-
-import { copyToClipboard, TOKEN_MASK } from 'libs';
 
 import { TActiveSelectOption, TRoleSelectOption } from './types';
 
@@ -43,7 +38,6 @@ export const UserForm: React.FC<Props> = ({
 }) => {
     const { t } = useTranslation();
     const isEditing = !!initialValues;
-    const [isTokenVisible, setIsTokenVisible] = useState(false);
 
     const { handleSubmit, control } = useForm<IUser>({
         // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -65,10 +59,6 @@ export const UserForm: React.FC<Props> = ({
         { label: t('users.activated'), value: 'active' },
         { label: t('users.deactivated'), value: 'inactive' },
     ];
-
-    const onCopyToken = () => {
-        copyToClipboard(initialValues?.creds.token ?? '');
-    };
 
     const onSubmit = (data: IUser) => {
         onSubmitProp({
@@ -154,36 +144,9 @@ export const UserForm: React.FC<Props> = ({
 
                         {initialValues && (
                             <FormField label={t('users.token')} description={t('users.token_description')}>
-                                <Box margin={{ right: 'xxs' }} display="inline-block">
-                                    <Popover
-                                        dismissButton={false}
-                                        position="top"
-                                        size="small"
-                                        triggerType="custom"
-                                        content={<StatusIndicator type="success">{t('users.token_copied')}</StatusIndicator>}
-                                    >
-                                        <Button
-                                            disabled={loading}
-                                            formAction="none"
-                                            iconName="copy"
-                                            variant="link"
-                                            onClick={onCopyToken}
-                                        />
-                                    </Popover>
-                                </Box>
+                                <SpaceBetween direction="horizontal" size="l" alignItems="center">
+                                    <TokenField token={initialValues.creds.token} disabled={loading} />
 
-                                {isTokenVisible ? initialValues.creds.token : TOKEN_MASK}
-
-                                <Box margin={{ left: 's' }} display="inline-block">
-                                    <TokenVisibilityButton
-                                        disabled={loading}
-                                        visible={isTokenVisible}
-                                        onChange={setIsTokenVisible}
-                                        variant="inline-link"
-                                    />
-                                </Box>
-
-                                <Box margin={{ left: 'l' }} display="inline-block">
                                     <Button
                                         disabled={loading || disabledRefreshToken}
                                         formAction="none"
@@ -192,7 +155,7 @@ export const UserForm: React.FC<Props> = ({
                                     >
                                         {t('users.edit.refresh_token_button_label')}
                                     </Button>
-                                </Box>
+                                </SpaceBetween>
                             </FormField>
                         )}
                     </SpaceBetween>
