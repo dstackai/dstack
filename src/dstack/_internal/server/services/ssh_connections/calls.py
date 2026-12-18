@@ -37,22 +37,16 @@ def with_connection(
         PeerConnectionError: the peer could not be reached. Errors reported by the peer
             itself propagate as they are.
     """
-    if not spec.reusable:
-        with ExitStack() as stack:
-            conn = _enter_connection(stack, pool, spec)
-            try:
-                return func(conn)
-            except httpx2.HTTPError as e:
-                raise PeerConnectionError(f"the request did not get through: {e}") from e
-
+    attempts = 2 if spec.reusable else 1
     error: Optional[httpx2.TransportError] = None
-    for _ in range(2):
+    for _ in range(attempts):
         with ExitStack() as stack:
             conn = _enter_connection(stack, pool, spec)
             try:
                 return func(conn)
             except CONNECTION_ERRORS as e:
-                pool.invalidate(conn)  # dead ssh connection, re-open
+                if spec.reusable:
+                    pool.invalidate(conn)  # dead ssh connection, re-open
                 error = e
             except httpx2.HTTPError as e:
                 # Reached the peer, e.g. a read timeout — do not re-open the ssh connection

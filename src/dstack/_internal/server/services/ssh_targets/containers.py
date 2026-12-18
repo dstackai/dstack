@@ -7,7 +7,6 @@ from typing import Optional
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
 from dstack._internal.core.models.instances import SSHConnectionParams
 from dstack._internal.core.models.runs import JobRuntimeData
-from dstack._internal.core.services.ssh.tunnel import SSH_DEFAULT_OPTIONS
 from dstack._internal.server import settings
 from dstack._internal.server.models import JobModel
 from dstack._internal.server.services.instances import (
@@ -19,7 +18,10 @@ from dstack._internal.server.services.ssh_connections.spec import (
     SSHConnectionSpec,
     SSHHop,
 )
-from dstack._internal.server.services.ssh_targets.instances import get_instance_connection_spec
+from dstack._internal.server.services.ssh_targets.instances import (
+    get_connection_options,
+    get_instance_connection_spec,
+)
 from dstack._internal.utils.common import get_or_error
 from dstack._internal.utils.path import FileContent
 
@@ -82,18 +84,8 @@ def get_job_connection_spec(
     assert jpd.ssh_port is not None
     jrd = job_runtime_data or get_job_runtime_data(job)
     job_project_key = FileContent(job.project.ssh_private_key)
-    reusable = settings.SERVER_SSH_POOL_ENABLED
     forwards = tuple(Forward(host="localhost", port=port) for port in ports)
-    options = {
-        **SSH_DEFAULT_OPTIONS,
-        "ConnectTimeout": str(int(JOB_SSH_CONNECT_TIMEOUT.total_seconds())),
-        # Auto-close half-opened connections (the container not responding).
-        "ServerAliveInterval": "10",
-        "ServerAliveCountMax": "3",
-        # Set ControlPersist to auto-close orphaned background ssh process
-        # in case dstack server shutdown is not graceful.
-        "ControlPersist": "2m",
-    }
+    options = get_connection_options(connect_timeout=int(JOB_SSH_CONNECT_TIMEOUT.total_seconds()))
 
     if jpd.dockerized:
         # The instance connection reaches the SSH instance's head proxy, if any, since it is
@@ -110,7 +102,7 @@ def get_job_connection_spec(
             identity=job_project_key,
             forwards=forwards,
             owner=JobOwner(job.id),
-            reusable=reusable and instance_spec.reusable,
+            reusable=instance_spec.reusable,
             via=instance_spec,
             options=options,
         )
@@ -133,7 +125,7 @@ def get_job_connection_spec(
         identity=job_project_key,
         forwards=forwards,
         owner=JobOwner(job.id),
-        reusable=reusable,
+        reusable=settings.SERVER_SSH_POOL_ENABLED,
         hops=hops,
         options=options,
     )

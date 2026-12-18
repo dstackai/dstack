@@ -96,17 +96,22 @@ def get_instance_connection_spec(
         reusable=settings.SERVER_SSH_POOL_ENABLED
         and (jpd.dockerized or (job is not None and _job_allows_reuse(job))),
         hops=_get_hops(ssh_private_key, jpd),
-        options={
-            **SSH_DEFAULT_OPTIONS,
-            "ConnectTimeout": str(settings.SERVER_SSH_CONNECT_TIMEOUT),
-            # Auto-close half-opened connections (the instance not responding).
-            "ServerAliveInterval": "10",
-            "ServerAliveCountMax": "3",
-            # Set ControlPersist to auto-close orphaned background ssh process
-            # in case dstack server shutdown is not graceful.
-            "ControlPersist": "2m",
-        },
+        options=get_connection_options(connect_timeout=settings.SERVER_SSH_CONNECT_TIMEOUT),
     )
+
+
+def get_connection_options(connect_timeout: int) -> dict[str, str]:
+    """Returns the `ssh -o` options for the server's connections to instances and jobs."""
+    return {
+        **SSH_DEFAULT_OPTIONS,
+        "ConnectTimeout": str(connect_timeout),
+        # Auto-close half-opened connections (the peer not responding).
+        "ServerAliveInterval": "10",
+        "ServerAliveCountMax": "3",
+        # Set ControlPersist to auto-close orphaned background ssh process
+        # in case dstack server shutdown is not graceful.
+        "ControlPersist": "2m",
+    }
 
 
 def _job_allows_reuse(job: JobModel) -> bool:
