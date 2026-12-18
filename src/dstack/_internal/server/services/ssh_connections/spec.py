@@ -1,5 +1,6 @@
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field
+from typing import Optional
 
 from dstack._internal.core.models.instances import SSHConnectionParams
 from dstack._internal.utils.path import FileContent
@@ -35,6 +36,7 @@ class SSHConnectionKey:
     target: SSHConnectionParams
     forwards: tuple[Forward, ...]
     hops: tuple[SSHConnectionParams, ...] = ()
+    via: Optional["SSHConnectionKey"] = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -58,8 +60,30 @@ class SSHConnectionSpec:
     Non-reusable connections are opened for one call and closed after it.
     """
     hops: tuple[SSHHop, ...] = ()
+    via: Optional["SSHConnectionSpec"] = None
+    """
+    The parent connection to reach `target` through. `target` is resolved on the parent's
+    target host, e.g. `localhost` is the parent target's loopback.
+
+    The parent is opened first and its master forwards the stream, so no new connection is
+    made to the parent's host. The connection depends on the parent: it dies with the parent,
+    and the pool drops it when the parent is dropped.
+
+    Only one level is supported: the parent cannot have `via` itself. Jump hosts on the way
+    belong to the parent's `hops`.
+    """
     options: Mapping[str, str] = field(default_factory=dict)
     """`ssh -o` options. Take effect when a connection is opened, not on a live one."""
+
+    def __post_init__(self) -> None:
+        if self.via is None:
+            return
+        if self.hops:
+            raise ValueError("A connection with `via` cannot have `hops`, set them on `via`")
+        if self.via.via is not None:
+            raise ValueError("Only one level of `via` is supported")
+        if self.reusable and not self.via.reusable:
+            raise ValueError("A reusable connection cannot depend on a non-reusable `via`")
 
     @property
     def key(self) -> SSHConnectionKey:
@@ -67,4 +91,5 @@ class SSHConnectionSpec:
             target=self.target,
             forwards=self.forwards,
             hops=tuple(hop.params for hop in self.hops),
+            via=self.via.key if self.via is not None else None,
         )

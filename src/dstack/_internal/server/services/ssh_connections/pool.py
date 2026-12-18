@@ -1,7 +1,7 @@
 import shutil
 import threading
 from collections.abc import Generator, Hashable
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from weakref import WeakValueDictionary
 
@@ -26,6 +26,7 @@ class SSHConnectionPool:
 
     Connections are opened lazily and kept until they die (`ControlPersist` reaps idle ones),
     are invalidated by a caller, or are dropped with their owner.
+    A connection with `via` is dropped with its parent.
 
     The pool owns its base dir exclusively: `start()` removes everything in it, so multiple
     processes must not share one base dir.
@@ -48,12 +49,17 @@ class SSHConnectionPool:
             WeakValueDictionary()
         )
         """Per-key locks that serialize opening, checking, and closing a key's connection."""
+        self._children: dict[SSHConnectionKey, set[SSHConnectionKey]] = {}
+        """Keys of the opened connections that go through a parent, by the parent's key."""
         self._closed = False
         self._state_lock = threading.Lock()
         """
-        Guards `_connections` writes and iteration, `_access_locks`, and `_closed`.
+        Guards `_connections` writes and iteration, `_children`, `_access_locks`, and `_closed`.
         Held only for the operations on them, never while opening or closing a connection.
-        Lock order: a key's access lock, then `_state_lock`.
+
+        Lock order: a parent's access lock, then a child's access lock, then `_state_lock`.
+        A child's lock is never held while taking its parent's lock: a child is opened after
+        its parent has been opened and the parent's lock released.
         """
 
     @contextmanager
@@ -71,16 +77,17 @@ class SSHConnectionPool:
         if spec.reusable:
             yield self._get_or_open(spec)
             return
-        conn = SSHMasterConnection(spec)
-        conn.open()
-        try:
+        with ExitStack() as stack:
+            via = stack.enter_context(self.connection(spec.via)) if spec.via else None
+            conn = SSHMasterConnection(spec, via=via)
+            conn.open()
+            stack.callback(conn.close)
             yield conn
-        finally:
-            conn.close()
 
     def invalidate(self, conn: SSHMasterConnection) -> None:
         """
         Drops `conn` from the pool and closes it, so that the next call opens a new connection.
+        Also drops the connections that go through `conn`.
         Does nothing if the pool no longer holds this exact connection, e.g. if another caller
         has already replaced it.
         """
@@ -90,7 +97,10 @@ class SSHConnectionPool:
             self._drop_locked(conn.key)
 
     def drop_owner(self, owner: Hashable) -> None:
-        """Drops and closes all pooled connections of `owner`."""
+        """
+        Drops and closes all pooled connections of `owner`, and the connections that go
+        through them, whatever their owner.
+        """
         with self._state_lock:
             candidates = [
                 key for key, conn in self._connections.items() if conn.spec.owner == owner
@@ -126,6 +136,7 @@ class SSHConnectionPool:
 
     def _get_or_open(self, spec: SSHConnectionSpec) -> SSHMasterConnection:
         key = spec.key
+        via = self._get_or_open(spec.via) if spec.via is not None else None
         with self._get_access_lock(key):
             with self._state_lock:
                 closed = self._closed
@@ -138,10 +149,20 @@ class SSHConnectionPool:
                 # The master process is gone — evict and reopen.
                 logger.debug("SSH connection %s is dead, reopening", key)
                 self._drop_locked(key)
-            conn = SSHMasterConnection(spec, conn_dir=self._base_dir / get_conn_dir_name(key))
+            conn = SSHMasterConnection(
+                spec, conn_dir=self._base_dir / get_conn_dir_name(key), via=via
+            )
             conn.open()
             with self._state_lock:
-                self._connections[key] = conn
+                # The parent may have been dropped while this connection was opening.
+                via_dropped = via is not None and self._connections.get(via.key) is not via
+                if not via_dropped:
+                    self._connections[key] = conn
+                    if via is not None:
+                        self._children.setdefault(via.key, set()).add(key)
+            if via_dropped:
+                conn.close()
+                raise SSHError(f"The parent SSH connection of {key} was closed")
             return conn
 
     def _drop(self, key: SSHConnectionKey) -> None:
@@ -151,12 +172,18 @@ class SSHConnectionPool:
     def _drop_locked(self, key: SSHConnectionKey) -> None:
         with self._state_lock:
             conn = self._connections.pop(key, None)
-        if conn is None:
-            return
+            if conn is None:
+                return
+            children = self._children.pop(key, set())
+            if key.via is not None and (siblings := self._children.get(key.via)) is not None:
+                siblings.discard(key)
+        # Close the parent first so that children being opened through it fail fast.
         try:
             conn.close()
         except Exception:
             logger.exception("Failed to close SSH connection %s", key)
+        for child in children:
+            self._drop(child)
 
     def _get_access_lock(self, key: SSHConnectionKey) -> threading.Lock:
         with self._state_lock:

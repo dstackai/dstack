@@ -29,7 +29,12 @@ class SSHMasterConnection:
     Requests go over the forwarded sockets as channels of the master's single SSH session.
     """
 
-    def __init__(self, spec: SSHConnectionSpec, conn_dir: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        spec: SSHConnectionSpec,
+        conn_dir: Optional[Path] = None,
+        via: Optional["SSHMasterConnection"] = None,
+    ) -> None:
         """
         Args:
             spec: What to connect to and forward.
@@ -37,7 +42,12 @@ class SSHMasterConnection:
                 connection, so that the same spec maps to the same paths across reopens.
                 If not set, a unique temporary dir is used (for connections that are not
                 reused).
+            via: The open connection for `spec.via`. Required if and only if `spec.via` is set.
         """
+        if (spec.via is None) != (via is None):
+            raise ValueError("`via` must be passed if and only if `spec.via` is set")
+        if via is not None and via.key != spec.key.via:
+            raise ValueError("`via` does not match `spec.via`")
         self.spec = spec
         self.key = spec.key
         self._last_verified_at: float = 0.0
@@ -61,9 +71,15 @@ class SSHMasterConnection:
                 for forward, path in self._forwarded_paths.items()
             ],
             ssh_proxies=[(hop.params, hop.identity) for hop in spec.hops],
+            via_control_sock_path=via.control_socket_path if via is not None else None,
             options=dict(spec.options),
             batch_mode=True,
         )
+
+    @property
+    def control_socket_path(self) -> Path:
+        """The master's control socket, at a path short enough to pass to ssh."""
+        return self._control_socket_path
 
     def open(self) -> None:
         """

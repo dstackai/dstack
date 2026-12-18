@@ -48,7 +48,9 @@ class BaseRunnerSSHTunnelTest:
         """The connections the pool opens, in order. Each is a mock with a live master."""
         conns: list[Mock] = []
 
-        def make_conn(spec: SSHConnectionSpec, conn_dir: Optional[Path] = None) -> Mock:
+        def make_conn(
+            spec: SSHConnectionSpec, conn_dir: Optional[Path] = None, via: Optional[Mock] = None
+        ) -> Mock:
             conn = Mock()
             conn.spec = spec
             conn.key = spec.key
