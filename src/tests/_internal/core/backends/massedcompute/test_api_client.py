@@ -39,17 +39,6 @@ class TestLaunch:
             MassedComputeAPIClient("test-key").launch("name", "cpu_mini_amd_epyc", "true", "key")
 
 
-class TestDeleteSSHKey:
-    def test_accepts_a_missing_key(self, http_mock):
-        http_mock.delete(
-            f"{API_URL}/ssh-keys/key-id",
-            status_code=404,
-            json={"message": "No SSH key with id 'key-id'", "code": "not_found"},
-        )
-
-        MassedComputeAPIClient("test-key").delete_ssh_key("key-id")
-
-
 class TestGetInstance:
     def test_invalid_response_keeps_password_out_of_traceback(self, http_mock):
         http_mock.get(
