@@ -111,9 +111,13 @@ class SSHConnectionPool:
             SSHError: the connection could not be opened, or the pool is closed.
         """
         loop = asyncio.get_running_loop()
-        self._raise_if_closed()
         cm = self.connection(spec)
-        opening = loop.run_in_executor(self._executor, cm.__enter__)
+        try:
+            opening = loop.run_in_executor(self._executor, cm.__enter__)
+        except RuntimeError:
+            if not self._closed:
+                raise
+            raise SSHError("The SSH connection pool is closed") from None
         try:
             conn = await asyncio.shield(opening)
         except asyncio.CancelledError:
@@ -126,6 +130,8 @@ class SSHConnectionPool:
             try:
                 exiting = loop.run_in_executor(self._executor, cm.__exit__, None, None, None)
             except RuntimeError:
+                if not self._closed:
+                    raise
                 # The pool was closed. A connection that is not cached is left for ControlPersist.
                 exiting = None
             if exiting is not None:
