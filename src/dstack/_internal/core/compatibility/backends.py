@@ -28,6 +28,8 @@ def get_backend_config_excludes(config: AnyBackendConfigWithCreds) -> IncludeExc
         and config.experimental_instance_types is None
     ):
         excludes["experimental_instance_types"] = True
+    if isinstance(config, VerdaBackendConfigWithCreds) and config.os_volume_ids is None:
+        excludes["os_volume_ids"] = True
     if isinstance(config, HotAisleBackendConfigWithCreds) and config.bare_metal is None:
         excludes["bare_metal"] = True
     if isinstance(config, KubernetesBackendConfigWithCreds):
