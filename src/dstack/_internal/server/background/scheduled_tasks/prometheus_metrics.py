@@ -128,6 +128,7 @@ async def _collect_job_metrics(job_model: JobModel) -> Optional[str]:
             ssh_private_keys,
             jpd,
             jrd,
+            job_model,
             job_model.id,
         )
     except PeerConnectionError as e:

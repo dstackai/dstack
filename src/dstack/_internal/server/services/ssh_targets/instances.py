@@ -2,10 +2,12 @@ from dataclasses import dataclass
 from typing import Optional, Union
 
 from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT, DSTACK_SHIM_HTTP_PORT
+from dstack._internal.core.models.common import validate_json_extra_ignore
 from dstack._internal.core.models.instances import SSHConnectionParams
-from dstack._internal.core.models.runs import JobProvisioningData, JobRuntimeData
+from dstack._internal.core.models.runs import JobProvisioningData, JobRuntimeData, JobSpec
 from dstack._internal.core.services.ssh.tunnel import SSH_DEFAULT_OPTIONS
 from dstack._internal.server import settings
+from dstack._internal.server.models import JobModel
 from dstack._internal.server.services.ssh_connections.spec import (
     Forward,
     SSHConnectionSpec,
@@ -59,6 +61,7 @@ def get_instance_connection_spec(
     ssh_private_key: PrivateKeyOrPair,
     jpd: JobProvisioningData,
     jrd: Optional[JobRuntimeData],
+    job: Optional[JobModel] = None,
 ) -> SSHConnectionSpec:
     """
     Returns the spec of a connection to the instance's host sshd (VM-based)
@@ -69,10 +72,14 @@ def get_instance_connection_spec(
     is reused across all calls. In case of blocks, each job uses a separate connection
     as the runner host port differs.
 
-    Connections to container-based backends are not reused: connections from dstack-server
-    to runner's sshd are expected to be short as the `inactivity_duration` feature
-    distinguishes user and server connections based on duration.
+    Connections to container-based backends are reused only for services (`job` must be
+    passed). Connections from dstack-server to runner's sshd are expected
+    to be short as the `inactivity_duration` feature of dev environments distinguishes user
+    and server connections based on duration. And services are easy to distinguish from `JobModel`.
     TODO: Drop `inactivity_duration` dependence on connection duration and re-use connections.
+
+    Args:
+        job: The job the connection is for. `job_spec_data` must be loaded.
     """
     owner = get_instance_owner(jpd)
     assert owner is not None
@@ -86,7 +93,8 @@ def get_instance_connection_spec(
         identity=FileContent(_get_host_private_key(ssh_private_key)),
         forwards=tuple(Forward(host="localhost", port=port) for port in port_map.values()),
         owner=owner,
-        reusable=settings.SERVER_SSH_POOL_ENABLED and jpd.dockerized,
+        reusable=settings.SERVER_SSH_POOL_ENABLED
+        and (jpd.dockerized or (job is not None and _job_allows_reuse(job))),
         hops=_get_hops(ssh_private_key, jpd),
         options={
             **SSH_DEFAULT_OPTIONS,
@@ -99,6 +107,10 @@ def get_instance_connection_spec(
             "ControlPersist": "2m",
         },
     )
+
+
+def _job_allows_reuse(job: JobModel) -> bool:
+    return validate_json_extra_ignore(JobSpec, job.job_spec_data).service_port is not None
 
 
 def _get_host_private_key(ssh_private_key: PrivateKeyOrPair) -> str:

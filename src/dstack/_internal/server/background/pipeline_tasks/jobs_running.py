@@ -677,6 +677,7 @@ async def _process_provisioning_status(
                 server_ssh_private_keys,
                 job_provisioning_data,
                 None,
+                context.job_model,
                 run=context.run,
                 job_model=context.job_model,
                 jrd=get_job_runtime_data(context.job_model),
@@ -712,6 +713,7 @@ async def _process_provisioning_status(
                 server_ssh_private_keys,
                 job_provisioning_data,
                 None,
+                context.job_model,
             ):
                 runner_submission = await _prepare_runner_submission(context, result)
                 if runner_submission is None:
@@ -734,6 +736,7 @@ async def _process_provisioning_status(
                     server_ssh_private_keys,
                     job_provisioning_data,
                     None,
+                    context.job_model,
                     run=context.run,
                     job_model=context.job_model,
                     job=context.job,
@@ -791,6 +794,7 @@ async def _process_pulling_status(
             server_ssh_private_keys,
             job_provisioning_data,
             None,
+            context.job_model,
             job_model=context.job_model,
             jrd=_get_result_job_runtime_data(context.job_model, result),
         )
@@ -829,6 +833,7 @@ async def _process_pulling_status(
             server_ssh_private_keys,
             job_provisioning_data,
             job_runtime_data,
+            context.job_model,
         ):
             _reset_disconnected_at(context.job_model, result)
             return
@@ -853,6 +858,7 @@ async def _process_pulling_status(
             server_ssh_private_keys,
             job_provisioning_data,
             job_runtime_data,
+            context.job_model,
             run=context.run,
             job_model=context.job_model,
             job=context.job,
@@ -904,6 +910,7 @@ async def _process_running_status(
             server_ssh_private_keys,
             job_provisioning_data,
             context.job_submission.job_runtime_data,
+            context.job_model,
             run_model=context.run_model,
             job_model=context.job_model,
         )

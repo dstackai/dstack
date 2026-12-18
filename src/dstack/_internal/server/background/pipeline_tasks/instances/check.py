@@ -42,7 +42,12 @@ from dstack._internal.server.background.pipeline_tasks.instances.common import (
     set_unreachable_update,
 )
 from dstack._internal.server.db import get_session_ctx
-from dstack._internal.server.models import InstanceHealthCheckModel, InstanceModel, ProjectModel
+from dstack._internal.server.models import (
+    InstanceHealthCheckModel,
+    InstanceModel,
+    JobModel,
+    ProjectModel,
+)
 from dstack._internal.server.schemas.instances import InstanceCheck
 from dstack._internal.server.schemas.runner import (
     ComponentInfo,
@@ -57,6 +62,7 @@ from dstack._internal.server.services.instances import (
     is_ssh_instance,
     remove_dangling_tasks_from_instance,
 )
+from dstack._internal.server.services.jobs import get_job_runtime_data
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.runner import client as runner_client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
@@ -266,18 +272,27 @@ async def _run_instance_check(
     check_instance_info: bool,
 ) -> InstanceCheck:
     ssh_private_keys = get_instance_ssh_private_keys(instance_model)
+    job = _get_single_active_job(instance_model)
     try:
         return await run_async(
             _check_instance_inner,
             ssh_private_keys,
             job_provisioning_data,
-            None,
+            get_job_runtime_data(job) if job is not None else None,
+            job,
             instance=instance_model,
             check_instance_health=check_instance_health,
             check_instance_info=check_instance_info,
         )
     except PeerConnectionError as e:
         return InstanceCheck(reachable=False, message=f"SSH or tunnel error: {e}")
+
+
+def _get_single_active_job(instance_model: InstanceModel) -> Optional[JobModel]:
+    active_jobs = [job for job in instance_model.jobs if not job.status.is_finished()]
+    if len(active_jobs) == 1:
+        return active_jobs[0]
+    return None
 
 
 def _get_health_status_for_instance_check(

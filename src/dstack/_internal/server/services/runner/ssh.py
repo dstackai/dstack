@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from typing import Callable, Concatenate, Optional, ParamSpec, TypeVar
 
 from dstack._internal.core.models.runs import JobProvisioningData, JobRuntimeData
+from dstack._internal.server.models import JobModel
 from dstack._internal.server.services.runner.client import LocalAddress
 from dstack._internal.server.services.ssh_connections.calls import with_connection
 from dstack._internal.server.services.ssh_connections.connection import SSHMasterConnection
@@ -22,12 +23,21 @@ R = TypeVar("R")
 def runner_ssh_tunnel(
     func: Callable[Concatenate[Mapping[int, LocalAddress], P], R],
 ) -> Callable[
-    Concatenate[PrivateKeyOrPair, JobProvisioningData, Optional[JobRuntimeData], P],
+    Concatenate[
+        PrivateKeyOrPair,
+        JobProvisioningData,
+        Optional[JobRuntimeData],
+        Optional[JobModel],
+        P,
+    ],
     R,
 ]:
     """
     A decorator that opens an SSH tunnel to the runner instance for port forwarding.
     `func` gets a mapping from container ports to local addresses.
+
+    The optional `JobModel` may be used to hint that the ssh connection
+    for container-based backends can be re-used.
 
     Forwarded ports and connection reuse: see `get_instance_connection_spec()`.
 
@@ -45,6 +55,8 @@ def runner_ssh_tunnel(
         ssh_private_key: PrivateKeyOrPair,
         job_provisioning_data: JobProvisioningData,
         job_runtime_data: Optional[JobRuntimeData],
+        job: Optional[JobModel],
+        /,
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> R:
@@ -54,7 +66,7 @@ def runner_ssh_tunnel(
             raise PeerConnectionError("the instance hostname or SSH port is not known yet")
 
         spec = get_instance_connection_spec(
-            ssh_private_key, job_provisioning_data, job_runtime_data
+            ssh_private_key, job_provisioning_data, job_runtime_data, job
         )
         port_map = get_container_to_host_port_map(job_provisioning_data, job_runtime_data)
 

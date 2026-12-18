@@ -1267,12 +1267,12 @@ class TestJobRunningWorker:
         ]
         expected_ports = {10022: 32771, 10999: 32772}
 
-        def assert_runner_available(_, __, job_runtime_data):
+        def assert_runner_available(_, __, job_runtime_data, ___):
             assert job_runtime_data is not None
             assert job_runtime_data.ports == expected_ports
             return True
 
-        def assert_submit_job_to_runner(_, __, job_runtime_data, **kwargs):
+        def assert_submit_job_to_runner(_, __, job_runtime_data, ___, **kwargs):
             assert job_runtime_data is not None
             assert job_runtime_data.ports == expected_ports
             return _SubmitJobToRunnerResult(success=True)

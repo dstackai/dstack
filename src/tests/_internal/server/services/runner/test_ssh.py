@@ -9,6 +9,9 @@ import pytest
 
 from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT, DSTACK_SHIM_HTTP_PORT
 from dstack._internal.core.errors import SSHError
+from dstack._internal.core.models.resources import ResourcesSpec
+from dstack._internal.core.models.runs import JobSpec, Requirements
+from dstack._internal.server.models import JobModel
 from dstack._internal.server.schemas.runner import HealthcheckResponse
 from dstack._internal.server.services.runner.client import (
     LocalAddress,
@@ -21,6 +24,19 @@ from dstack._internal.server.services.ssh_connections.errors import PeerConnecti
 from dstack._internal.server.services.ssh_connections.pool import SSHConnectionPool
 from dstack._internal.server.services.ssh_connections.spec import SSHConnectionSpec
 from dstack._internal.server.testing.common import get_job_provisioning_data
+
+
+def make_job(service_port: Optional[int]) -> JobModel:
+    job_spec = JobSpec(
+        job_num=0,
+        job_name="test-run-0-0",
+        commands=["sleep infinity"],
+        env={},
+        image_name="ubuntu",
+        requirements=Requirements(resources=ResourcesSpec()),
+        service_port=service_port,
+    )
+    return JobModel(job_spec_data=job_spec.model_dump_json())
 
 
 def _shim_response(status_code: int, content: bytes) -> httpx2.Response:
@@ -71,11 +87,11 @@ class BaseRunnerSSHTunnelTest:
         ):
             yield conns
 
-    def call(self, func, dockerized: bool = False, jpd=None):
+    def call(self, func, dockerized: bool = False, jpd=None, job: Optional[JobModel] = None):
         decorated = runner_ssh_tunnel(func)
         if jpd is None:
             jpd = get_job_provisioning_data(dockerized=dockerized)
-        return decorated(("private_key", None), jpd, None)
+        return decorated(("private_key", None), jpd, None, job)
 
     def test_missing_connection_details_raise(self, conns):
         jpd = get_job_provisioning_data().model_copy(update={"hostname": None})
@@ -207,3 +223,29 @@ class TestPooledConnection(BaseRunnerSSHTunnelTest):
             self.call(func, dockerized=True)
         assert len(conns) == 1
         assert conns[0].close.call_count == 0
+
+
+class TestContainerBackendReuse(BaseRunnerSSHTunnelTest):
+    """`dockerized=False` reuses connections only for services."""
+
+    def test_service_job_reuses_connection(self, conns):
+        job = make_job(service_port=8000)
+        self.call(lambda addresses: "result", job=job)
+        self.call(lambda addresses: "result", job=job)
+
+        assert len(conns) == 1
+        assert conns[0].close.call_count == 0
+
+    @pytest.mark.parametrize(
+        "job",
+        [
+            pytest.param(make_job(service_port=None), id="non-service"),
+            pytest.param(None, id="no-job"),
+        ],
+    )
+    def test_other_calls_open_connection_per_call(self, conns, job):
+        self.call(lambda addresses: "result", job=job)
+        self.call(lambda addresses: "result", job=job)
+
+        assert len(conns) == 2
+        assert all(conn.close.call_count == 1 for conn in conns)

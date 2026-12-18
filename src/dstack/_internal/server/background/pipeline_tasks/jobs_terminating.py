@@ -890,6 +890,7 @@ async def _drain_job_logs(
             ssh_private_keys,
             jpd,
             jrd,
+            job_model,
             job_model.run,
             job_model,
             job_update_map,
@@ -1023,6 +1024,7 @@ async def _stop_container(
                 ssh_private_keys,
                 job_provisioning_data,
                 None,
+                job_model,
                 job_model,
             )
         except PeerConnectionError as e:

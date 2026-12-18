@@ -394,7 +394,7 @@ async def stop_runner(job_model: JobModel, instance_model: InstanceModel):
     if jpd is not None:
         jrd = get_job_runtime_data(job_model)
         try:
-            await run_async(_stop_runner, ssh_private_keys, jpd, jrd, job_model)
+            await run_async(_stop_runner, ssh_private_keys, jpd, jrd, job_model, job_model)
         except PeerConnectionError as e:
             logger.debug("%s: failed to stop runner: %s", fmt(job_model), e)
 
