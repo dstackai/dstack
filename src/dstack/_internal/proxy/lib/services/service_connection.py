@@ -273,6 +273,14 @@ class ServiceConnectionPool:
         self._draining.add(task)
         task.add_done_callback(self._draining.discard)
 
+    async def drain(self) -> None:
+        """Close all replica tunnels after their in-flight requests finish."""
+        replica_ids = list(self.connections)
+        await asyncio.gather(*(self.remove(replica_id, drain=True) for replica_id in replica_ids))
+        draining = list(self._draining)
+        if draining:
+            await asyncio.gather(*draining)
+
     async def remove_all(self) -> None:
         draining = list(self._draining)
         for task in draining:

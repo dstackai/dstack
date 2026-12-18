@@ -3830,11 +3830,23 @@ class TestGatewayReplicaWorkerTerminating:
             backend=backend,
             status=GatewayReplicaStatus.TERMINATING,
             active=False,
+            scale_in=True,
         )
         _lock_replica(replica)
         await session.commit()
 
         backend_mock = Mock()
+        calls = []
+
+        def deregister(*args):
+            calls.append("deregister")
+
+        def terminate(*args):
+            calls.append("terminate")
+
+        async def drain(replica_model):
+            calls.append("drain")
+
         with (
             patch(
                 "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
@@ -3843,11 +3855,18 @@ class TestGatewayReplicaWorkerTerminating:
             patch(
                 "dstack._internal.server.background.pipeline_tasks.gateway_replicas.gateway_connections_pool.remove"
             ),
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.gateway_replicas._drain_gateway_replica",
+                side_effect=drain,
+            ) as drain_mock,
         ):
             backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+            backend_mock.compute.return_value.deregister_gateway_replica_from_load_balancer.side_effect = deregister
+            backend_mock.compute.return_value.terminate_gateway_replica.side_effect = terminate
 
             await worker.process(_replica_to_pipeline_item(replica))
 
+            drain_mock.assert_awaited_once_with(replica)
             deregister_mock = (
                 backend_mock.compute.return_value.deregister_gateway_replica_from_load_balancer
             )
@@ -3857,6 +3876,7 @@ class TestGatewayReplicaWorkerTerminating:
             assert call_args[1].gateway_name == gateway.name
             assert call_args[2] == "lb-backend-data"
             backend_mock.compute.return_value.terminate_gateway_replica.assert_called_once()
+            assert calls == ["deregister", "drain", "terminate"]
 
         await session.refresh(replica)
         assert replica.status == GatewayReplicaStatus.TERMINATED
@@ -3883,6 +3903,7 @@ class TestGatewayReplicaWorkerTerminating:
             backend=backend,
             status=GatewayReplicaStatus.TERMINATING,
             active=False,
+            scale_in=True,
         )
         _lock_replica(replica)
         await session.commit()
@@ -3896,6 +3917,10 @@ class TestGatewayReplicaWorkerTerminating:
             patch(
                 "dstack._internal.server.background.pipeline_tasks.gateway_replicas.gateway_connections_pool.remove"
             ),
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.gateway_replicas._drain_gateway_replica",
+                new_callable=AsyncMock,
+            ) as drain_mock,
         ):
             backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
             backend_mock.compute.return_value.deregister_gateway_replica_from_load_balancer.side_effect = Exception(
@@ -3904,6 +3929,7 @@ class TestGatewayReplicaWorkerTerminating:
 
             await worker.process(_replica_to_pipeline_item(replica))
 
+            drain_mock.assert_awaited_once_with(replica)
             backend_mock.compute.return_value.terminate_gateway_replica.assert_called_once()
             deregister_mock = (
                 backend_mock.compute.return_value.deregister_gateway_replica_from_load_balancer
@@ -3934,6 +3960,7 @@ class TestGatewayReplicaWorkerTerminating:
             backend=backend,
             status=GatewayReplicaStatus.TERMINATING,
             active=False,
+            scale_in=True,
         )
         _lock_replica(replica)
         await session.commit()
@@ -3947,16 +3974,69 @@ class TestGatewayReplicaWorkerTerminating:
             patch(
                 "dstack._internal.server.background.pipeline_tasks.gateway_replicas.gateway_connections_pool.remove"
             ),
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.gateway_replicas._drain_gateway_replica",
+                new_callable=AsyncMock,
+            ) as drain_mock,
         ):
             backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
 
             await worker.process(_replica_to_pipeline_item(replica))
 
+            drain_mock.assert_awaited_once_with(replica)
             backend_mock.compute.return_value.deregister_gateway_replica_from_load_balancer.assert_not_called()
             backend_mock.compute.return_value.terminate_gateway_replica.assert_called_once()
 
         await session.refresh(replica)
         assert replica.status == GatewayReplicaStatus.TERMINATED
+
+    async def test_terminating_retries_when_gateway_drain_fails(
+        self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.TERMINATING,
+            active=False,
+            scale_in=True,
+        )
+        _lock_replica(replica)
+        await session.commit()
+
+        backend_mock = Mock()
+        with (
+            patch(
+                "dstack._internal.server.services.backends.cache.lease_project_backend_by_id",
+                mock_lease(backend_mock),
+            ),
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.gateway_replicas.gateway_connections_pool.remove"
+            ) as remove_mock,
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.gateway_replicas._drain_gateway_replica",
+                new_callable=AsyncMock,
+                side_effect=GatewayError("Gateway is unavailable"),
+            ),
+        ):
+            backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+
+            await worker.process(_replica_to_pipeline_item(replica))
+
+            backend_mock.compute.return_value.terminate_gateway_replica.assert_not_called()
+            remove_mock.assert_not_called()
+
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.TERMINATING
+        assert replica.lock_token is None
 
     async def test_terminating_waits_for_pending_acm_gateway_migration(
         self, test_db, session: AsyncSession, worker: GatewayReplicaWorker
