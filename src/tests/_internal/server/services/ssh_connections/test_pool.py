@@ -199,6 +199,10 @@ class TestSSHConnectionPool:
         with pytest.raises(SSHError, match="closed"):
             with pool.connection(make_spec()):
                 pass
+        with pytest.raises(SSHError, match="closed"):
+            with pool.connection(make_spec(reusable=False)):
+                pass
+        assert len(conns) == 2
 
     def test_close_tolerates_close_errors(self, pool: SSHConnectionPool, conns: list[Mock]):
         with pool.connection(make_spec(hostname="a")):
@@ -389,6 +393,34 @@ class TestSSHConnectionPoolAsync:
         with pytest.raises(SSHError, match="closed"):
             async with pool.aconnection(make_spec()):
                 pass
+
+    @pytest.mark.parametrize("reusable", [True, False])
+    async def test_close_inside_block_keeps_block_error(
+        self, pool: SSHConnectionPool, conns: list[Mock], reusable: bool
+    ):
+        with pytest.raises(ValueError, match="block error"):
+            async with pool.aconnection(make_spec(reusable=reusable)):
+                pool.close()
+                raise ValueError("block error")
+
+    async def test_close_runs_queued_release(self, tmp_path: Path, conns: list[Mock]):
+        pool = SSHConnectionPool(base_dir=tmp_path / "conns", max_async_workers=1)
+        unblock = threading.Event()
+
+        async def use_and_fail():
+            async with pool.aconnection(make_spec(reusable=False)):
+                # Keep the only worker busy so that the release is queued.
+                pool._executor.submit(unblock.wait)
+                raise ValueError("block error")
+
+        task = asyncio.create_task(use_and_fail())
+        await wait_for(lambda: pool._executor._work_queue.qsize() == 1)
+        pool.close()
+        unblock.set()
+
+        with pytest.raises(ValueError, match="block error"):
+            await task
+        assert conns[0].close.call_count == 1
 
     @pytest.mark.parametrize("reusable", [True, False])
     async def test_cancelled_while_opening(self, pool: SSHConnectionPool, reusable: bool):
