@@ -8,6 +8,7 @@ from httpx2 import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.fleets import FleetStatus
 from dstack._internal.core.models.runs import RunStatus
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
@@ -15,6 +16,7 @@ from dstack._internal.server.models import ExportModel, ImportModel, MemberModel
 from dstack._internal.server.services.permissions import DefaultPermissions
 from dstack._internal.server.services.projects import add_project_member
 from dstack._internal.server.testing.common import (
+    create_backend,
     create_export,
     create_fleet,
     create_project,
@@ -1473,6 +1475,32 @@ class TestGetProject:
             "is_public": False,
             "templates_repo": None,
         }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_backends_with_creds_type(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+        )
+        await create_backend(session=session, project_id=project.id)
+        await create_backend(
+            session=session,
+            project_id=project.id,
+            backend_type=BackendType.KUBERNETES,
+            config={"kubeconfig": {"filename": "config", "data": "apiVersion: v1"}},
+            auth={},
+        )
+        response = await client.post(
+            "/api/projects/test_project/get",
+            headers=get_auth_headers(user.token),
+        )
+        assert response.status_code == 200, response.json()
+        creds_types = {b["name"]: b["creds_type"] for b in response.json()["backends"]}
+        assert creds_types == {"aws": "access_key", "kubernetes": None}
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)

@@ -9,8 +9,10 @@ from sqlalchemy import func as safunc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import QueryableAttribute, joinedload, load_only
 
+from dstack._internal.core.backends.base.configurator import Configurator
 from dstack._internal.core.backends.configurators import get_configurator
 from dstack._internal.core.backends.dstack.models import (
+    DSTACK_CREDS_TYPE,
     DstackBackendConfig,
     DstackBaseBackendConfig,
 )
@@ -29,6 +31,7 @@ from dstack._internal.core.models.users import GlobalRole, ProjectRole
 from dstack._internal.server.const import GLOBAL_EXPORTS_LOCK_NAMESPACE
 from dstack._internal.server.db import get_db, is_db_postgres, is_db_sqlite
 from dstack._internal.server.models import (
+    BackendModel,
     ExportModel,
     FleetModel,
     ImportModel,
@@ -42,6 +45,7 @@ from dstack._internal.server.schemas.projects import MemberSetting
 from dstack._internal.server.services import events, users
 from dstack._internal.server.services import templates as templates_service
 from dstack._internal.server.services.backends.store import (
+    get_backend_config_with_creds_from_backend_model,
     get_backend_config_without_creds_from_backend_model,
 )
 from dstack._internal.server.services.locking import (
@@ -712,6 +716,7 @@ def project_model_to_project(
                         BackendInfo(
                             name=backend_type,
                             config=DstackBaseBackendConfig(type=backend_type),
+                            creds_type=DSTACK_CREDS_TYPE,
                         )
                     )
             else:
@@ -719,6 +724,7 @@ def project_model_to_project(
                     BackendInfo(
                         name=b.type,
                         config=backend_config,
+                        creds_type=_get_backend_creds_type(configurator, b),
                     )
                 )
     return Project(
@@ -735,6 +741,14 @@ def project_model_to_project(
             else {}
         ),
     )
+
+
+def _get_backend_creds_type(
+    configurator: Configurator, backend_model: BackendModel
+) -> Optional[str]:
+    config = get_backend_config_with_creds_from_backend_model(configurator, backend_model)
+    creds = getattr(config, "creds", None)
+    return getattr(creds, "type", None)
 
 
 def get_member_permissions(member_model: MemberModel) -> MemberPermissions:

@@ -119,7 +119,8 @@
 
         "table": {
             "region": "Region",
-            "bucket": "Storage"
+            "bucket": "Storage",
+            "credentials": "Credentials"
         },
 
         "edit": {
