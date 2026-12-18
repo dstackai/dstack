@@ -1384,8 +1384,9 @@ class TestJobTerminatingWorker:
 
         assert (await session.execute(select(VolumeAttachmentModel))).scalar_one_or_none() is None
 
+    @pytest.mark.parametrize("fail_first", [False, True])
     async def test_detaches_job_volumes_on_shared_instance(
-        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker, fail_first: bool
     ):
         project = await create_project(session=session)
         user = await create_user(session=session)
@@ -1439,9 +1440,20 @@ class TestJobTerminatingWorker:
             backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
             backend_mock.compute.return_value.is_volume_detached.return_value = True
 
+            compute = backend_mock.compute.return_value
+            if fail_first:
+                compute.detach_volume.side_effect = [RuntimeError("Temporary failure"), None]
+                await worker.process(_job_to_pipeline_item(job))
+                await session.refresh(job)
+                assert job.status == JobStatus.TERMINATING
+                assert job.volumes_detached_at is None
+                assert job.instance_id == instance.id
+                _lock_job(job)
+                await session.commit()
+
             await worker.process(_job_to_pipeline_item(job))
 
-            backend_mock.compute.return_value.detach_volume.assert_called_once()
+            assert compute.detach_volume.call_count == (2 if fail_first else 1)
             backend_mock.compute.return_value.is_volume_detached.assert_called_once()
 
         await session.refresh(job)

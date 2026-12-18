@@ -468,6 +468,7 @@ async def get_plan(
         include_only_create_instance_supported_backends = True
         if nodes is not None:
             include_only_create_instance_supported_backends = nodes.target != 0
+        await session.commit()
         async with backends_cache.lease_project_backends(project) as backends:
             offers_with_backends = await get_fleet_offers(
                 backends=backends,

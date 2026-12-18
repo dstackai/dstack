@@ -17,6 +17,7 @@ from dstack._internal.core.backends.features import (
     BACKENDS_WITH_PRIVILEGED_SUPPORT,
     BACKENDS_WITH_RESERVATION_SUPPORT,
 )
+from dstack._internal.core.backends.verda.backend import VerdaBackend
 from dstack._internal.core.backends.verda.profile_options import VerdaProfileOptions
 from dstack._internal.core.errors import (
     BackendError,
@@ -135,6 +136,13 @@ async def get_offers_by_requirements(
 
     if backend_types is not None:
         backends = [b for b in backends if b.TYPE in backend_types or b.TYPE == BackendType.DSTACK]
+
+    if volumes_locations and any(kind == BackendType.VERDA for kind, _ in volumes_locations):
+        backends = [
+            backend
+            for backend in backends
+            if not isinstance(backend, VerdaBackend) or backend.config.sfs_enabled
+        ]
 
     offers = await get_backend_offers(
         backends=backends,

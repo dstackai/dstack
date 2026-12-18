@@ -3,12 +3,16 @@ from unittest.mock import Mock
 import gpuhunt
 import pytest
 
+from dstack._internal.core.backends.verda.backend import VerdaBackend
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.instances import Disk, Gpu, InstanceType, Resources
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import Requirements
-from dstack._internal.core.models.volumes import DaytonaVolumeConfiguration
+from dstack._internal.core.models.volumes import (
+    DaytonaVolumeConfiguration,
+    VerdaVolumeConfiguration,
+)
 from dstack._internal.server.services.offers import (
     get_offers_by_requirements,
     get_shared_instance_type,
@@ -22,6 +26,23 @@ from dstack._internal.server.testing.common import (
 
 
 class TestGetOffersByRequirements:
+    @pytest.mark.asyncio
+    async def test_excludes_verda_offers_when_shared_filesystems_are_disabled(self):
+        backend = Mock(spec=VerdaBackend)
+        backend.TYPE = BackendType.VERDA
+        backend.config = Mock(sfs_enabled=False)
+        volume = get_volume(configuration=VerdaVolumeConfiguration(region="FIN-01"))
+
+        offers = await get_offers_by_requirements(
+            backends=[backend],
+            profile=Profile(),
+            requirements=Requirements(resources=ResourcesSpec()),
+            volumes=[[volume]],
+        )
+
+        assert not offers
+        backend.compute.assert_not_called()
+
     @pytest.mark.asyncio
     async def test_returns_all_offers(self):
         profile = Profile(name="test")

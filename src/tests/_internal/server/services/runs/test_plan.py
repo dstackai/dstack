@@ -129,7 +129,12 @@ class TestGetJobPlansBackendOffers:
             "dstack._internal.server.services.runs.plan._select_candidate_fleet_models",
             AsyncMock(return_value=[Mock()]),
         )
-        find_optimal_fleet_with_offers_mock = AsyncMock(return_value=(Mock(), [], []))
+
+        async def collect_offers(**kwargs):
+            assert not session.in_transaction()
+            return Mock(), [], []
+
+        find_optimal_fleet_with_offers_mock = AsyncMock(side_effect=collect_offers)
         monkeypatch.setattr(
             "dstack._internal.server.services.runs.plan.find_optimal_fleet_with_offers",
             find_optimal_fleet_with_offers_mock,

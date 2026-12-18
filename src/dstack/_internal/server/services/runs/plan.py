@@ -150,6 +150,7 @@ async def get_job_plans(
     for jobs in job_batches:
         plan_job = jobs[0]
         if candidate_fleet_models is not None:
+            await session.commit()
             # Regular job planning
             fleet_model, instance_offers, backend_offers = await find_optimal_fleet_with_offers(
                 project=project,
@@ -963,6 +964,7 @@ async def get_non_fleet_offers(
     if skip_backend_offers:
         backend_offers = []
     else:
+        await session.commit()
         async with backends_cache.lease_project_backends(project) as backends:
             backends_with_offers = await get_offers_by_requirements(
                 backends=backends,
@@ -1006,6 +1008,7 @@ async def get_backend_offers_in_run_candidate_fleets(
         run_model=None,
         run_spec=run_spec,
     )
+    await session.commit()
     seen_offer_identities = set()
     offers: list[InstanceOfferWithAvailability] = []
     for candidate_fleet_model in candidate_fleet_models:

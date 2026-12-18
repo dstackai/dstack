@@ -773,6 +773,9 @@ async def _process_terminating_job(
     result.detached_volumes = detach_result.detached_volumes
     if detach_result.set_volumes_detached_at:
         result.job_update_map["volumes_detached_at"] = NOW_PLACEHOLDER
+    elif not detach_result.all_detached:
+        result.detached_volumes = []
+        return result
 
     instance_update_map = get_or_error(result.instance_update_map)
     job_blocks, _ = get_job_blocks(jrd)
@@ -1102,6 +1105,7 @@ async def _detach_volumes_from_job_instance(
 
         detached_volumes = []
         all_detached = True
+        detach_requested = True
         for volume_model in volume_models:
             if get_volume_configuration(volume_model).shared_attachment and any(
                 other.id != job_model.id
@@ -1119,6 +1123,8 @@ async def _detach_volumes_from_job_instance(
                 volume_model=volume_model,
                 run_termination_reason=run_termination_reason,
             )
+            if detached is None:
+                detach_requested = False
             if detached:
                 detached_volumes.append(volume_model)
             else:
@@ -1127,7 +1133,7 @@ async def _detach_volumes_from_job_instance(
     return _VolumeDetachResult(
         all_detached=all_detached,
         detached_volumes=detached_volumes,
-        set_volumes_detached_at=job_model.volumes_detached_at is None,
+        set_volumes_detached_at=detach_requested and job_model.volumes_detached_at is None,
     )
 
 
@@ -1139,7 +1145,7 @@ async def _detach_volume_from_job_instance(
     instance_model: InstanceModel,
     volume_model: VolumeModel,
     run_termination_reason: Optional[RunTerminationReason],
-) -> bool:
+) -> Optional[bool]:
     volume = volume_model_to_volume(volume_model)
     if volume.provisioning_data is None or not volume.provisioning_data.detachable:
         return True
@@ -1189,12 +1195,14 @@ async def _detach_volume_from_job_instance(
             instance_model.name,
             repr(e),
         )
+        return None
     except Exception:
         logger.exception(
             "Got exception when detaching volume %s from instance %s",
             volume_model.name,
             instance_model.name,
         )
+        return None
     return detached
 
 
