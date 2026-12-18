@@ -7,7 +7,9 @@ from pathlib import Path
 from httpx2 import AsyncClient
 
 from dstack._internal.server.models import JobModel
-from dstack._internal.server.services.jobs.job_replica_tunnel import get_service_replica_tunnel
+from dstack._internal.server.services.jobs.replica_connections.tunnel import (
+    get_service_replica_tunnel,
+)
 from dstack._internal.utils.http import AsyncHTTPClient, make_async_uds_transport
 
 # Callers pass longer per-request timeouts where needed.
