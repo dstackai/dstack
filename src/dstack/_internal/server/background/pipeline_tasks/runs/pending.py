@@ -16,9 +16,11 @@ from dstack._internal.server.background.pipeline_tasks.runs.common import (
     get_job_submission_failure_event_message,
     get_retry_delay,
 )
+from dstack._internal.server.db import get_session_ctx
 from dstack._internal.server.models import JobModel, RunModel
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.runs import gateway_registration_failed
+from dstack._internal.server.services.runs.priority import can_retrying_run_get_released_instances
 from dstack._internal.utils.common import get_current_datetime
 from dstack._internal.utils.logging import get_logger
 
@@ -71,7 +73,11 @@ async def process_pending_run(context: PendingContext) -> Optional[PendingResult
             new_job_models=[],
         )
 
-    if run_model.resubmission_attempt > 0 and not _is_ready_for_resubmission(run_model):
+    if (
+        run_model.resubmission_attempt > 0
+        and not _is_ready_for_resubmission(run_model)
+        and not await _can_get_released_instances(run_model)
+    ):
         return None
 
     if not can_create_job_submissions(run_model):
@@ -186,3 +192,19 @@ def _is_ready_for_resubmission(run_model: RunModel) -> bool:
     last_processed_at = max(job.last_processed_at for job in run_model.jobs)
     duration_since_processing = get_current_datetime() - last_processed_at
     return duration_since_processing >= get_retry_delay(run_model.resubmission_attempt)
+
+
+async def _can_get_released_instances(run_model: RunModel) -> bool:
+    """
+    Returns `True` if the run retries on no capacity and can get all the instances it needs
+    after an instance was released since its last attempt.
+    """
+    if not run_model.jobs:
+        return False
+    last_processed_at = max(job.last_processed_at for job in run_model.jobs)
+    async with get_session_ctx() as session:
+        return await can_retrying_run_get_released_instances(
+            session=session,
+            run_model=run_model,
+            released_after=last_processed_at,
+        )

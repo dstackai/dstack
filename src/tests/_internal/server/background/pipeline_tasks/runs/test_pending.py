@@ -8,13 +8,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.errors import JobConfigurationError, TransientJobConfigurationError
+from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.configurations import (
     AnyRunConfiguration,
     ScalingSpec,
     ServiceConfiguration,
     TaskConfiguration,
 )
+from dstack._internal.core.models.fleets import FleetNodesSpec, InstanceGroupPlacement
 from dstack._internal.core.models.gateways import GatewayStatus
+from dstack._internal.core.models.instances import InstanceStatus
 from dstack._internal.core.models.resources import Range
 from dstack._internal.core.models.runs import (
     JobStatus,
@@ -30,13 +33,17 @@ from dstack._internal.server.background.pipeline_tasks.runs.pending import (
 from dstack._internal.server.models import JobModel, RunModel, ServiceRegistrationModel
 from dstack._internal.server.testing.common import (
     create_backend,
+    create_fleet,
     create_gateway,
     create_gateway_replica,
+    create_instance,
     create_job,
     create_project,
     create_repo,
     create_run,
     create_user,
+    get_fleet_configuration,
+    get_fleet_spec,
     get_job_provisioning_data,
     get_run_spec,
     list_events,
@@ -164,6 +171,274 @@ class TestRunPendingWorker:
         assert new_job.status == JobStatus.SUBMITTED
         assert new_job.replica_num == old_job.replica_num
         assert new_job.submission_num == old_job.submission_num + 1
+
+    async def test_resubmits_retrying_run_before_delay_when_instance_is_released(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session, project=project, fleet=fleet, status=InstanceStatus.IDLE
+        )
+        instance.last_job_processed_at = get_current_datetime()
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            status=RunStatus.PENDING,
+            resubmission_attempt=1,
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            last_processed_at=get_current_datetime() - timedelta(seconds=10),
+        )
+        lock_run(run)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.SUBMITTED
+
+    async def test_skips_retrying_run_when_released_instance_is_kept_for_run_with_higher_priority(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session, project=project, fleet=fleet, status=InstanceStatus.IDLE
+        )
+        instance.last_job_processed_at = get_current_datetime()
+        run_with_higher_priority = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_name="run-with-higher-priority",
+            status=RunStatus.PENDING,
+            priority=50,
+            resubmission_attempt=1,
+        )
+        await create_job(
+            session=session,
+            run=run_with_higher_priority,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            last_processed_at=get_current_datetime(),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            status=RunStatus.PENDING,
+            resubmission_attempt=1,
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            last_processed_at=get_current_datetime() - timedelta(seconds=10),
+        )
+        lock_run(run)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.PENDING
+
+    async def test_skips_retrying_run_when_no_instance_is_released_since_its_last_attempt(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session, project=project, fleet=fleet, status=InstanceStatus.IDLE
+        )
+        instance.last_job_processed_at = get_current_datetime() - timedelta(minutes=1)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            status=RunStatus.PENDING,
+            resubmission_attempt=1,
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            last_processed_at=get_current_datetime() - timedelta(seconds=10),
+        )
+        lock_run(run)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.PENDING
+
+    async def test_skips_retrying_run_when_released_instance_is_kept_for_run_submitted_earlier(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session, project=project, fleet=fleet, status=InstanceStatus.IDLE
+        )
+        instance.last_job_processed_at = get_current_datetime()
+        submitted_at = get_current_datetime() - timedelta(hours=1)
+        run_submitted_earlier = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_name="run-submitted-earlier",
+            status=RunStatus.PENDING,
+            submitted_at=submitted_at - timedelta(minutes=1),
+            resubmission_attempt=1,
+        )
+        await create_job(
+            session=session,
+            run=run_submitted_earlier,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            last_processed_at=get_current_datetime(),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            status=RunStatus.PENDING,
+            submitted_at=submitted_at,
+            resubmission_attempt=1,
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            last_processed_at=get_current_datetime() - timedelta(seconds=10),
+        )
+        lock_run(run)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.PENDING
+
+    async def test_skips_retrying_multinode_run_when_released_instances_are_not_enough(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(
+            session=session,
+            project=project,
+            spec=get_fleet_spec(
+                get_fleet_configuration(
+                    nodes=FleetNodesSpec(min=0, target=0, max=2),
+                    placement=InstanceGroupPlacement.CLUSTER,
+                )
+            ),
+        )
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.IDLE,
+            backend=BackendType.AWS,
+            instance_num=0,
+        )
+        instance.last_job_processed_at = get_current_datetime()
+        await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.BUSY,
+            backend=BackendType.AWS,
+            instance_num=1,
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                repo_id=repo.name,
+                configuration=TaskConfiguration(image="ubuntu", commands=["echo"], nodes=2),
+            ),
+            status=RunStatus.PENDING,
+            resubmission_attempt=1,
+        )
+        for job_num in range(2):
+            await create_job(
+                session=session,
+                run=run,
+                job_num=job_num,
+                status=JobStatus.FAILED,
+                termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+                last_processed_at=get_current_datetime() - timedelta(seconds=10),
+            )
+        lock_run(run)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.PENDING
+
+    async def test_skips_run_retrying_on_error_when_instance_is_released(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session, project=project, fleet=fleet, status=InstanceStatus.IDLE
+        )
+        instance.last_job_processed_at = get_current_datetime()
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            status=RunStatus.PENDING,
+            resubmission_attempt=1,
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.CONTAINER_EXITED_WITH_ERROR,
+            last_processed_at=get_current_datetime() - timedelta(seconds=10),
+        )
+        lock_run(run)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.PENDING
 
     @pytest.mark.parametrize(
         "configuration",
