@@ -1,4 +1,4 @@
-from typing import Annotated, Union
+from typing import Annotated, Optional, Union
 
 from pydantic import Field, RootModel
 
@@ -222,6 +222,8 @@ AnyBackendConfig = Union[AnyBackendConfigWithoutCreds, AnyBackendConfigWithCreds
 class BackendInfo(CoreModel):
     name: str
     config: AnyBackendConfigWithoutCreds
+    creds_type: Optional[str] = None
+    """The `type` of the backend's `creds`, e.g. `api_key`. `None` if the backend has no `creds`."""
 
 
 class BackendInfoYAML(CoreModel):

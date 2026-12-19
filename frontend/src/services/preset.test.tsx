@@ -73,8 +73,9 @@ describe('Preset viewer isolation', () => {
         expect(requests).toHaveLength(2);
         expect(requests[0].headers.get('Authorization')).toBe('Bearer viewer-a');
         expect(requests[1].headers.get('Authorization')).toBeNull();
-        expect(await requests[0].json()).toEqual({});
-        expect(await requests[1].json()).toEqual({});
+        for (const request of requests) {
+            expect(await request.json()).toEqual({ limit: expect.any(Number) });
+        }
     });
 
     it('never renders a cached private detail after switching accounts or signing out', async () => {

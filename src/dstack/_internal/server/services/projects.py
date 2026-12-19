@@ -9,8 +9,10 @@ from sqlalchemy import func as safunc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import QueryableAttribute, joinedload, load_only
 
+from dstack._internal.core.backends.base.configurator import Configurator
 from dstack._internal.core.backends.configurators import get_configurator
 from dstack._internal.core.backends.dstack.models import (
+    DSTACK_CREDS_TYPE,
     DstackBackendConfig,
     DstackBaseBackendConfig,
 )
@@ -29,6 +31,7 @@ from dstack._internal.core.models.users import GlobalRole, ProjectRole
 from dstack._internal.server.const import GLOBAL_EXPORTS_LOCK_NAMESPACE
 from dstack._internal.server.db import get_db, is_db_postgres, is_db_sqlite
 from dstack._internal.server.models import (
+    BackendModel,
     ExportModel,
     FleetModel,
     ImportModel,
@@ -42,6 +45,7 @@ from dstack._internal.server.schemas.projects import MemberSetting
 from dstack._internal.server.services import events, users
 from dstack._internal.server.services import templates as templates_service
 from dstack._internal.server.services.backends.store import (
+    get_backend_config_with_creds_from_backend_model,
     get_backend_config_without_creds_from_backend_model,
 )
 from dstack._internal.server.services.locking import (
@@ -245,8 +249,12 @@ async def update_project(
     is_public: Optional[bool] = None,
     templates_repo: Optional[str] = None,
     reset_templates_repo: bool = False,
+    owner: Optional[str] = None,
 ):
     updated_fields = []
+    if owner is not None and owner != project.owner.name:
+        await _update_project_owner(session=session, user=user, project=project, username=owner)
+        updated_fields.append(f"owner={owner}")
     if is_public is not None and is_public != project.is_public:
         project.is_public = is_public
         updated_fields.append(f"is_public={is_public}")
@@ -708,6 +716,7 @@ def project_model_to_project(
                         BackendInfo(
                             name=backend_type,
                             config=DstackBaseBackendConfig(type=backend_type),
+                            creds_type=DSTACK_CREDS_TYPE,
                         )
                     )
             else:
@@ -715,6 +724,7 @@ def project_model_to_project(
                     BackendInfo(
                         name=b.type,
                         config=backend_config,
+                        creds_type=_get_backend_creds_type(configurator, b),
                     )
                 )
     return Project(
@@ -731,6 +741,14 @@ def project_model_to_project(
             else {}
         ),
     )
+
+
+def _get_backend_creds_type(
+    configurator: Configurator, backend_model: BackendModel
+) -> Optional[str]:
+    config = get_backend_config_with_creds_from_backend_model(configurator, backend_model)
+    creds = getattr(config, "creds", None)
+    return getattr(creds, "type", None)
 
 
 def get_member_permissions(member_model: MemberModel) -> MemberPermissions:
@@ -803,6 +821,37 @@ def register_create_project_hook(
     func: Callable[[AsyncSession, ProjectModel, Optional[ProjectHookConfig]], Awaitable[None]],
 ):
     _CREATE_PROJECT_HOOKS.append(func)
+
+
+_UPDATE_PROJECT_OWNER_HOOKS: list[
+    Callable[[AsyncSession, ProjectModel, UserModel], Awaitable[None]]
+] = []
+
+
+def register_update_project_owner_hook(
+    func: Callable[[AsyncSession, ProjectModel, UserModel], Awaitable[None]],
+):
+    """
+    Registers a hook called with the project and the new owner before the project owner
+    is changed. The hook rejects the change by raising `ServerClientError`.
+    """
+    _UPDATE_PROJECT_OWNER_HOOKS.append(func)
+
+
+async def _update_project_owner(
+    session: AsyncSession, user: UserModel, project: ProjectModel, username: str
+):
+    if user.global_role != GlobalRole.ADMIN:
+        raise ForbiddenError("Access denied: only global admins can change the project owner")
+    new_owner = None
+    for member in project.members:
+        if member.user.name == username and member.project_role == ProjectRole.ADMIN:
+            new_owner = member.user
+    if new_owner is None:
+        raise ServerClientError(f"User is not an admin of this project: {username}")
+    for hook in _UPDATE_PROJECT_OWNER_HOOKS:
+        await hook(session, project, new_owner)
+    project.owner = new_owner
 
 
 async def _check_projects_quota(session: AsyncSession, user: UserModel):

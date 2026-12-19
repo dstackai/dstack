@@ -11,7 +11,10 @@ from dstack._internal.core.compatibility.runs import (
     get_job_submission_excludes,
     get_run_spec_excludes,
 )
-from dstack._internal.core.models.configurations import TaskConfiguration
+from dstack._internal.core.models.configurations import (
+    ServiceConfiguration,
+    TaskConfiguration,
+)
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import JobSpec, JobStatus, JobSubmission, Requirements
@@ -56,6 +59,36 @@ class TestGetRunSpecExcludes:
                 assert "min_inet_down" not in options
             else:
                 assert options["min_inet_down"] == min_inet_down
+
+    @pytest.mark.parametrize("worker", [None, True])
+    def test_omits_unset_replica_group_worker(self, worker: Optional[bool]):
+        worker_fields = {} if worker is None else {"worker": worker}
+        configuration = ServiceConfiguration.model_validate(
+            {
+                "port": 8000,
+                "groups": [
+                    {
+                        "name": "router",
+                        "replicas": 1,
+                        "commands": ["smg"],
+                        "router": {"type": "smg"},
+                    },
+                    {"name": "worker", "replicas": 1, "commands": ["worker"], **worker_fields},
+                ],
+            }
+        )
+        run_spec = get_run_spec(repo_id="test-repo", configuration=configuration)
+
+        body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
+
+        router_group, worker_group = body["configuration"]["groups"]
+        if worker is None:
+            assert "worker" not in router_group
+            assert "worker" not in worker_group
+        else:
+            assert worker_group["worker"] is True
+        # The rest of the groups is sent
+        assert router_group["router"] is not None
 
 
 class TestGetJobSpecExcludes:

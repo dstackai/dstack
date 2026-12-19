@@ -6,6 +6,7 @@ import { format } from 'date-fns';
 import {
     Alert,
     Box,
+    Button,
     ButtonWithConfirmation,
     ColumnLayout,
     Container,
@@ -19,61 +20,32 @@ import {
 } from 'components';
 
 import { DATE_TIME_FORMAT } from 'consts';
-import { useBreadcrumbs, useNotifications } from 'hooks';
+import { useNotifications } from 'hooks';
 import { getServerError } from 'libs';
 import { ROUTES } from 'routes';
 import { useDeletePresetMutation, useGetPresetQuery } from 'services/preset';
 
+import { getPresetReference } from '../helpers';
 import { PresetBenchmark } from './Benchmark';
 import { PresetConstraints } from './Constraints';
+import { usePresetPage } from './usePresetPage';
 import { PresetVerifiedOn } from './VerifiedOn';
 
 enum PresetTab {
     Details = 'details',
-    Deploy = 'deploy',
     Inspect = 'inspect',
 }
 
 export const PresetDetails: React.FC = () => {
     const { t } = useTranslation();
-    const params = useParams();
     const navigate = useNavigate();
     const [pushNotification] = useNotifications();
-    const paramProjectName = params.projectName ?? '';
-    const paramPresetId = params.presetId ?? '';
-
-    const {
-        currentData: data,
-        isLoading,
-        isFetching,
-        error,
-    } = useGetPresetQuery({
-        project_name: paramProjectName,
-        id: paramPresetId,
-    });
-
+    const { projectName, presetId, deployUrl, preset: data, loading } = usePresetPage('details');
     const [deletePreset, { isLoading: isDeleting }] = useDeletePresetMutation();
-    const isLoadingPreset = isLoading || (isFetching && !data);
-    const canDelete = !!data?.can_delete;
-
-    useBreadcrumbs([
-        {
-            text: t('navigation.presets'),
-            href: ROUTES.PRESETS.LIST,
-        },
-        {
-            text: paramProjectName,
-            href: `${ROUTES.PRESETS.LIST}?${new URLSearchParams({ project_name: paramProjectName })}`,
-        },
-        {
-            text: data?.name ?? paramPresetId,
-            href: ROUTES.PRESETS.DETAILS.FORMAT(paramProjectName, paramPresetId),
-        },
-    ]);
 
     const deleteClickHandle = () => {
-        if (!canDelete || !data) return;
-        deletePreset({ project_name: paramProjectName, id: data.id })
+        if (!data?.can_delete) return;
+        deletePreset({ project_name: projectName, id: data.id })
             .unwrap()
             .then(() => navigate(ROUTES.PRESETS.LIST))
             .catch((error) => {
@@ -88,32 +60,41 @@ export const PresetDetails: React.FC = () => {
         <ContentLayout
             header={
                 <DetailsHeader
-                    title={data?.name ?? paramPresetId}
+                    title={data?.repo ?? presetId}
                     actionButtons={
-                        canDelete && !error ? (
-                            <ButtonWithConfirmation
-                                disabled={isDeleting || !data}
-                                formAction="none"
-                                onClick={deleteClickHandle}
-                                confirmTitle={t('presets.delete_confirm_title')}
-                                confirmContent={t('presets.delete_confirm_message')}
-                            >
-                                {t('common.delete')}
-                            </ButtonWithConfirmation>
-                        ) : undefined
+                        data && (
+                            <>
+                                <Button variant="primary" disabled={isDeleting} onClick={() => navigate(deployUrl)}>
+                                    {t('presets.deploy')}
+                                </Button>
+                                {data.can_delete && (
+                                    <ButtonWithConfirmation
+                                        disabled={isDeleting}
+                                        formAction="none"
+                                        onClick={deleteClickHandle}
+                                        confirmTitle={t('presets.delete_confirm_title')}
+                                        confirmContent={t('presets.delete_confirm_message', {
+                                            reference: getPresetReference(data),
+                                        })}
+                                    >
+                                        {t('common.delete')}
+                                    </ButtonWithConfirmation>
+                                )}
+                            </>
+                        )
                     }
                 />
             }
         >
-            {isLoadingPreset && !data && <Loader />}
+            {loading && <Loader />}
 
-            {!isLoadingPreset && (error || !data) && (
+            {!loading && !data && (
                 <Alert type="error" header={t('presets.unavailable_title')}>
                     {t('presets.unavailable_message')}
                 </Alert>
             )}
 
-            {data && !error && (
+            {data && (
                 <SpaceBetween size="l">
                     {/* Nothing else on the page explains an empty name. */}
                     {!data.name && <Alert type="info">{t('presets.superseded_alert')}</Alert>}
@@ -124,17 +105,12 @@ export const PresetDetails: React.FC = () => {
                             {
                                 label: t('presets.details'),
                                 id: PresetTab.Details,
-                                href: ROUTES.PRESETS.DETAILS.FORMAT(paramProjectName, paramPresetId),
-                            },
-                            {
-                                label: t('presets.deploy'),
-                                id: PresetTab.Deploy,
-                                href: ROUTES.PRESETS.DETAILS.DEPLOY.FORMAT(paramProjectName, paramPresetId),
+                                href: ROUTES.PRESETS.DETAILS.FORMAT(projectName, presetId),
                             },
                             {
                                 label: t('presets.inspect'),
                                 id: PresetTab.Inspect,
-                                href: ROUTES.PRESETS.DETAILS.INSPECT.FORMAT(paramProjectName, paramPresetId),
+                                href: ROUTES.PRESETS.DETAILS.INSPECT.FORMAT(projectName, presetId),
                             },
                         ]}
                     />
@@ -164,27 +140,24 @@ export const PresetDetailsOverview: React.FC = () => {
             </Container>
         );
 
+    const renderReference = (reference: string) =>
+        reference === paramPresetId ? (
+            reference
+        ) : (
+            <NavigateLink href={ROUTES.PRESETS.DETAILS.FORMAT(paramProjectName, reference)}>{reference}</NavigateLink>
+        );
+
     return (
         <SpaceBetween size="l">
             <Container header={<Header variant="h2">{t('presets.details')}</Header>}>
                 <ColumnLayout columns={4} variant="text-grid">
                     <div>
                         <Box variant="awsui-key-label">{t('presets.name')}</Box>
-                        <div>
-                            {data.name && (
-                                <NavigateLink href={ROUTES.PRESETS.DETAILS.FORMAT(data.project_name, data.name)}>
-                                    {data.name}
-                                </NavigateLink>
-                            )}
-                        </div>
+                        <div>{data.name && renderReference(data.name)}</div>
                     </div>
                     <div>
                         <Box variant="awsui-key-label">{t('presets.id')}</Box>
-                        <div>
-                            <NavigateLink href={ROUTES.PRESETS.DETAILS.FORMAT(data.project_name, data.id)}>
-                                {data.id}
-                            </NavigateLink>
-                        </div>
+                        <div>{renderReference(data.id)}</div>
                     </div>
                     <div>
                         <Box variant="awsui-key-label">{t('presets.repo')}</Box>

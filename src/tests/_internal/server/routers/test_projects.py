@@ -8,6 +8,7 @@ from httpx2 import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.fleets import FleetStatus
 from dstack._internal.core.models.runs import RunStatus
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
@@ -15,6 +16,7 @@ from dstack._internal.server.models import ExportModel, ImportModel, MemberModel
 from dstack._internal.server.services.permissions import DefaultPermissions
 from dstack._internal.server.services.projects import add_project_member
 from dstack._internal.server.testing.common import (
+    create_backend,
     create_export,
     create_fleet,
     create_project,
@@ -1476,6 +1478,32 @@ class TestGetProject:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_backends_with_creds_type(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+        )
+        await create_backend(session=session, project_id=project.id)
+        await create_backend(
+            session=session,
+            project_id=project.id,
+            backend_type=BackendType.KUBERNETES,
+            config={"kubeconfig": {"filename": "config", "data": "apiVersion: v1"}},
+            auth={},
+        )
+        response = await client.post(
+            "/api/projects/test_project/get",
+            headers=get_auth_headers(user.token),
+        )
+        assert response.status_code == 200, response.json()
+        creds_types = {b["name"]: b["creds_type"] for b in response.json()["backends"]}
+        assert creds_types == {"aws": "access_key", "kubernetes": None}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_non_member_can_access_public_project(
         self, test_db, session: AsyncSession, client: AsyncClient
     ):
@@ -2282,3 +2310,87 @@ class TestUpdateProjectVisibility:
                 }
             ]
         }
+
+
+class TestUpdateProjectOwner:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_global_admin_can_change_owner(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        global_admin = await create_user(
+            session=session, name="admin", global_role=GlobalRole.ADMIN
+        )
+        owner = await create_user(session=session, name="owner", global_role=GlobalRole.USER)
+        new_owner = await create_user(
+            session=session, name="new_owner", global_role=GlobalRole.USER
+        )
+        project = await create_project(session=session, owner=owner)
+        for user in [owner, new_owner]:
+            await add_project_member(
+                session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+            )
+
+        response = await client.post(
+            f"/api/projects/{project.name}/update",
+            headers=get_auth_headers(global_admin.token),
+            json={"owner": new_owner.name},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["owner"]["username"] == new_owner.name
+        await session.refresh(project)
+        assert project.owner_id == new_owner.id
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_project_admin_cannot_change_owner(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        owner = await create_user(session=session, name="owner", global_role=GlobalRole.USER)
+        new_owner = await create_user(
+            session=session, name="new_owner", global_role=GlobalRole.USER
+        )
+        project = await create_project(session=session, owner=owner)
+        for user in [owner, new_owner]:
+            await add_project_member(
+                session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+            )
+
+        response = await client.post(
+            f"/api/projects/{project.name}/update",
+            headers=get_auth_headers(owner.token),
+            json={"owner": new_owner.name},
+        )
+
+        assert response.status_code == 403
+        await session.refresh(project)
+        assert project.owner_id == owner.id
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_new_owner_must_be_project_admin(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        global_admin = await create_user(
+            session=session, name="admin", global_role=GlobalRole.ADMIN
+        )
+        owner = await create_user(session=session, name="owner", global_role=GlobalRole.USER)
+        manager = await create_user(session=session, name="manager", global_role=GlobalRole.USER)
+        project = await create_project(session=session, owner=owner)
+        await add_project_member(
+            session=session, project=project, user=owner, project_role=ProjectRole.ADMIN
+        )
+        await add_project_member(
+            session=session, project=project, user=manager, project_role=ProjectRole.MANAGER
+        )
+
+        response = await client.post(
+            f"/api/projects/{project.name}/update",
+            headers=get_auth_headers(global_admin.token),
+            json={"owner": manager.name},
+        )
+
+        assert response.status_code == 400
+        await session.refresh(project)
+        assert project.owner_id == owner.id

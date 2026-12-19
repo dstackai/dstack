@@ -472,6 +472,72 @@ class TestCheckCanUpdateRunSpecRouter:
             check_can_update_run_spec(current, new)
 
 
+class TestCheckCanUpdateRunSpecWorker:
+    _ROUTER = {"name": "router", "replicas": 1, "commands": ["smg"], "router": {"type": "smg"}}
+    _WORKER = {"name": "worker", "replicas": 1, "commands": ["worker"]}
+    _AUX = {"name": "aux", "replicas": 1, "commands": ["aux"]}
+
+    @pytest.mark.parametrize(
+        ("current_groups", "new_groups"),
+        [
+            pytest.param(
+                [_ROUTER, _WORKER, _AUX],
+                [_ROUTER, {**_WORKER, "worker": True}, _AUX],
+                id="unmark-other-group",
+            ),
+            pytest.param(
+                [_ROUTER, {**_WORKER, "worker": True}, _AUX],
+                [_ROUTER, _WORKER, _AUX],
+                id="mark-other-group",
+            ),
+            pytest.param(
+                [_ROUTER, _WORKER],
+                [_ROUTER, _WORKER, {**_AUX, "worker": True}],
+                id="add-group-that-unmarks-existing",
+            ),
+        ],
+    )
+    def test_rejects_changing_role_of_existing_group(
+        self, current_groups: list[dict], new_groups: list[dict]
+    ):
+        current = _run_spec(_service_with_groups(current_groups))
+        new = _run_spec(_service_with_groups(new_groups))
+        with pytest.raises(ServerClientError, match=r"whether replica groups \[.*\] are workers"):
+            check_can_update_run_spec(current, new)
+
+    @pytest.mark.parametrize(
+        ("current_groups", "new_groups"),
+        [
+            pytest.param(
+                [_ROUTER, _WORKER],
+                [_ROUTER, {**_WORKER, "worker": True}],
+                id="mark-the-only-worker",
+            ),
+            pytest.param(
+                [_ROUTER, {**_WORKER, "worker": True}],
+                [_ROUTER, {**_WORKER, "worker": True}, _AUX],
+                id="add-non-worker-group",
+            ),
+            pytest.param(
+                [_ROUTER, _WORKER],
+                [_ROUTER, _WORKER, _AUX],
+                id="add-worker-group",
+            ),
+            pytest.param(
+                [_ROUTER, {**_WORKER, "worker": True}, _AUX],
+                [_ROUTER, {**_WORKER, "worker": True}],
+                id="remove-non-worker-group",
+            ),
+        ],
+    )
+    def test_allows_keeping_roles_of_existing_groups(
+        self, current_groups: list[dict], new_groups: list[dict]
+    ):
+        current = _run_spec(_service_with_groups(current_groups))
+        new = _run_spec(_service_with_groups(new_groups))
+        check_can_update_run_spec(current, new)
+
+
 class TestCheckCanUpdateConfigurationFieldAllowlist:
     """`_check_can_update_configuration` is also called directly with configs only."""
 

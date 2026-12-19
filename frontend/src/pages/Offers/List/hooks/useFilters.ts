@@ -522,9 +522,10 @@ export const useFilters = ({
         setFilteringStatusType(undefined);
     };
 
-    // Cloudscape can only focus the filter, so typing "Project = " into it lists the projects.
-    const openProjectValues = () => {
-        if (!propertyFilterRef.current) return;
+    // Cloudscape only exposes focus. Entering "Property = " opens its list of values.
+    const openFilterValues = (key: RequestParamsKeys) => {
+        const property = filteringPropertiesForShowing.find((item) => item.key === key);
+        if (!property || !propertyFilterRef.current) return;
         propertyFilterRef.current.focus();
 
         const input = document.activeElement;
@@ -534,7 +535,7 @@ export const useFilters = ({
             return;
         }
 
-        setInputValue.call(input, `${projectFilteringProperty.propertyLabel} = `);
+        setInputValue.call(input, `${property.propertyLabel} = `);
         input.dispatchEvent(new Event('input', { bubbles: true }));
     };
 
@@ -572,7 +573,7 @@ export const useFilters = ({
 
             // Otherwise, with several projects, the user picks one.
             if (!projectName) {
-                openProjectValues();
+                openFilterValues(filterKeys.PROJECT_NAME);
                 return;
             }
 
@@ -615,6 +616,7 @@ export const useFilters = ({
         propertyFilterRef,
         propertyFilterQuery,
         onChangePropertyFilter,
+        openFilterValues,
         filteringOptions,
         filteringProperties: filteringPropertiesForShowing,
         groupBy,

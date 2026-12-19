@@ -28,14 +28,16 @@ from dstack._internal.core.models.configurations import ServiceConfiguration
 from dstack._internal.core.models.runs import JobStatus, get_service_port
 from dstack._internal.server.models import JobModel, RunModel
 from dstack._internal.server.services.jobs import get_job_provisioning_data, get_job_spec
-from dstack._internal.server.services.jobs.job_replica_grpc_client import (
+from dstack._internal.server.services.jobs.replica_connections.grpc_client import (
     get_service_replica_grpc_channel_over_uds,
 )
-from dstack._internal.server.services.jobs.job_replica_http_client import (
+from dstack._internal.server.services.jobs.replica_connections.http_client import (
     get_service_replica_client,
     get_service_replica_http_client_over_uds,
 )
-from dstack._internal.server.services.jobs.job_replica_tunnel import get_service_replica_tunnel
+from dstack._internal.server.services.jobs.replica_connections.tunnel import (
+    get_service_replica_tunnel,
+)
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.runs import get_run_spec
 from dstack._internal.server.utils.common import gather_async, gather_map_async
@@ -52,21 +54,29 @@ def run_model_has_smg_router_replica_group(run_model: RunModel) -> bool:
     return run_spec_has_smg_router_replica_group(run_spec)
 
 
-async def sync_router_workers_for_run_model(run_model: RunModel) -> None:
+async def sync_router_workers_for_run_model(run_model: RunModel) -> set[UUID]:
+    """
+    Registers running worker replicas with every running router replica and unregisters the
+    rest.
+
+    Returns:
+        The ids of the worker jobs that every running router replica lists as ready, that is,
+        routes requests to. Empty if any running router replica doesn't return its workers.
+    """
     run_spec = get_run_spec(run_model)
     config = run_spec.configuration
     if not isinstance(config, ServiceConfiguration):
-        return
+        return set()
 
     router_groups = [g for g in config.replica_groups if g.router is not None]
     if not router_groups:
         logger.debug("%s: no router replica group, skipping worker sync", fmt(run_model))
-        return
+        return set()
     if len(router_groups) > 1:
         logger.warning(
             "%s: more than one router replica group, skipping worker sync", fmt(run_model)
         )
-        return
+        return set()
     router_group = router_groups[0]
     assert router_group.name is not None, "Replica group name is set by validation"
 
@@ -81,43 +91,52 @@ async def sync_router_workers_for_run_model(run_model: RunModel) -> None:
             fmt(run_model),
             router_group.name,
         )
-        return
+        return set()
 
     worker_jobs_with_addresses = _get_worker_jobs_with_addresses(
-        jobs=run_model.jobs, configuration=config, router_group_name=router_group.name
+        jobs=run_model.jobs, configuration=config
     )
     worker_address_to_job_id_map = {address: job.id for job, address in worker_jobs_with_addresses}
 
     # Probing the workers may take minutes, so no router tunnel is held meanwhile. Each router
     # is read first, and connected to again only if it needs updating, which in most syncs it
     # doesn't.
-    router_jobs_with_worker_id_maps: list[tuple[JobModel, dict[UUID, str]]] = []
+    router_jobs_with_current_worker_maps: list[tuple[JobModel, dict[UUID, _CurrentWorker]]] = []
     for router_job, current_workers in await gather_map_async(
         router_jobs, _get_router_replica_workers, max_concurrency=_MAX_REPLICA_CONCURRENCY
     ):
         if current_workers is None:
             continue
-        job_id_to_current_worker_id_map: dict[UUID, str] = {}
+        job_id_to_current_worker_map: dict[UUID, _CurrentWorker] = {}
         for current_worker in current_workers:
             job_id = _get_current_worker_job_id(current_worker)
-            if job_id is not None:
-                job_id_to_current_worker_id_map[job_id] = current_worker["id"]
-            else:
+            if job_id is None:
                 # For backward compatibility with workers registered before
                 # _DSTACK_JOB_ID_WORKER_LABEL was introduced: look up a job by worker's URL
                 # TODO: remove eventually
                 address = urlsplit(current_worker["url"]).netloc
                 job_id = worker_address_to_job_id_map.get(address)
-                if job_id is not None:
-                    job_id_to_current_worker_id_map[job_id] = current_worker["id"]
-        router_jobs_with_worker_id_maps.append((router_job, job_id_to_current_worker_id_map))
-    if not router_jobs_with_worker_id_maps:
+            if job_id is not None:
+                job_id_to_current_worker_map[job_id] = current_worker
+        router_jobs_with_current_worker_maps.append((router_job, job_id_to_current_worker_map))
+    if not router_jobs_with_current_worker_maps:
         logger.debug(
             "%s: no router in group %s returned its workers, skipping worker sync",
             fmt(run_model),
             router_group.name,
         )
-        return
+        return set()
+
+    running_worker_job_ids = {job.id for job, _ in worker_jobs_with_addresses}
+    routable_worker_job_ids: set[UUID] = set()
+    # A router that didn't return its workers may not route requests to any of them
+    if len(router_jobs_with_current_worker_maps) == len(router_jobs):
+        routable_worker_job_ids = running_worker_job_ids.intersection(
+            *(
+                {job_id for job_id, w in worker_map.items() if _is_current_worker_routable(w)}
+                for _, worker_map in router_jobs_with_current_worker_maps
+            )
+        )
 
     # A set of worker job ids registered in _all_ router jobs.
     # If at least one router is missing a worker job, we will probe that job -- we don't reuse
@@ -125,7 +144,7 @@ async def sync_router_workers_for_run_model(run_model: RunModel) -> None:
     # (e.g., collected by an older dstack server) or stale (e.g., a dead worker servicer inside
     # a still running job) info infinitely.
     registered_worker_job_ids = set.intersection(
-        *(set(id_map.keys()) for _, id_map in router_jobs_with_worker_id_maps)
+        *(set(worker_map.keys()) for _, worker_map in router_jobs_with_current_worker_maps)
     )
     job_id_to_target_worker_map: dict[UUID, _TargetWorker] = {}
     worker_jobs_to_probe: list[JobModel] = []
@@ -145,17 +164,16 @@ async def sync_router_workers_for_run_model(run_model: RunModel) -> None:
             _set_target_worker_job_id(target_worker, worker_job.id)
             job_id_to_target_worker_map[worker_job.id] = target_worker
 
-    running_worker_job_ids = {job.id for job, _ in worker_jobs_with_addresses}
     sync_coros: list[Awaitable[None]] = []
-    for router_job, job_id_to_current_worker_id_map in router_jobs_with_worker_id_maps:
+    for router_job, job_id_to_current_worker_map in router_jobs_with_current_worker_maps:
         to_add = [
             target_worker
             for job_id, target_worker in job_id_to_target_worker_map.items()
-            if job_id not in job_id_to_current_worker_id_map
+            if job_id not in job_id_to_current_worker_map
         ]
         to_remove = [
-            worker_id
-            for job_id, worker_id in job_id_to_current_worker_id_map.items()
+            current_worker["id"]
+            for job_id, current_worker in job_id_to_current_worker_map.items()
             if job_id not in running_worker_job_ids
         ]
         if not to_add and not to_remove:
@@ -166,6 +184,7 @@ async def sync_router_workers_for_run_model(run_model: RunModel) -> None:
         )
     if sync_coros:
         await gather_async(sync_coros, max_concurrency=_MAX_REPLICA_CONCURRENCY)
+    return routable_worker_job_ids
 
 
 async def _get_router_replica_workers(job: JobModel) -> Optional[list["_CurrentWorker"]]:
@@ -253,7 +272,7 @@ def _log_unreachable_replica(log_prefix: str, error: SSHError) -> None:
 
 
 def _get_worker_jobs_with_addresses(
-    jobs: list[JobModel], configuration: ServiceConfiguration, router_group_name: str
+    jobs: list[JobModel], configuration: ServiceConfiguration
 ) -> list[tuple[JobModel, str]]:
     """
     Returns a list of running worker jobs with their addresses.
@@ -263,10 +282,11 @@ def _get_worker_jobs_with_addresses(
     Returns:
         A list of (JobModel, address) pairs.
     """
+    worker_group_names = {g.name for g in configuration.worker_replica_groups}
     worker_jobs_with_addresses: list[tuple[JobModel, str]] = []
     for job in jobs:
         job_spec = get_job_spec(job)
-        if job_spec.replica_group == router_group_name:
+        if job_spec.replica_group not in worker_group_names:
             continue
 
         if job.status != JobStatus.RUNNING:
@@ -313,6 +333,14 @@ def _set_target_worker_job_id(worker: "_TargetWorker", job_id: UUID) -> None:
     labels[_WORKER_LABEL_DSTACK_JOB_ID] = str(job_id)
 
 
+def _is_current_worker_routable(worker: "_CurrentWorker") -> bool:
+    status = worker.get("status")
+    if status is not None:
+        return status == "ready"
+    # SMG < 1.5.0 reports no `status`. In later versions, `is_healthy` is `status == "ready"`.
+    return worker.get("is_healthy", False)
+
+
 _DEFAULT_HTTP_TIMEOUT = 10.0
 _MAX_LOGGED_RESPONSE_BYTES = 1024
 _MAX_REPLICA_CONCURRENCY = 8
@@ -336,6 +364,10 @@ class _CurrentWorker(TypedDict):
     id: str
     url: str
     labels: NotRequired[dict[str, str]]
+    # https://github.com/smg-project/smg/blob/dcc5cb0b8f2a64694938c10f02c6caaa0c40d5ef/crates/protocols/src/worker.rs#L141
+    # Not a `Literal`, so that a new status doesn't fail the validation of all workers
+    status: NotRequired[OnErrorOmit[str]]
+    is_healthy: NotRequired[OnErrorOmit[bool]]
 
 
 class _WorkersStats(TypedDict):

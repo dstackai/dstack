@@ -8,7 +8,9 @@ from typing import Any
 import grpc
 
 from dstack._internal.server.models import JobModel
-from dstack._internal.server.services.jobs.job_replica_tunnel import get_service_replica_tunnel
+from dstack._internal.server.services.jobs.replica_connections.tunnel import (
+    get_service_replica_tunnel,
+)
 
 # Match router_worker_sync HTTP server_info cap (_MAX_SERVER_INFO_RESPONSE_BYTES).
 _MAX_GRPC_MESSAGE_BYTES = 256 * 1024

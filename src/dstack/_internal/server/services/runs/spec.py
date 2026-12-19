@@ -495,6 +495,7 @@ def _check_can_update_configuration(
                 "Cannot update router replica groups in-place (adding/removing `router` or changing "
                 "which replica group is the router is not supported). Stop the run and apply again."
             )
+        _check_can_update_worker_replica_groups(current, new)
     updatable_fields = _CONF_UPDATABLE_FIELDS + _TYPE_SPECIFIC_CONF_UPDATABLE_FIELDS.get(
         new.type, []
     )
@@ -528,6 +529,29 @@ def _check_can_update_configuration(
                 f"Failed to update fields {changed_fields}. Can only update {updatable_fields}"
             )
     return diff
+
+
+def _check_can_update_worker_replica_groups(
+    current: ServiceConfiguration, new: ServiceConfiguration
+) -> None:
+    # Gates of running worker replicas and the router sync assume that a group's role
+    # doesn't change. Setting `worker` on any group changes the role of the others, so an
+    # update to one group could otherwise affect another group's running replicas.
+    current_worker_group_names = {g.name for g in current.worker_replica_groups}
+    new_worker_group_names = {g.name for g in new.worker_replica_groups}
+    new_group_names = {g.name for g in new.replica_groups}
+    changed_group_names = [
+        g.name
+        for g in current.replica_groups
+        if g.name in new_group_names
+        and (g.name in current_worker_group_names) != (g.name in new_worker_group_names)
+    ]
+    if changed_group_names:
+        raise ServerClientError(
+            f"Cannot change in-place whether replica groups {changed_group_names} are workers."
+            " If any replica group sets `worker`, the groups that don't are not workers."
+            " Stop the run and apply again."
+        )
 
 
 def _is_compatible_resources_update(current: ResourcesSpec, new: ResourcesSpec) -> bool:
