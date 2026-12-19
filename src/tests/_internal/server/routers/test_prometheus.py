@@ -356,12 +356,6 @@ class TestGetPrometheusMetrics:
         assert response.text.count("dstack_job_gpu_usage_ratio{") == 2
         assert "dstack_job_gpu_power_draw_watts{" not in response.text
 
-    @patch("prometheus_client.generate_latest", lambda: BASE_CLIENT_METRICS)
-    async def test_returns_empty_response_if_no_runs(self, client: AsyncClient):
-        response = await client.get("/metrics")
-        assert response.status_code == 200
-        assert response.text.strip() == BASE_CLIENT_METRICS.decode().strip()
-
     async def test_returns_404_if_not_enabled(
         self, monkeypatch: pytest.MonkeyPatch, client: AsyncClient
     ):

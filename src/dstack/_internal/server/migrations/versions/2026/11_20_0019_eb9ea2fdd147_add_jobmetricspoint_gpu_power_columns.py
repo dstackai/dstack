@@ -1,7 +1,7 @@
 """Add JobMetricsPoint GPU power columns
 
 Revision ID: eb9ea2fdd147
-Revises: 2d2692d5b3c2
+Revises: 82b1961baced
 Create Date: 2026-11-20 00:19:27.385130+00:00
 
 """
@@ -11,7 +11,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "eb9ea2fdd147"
-down_revision = "2d2692d5b3c2"
+down_revision = "82b1961baced"
 branch_labels = None
 depends_on = None
 

@@ -20,7 +20,7 @@ This tab displays key CPU, memory, and GPU metrics collected during the last hou
 
 As an alternative to the UI, you can track essential metrics via the CLI.
 The `dstack metrics` command charts CPU, memory, and GPU utilization over the last hour.
-For jobs on NVIDIA GPUs, it adds a `POWER` column that charts power draw against each GPU's enforced power limit.
+For jobs on NVIDIA GPUs, it adds a `POWER` column that charts power draw against each GPU's enforced power limit, if the terminal is wide enough for a third chart.
 
 <div class="termy">
 

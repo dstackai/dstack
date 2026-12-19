@@ -185,7 +185,7 @@ class GPUMetrics(CoreModel):
     gpu_power_draw_watts: Optional[float] = None
     """`gpu_power_draw_watts` is not set by old runners, non-NVIDIA GPUs, and GPUs without power readings."""
     gpu_power_limit_watts: Optional[float] = None
-    """`gpu_power_limit_watts` is the enforced limit. Set under the same conditions as `gpu_power_draw_watts`."""
+    """`gpu_power_limit_watts` is the enforced limit. It is not set by old runners, non-NVIDIA GPUs, and GPUs without a limit reading."""
 
 
 class MetricsResponse(CoreModel):
