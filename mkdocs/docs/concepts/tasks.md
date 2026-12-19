@@ -346,8 +346,10 @@ priority: 50
 </div>
 
 `dstack` tries to provision runs with higher priority first.
-Note that if a high priority run cannot be scheduled,
-it does not block other runs with lower priority from scheduling.
+If a run with a higher priority has no capacity and is retrying,
+runs with a lower priority don't take the idle fleet instances that it can use.
+This doesn't apply to new instances: if a high priority run cannot be provisioned,
+it does not block other runs with lower priority from provisioning new instances.
 
 ## Ports
 

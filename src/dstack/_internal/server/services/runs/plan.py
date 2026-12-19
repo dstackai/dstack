@@ -258,6 +258,26 @@ async def get_run_candidate_fleet_models_filters(
     # If another job freed the instance but is still trying to detach volumes,
     # do not provision on it to prevent attaching volumes that are currently detaching.
     detaching_instances_ids = await get_instances_ids_with_detaching_volumes(session)
+    fleet_filters = get_run_candidate_fleet_filters(
+        project=project,
+        run_model=run_model,
+        run_spec=run_spec,
+    )
+    instance_filters = [
+        InstanceModel.deleted == False,
+        InstanceModel.id.not_in(detaching_instances_ids),
+    ]
+    return fleet_filters, instance_filters
+
+
+def get_run_candidate_fleet_filters(
+    project: ProjectModel,
+    run_model: Optional[RunModel],
+    run_spec: RunSpec,
+) -> list:
+    """
+    Returns ORM fleet filters for selecting run candidate fleet models.
+    """
     is_fleet_imported_subquery = exists().where(
         ImportModel.project_id == project.id,
         ImportModel.export_id == ExportedFleetModel.export_id,
@@ -290,11 +310,7 @@ async def get_run_candidate_fleet_models_filters(
                     )
                 )
         fleet_filters.append(or_(*fleet_conditions))
-    instance_filters = [
-        InstanceModel.deleted == False,
-        InstanceModel.id.not_in(detaching_instances_ids),
-    ]
-    return fleet_filters, instance_filters
+    return fleet_filters
 
 
 async def select_run_candidate_fleet_models_with_filters(
@@ -382,6 +398,7 @@ async def find_optimal_fleet_with_offers(
     skip_backend_offers_on_pool_capacity: bool = False,
     full_offers: bool = False,
     unallocated_resources: bool = False,
+    kept_blocks: Optional[Mapping[uuid.UUID, int]] = None,
 ) -> tuple[
     Optional[FleetModel],
     list[tuple[InstanceModel, InstanceOfferWithAvailability]],
@@ -394,6 +411,8 @@ async def find_optimal_fleet_with_offers(
     backend offer from this function are needed only for run plan.
     Only available offers are considered for selecting fleets but may return
     either available or all offers depending on `exclude_not_available`.
+    Pool offers that need `kept_blocks`, the idle blocks kept for runs with
+    a higher priority by instance ID, are not available.
     """
     if run_model is not None and run_model.fleet is not None:
         # Using the fleet that was already chosen by the master job
@@ -406,6 +425,7 @@ async def find_optimal_fleet_with_offers(
             master_job_provisioning_data=master_job_provisioning_data,
             volumes=volumes,
             exclude_not_available=exclude_not_available,
+            kept_blocks=kept_blocks,
         )
         return run_model.fleet, instance_offers, []
 
@@ -429,7 +449,7 @@ async def find_optimal_fleet_with_offers(
             # Limit multinode runs to cluster fleets to guarantee best connectivity.
             continue
 
-        if not _run_can_fit_into_fleet(run_spec, fleet_model, fleet_spec):
+        if not _run_can_fit_into_fleet(run_spec, fleet_model, fleet_spec, kept_blocks):
             logger.debug(
                 "Skipping fleet %s from consideration: run cannot fit into fleet",
                 fleet_model.name,
@@ -445,6 +465,7 @@ async def find_optimal_fleet_with_offers(
             master_job_provisioning_data=None,
             volumes=volumes,
             exclude_not_available=False,
+            kept_blocks=kept_blocks,
         )
         available_instance_offers = _exclude_non_available_instance_offers(all_instance_offers)
         candidates.append(
@@ -577,6 +598,7 @@ def get_instance_offers_in_fleet(
     master_job_provisioning_data: Optional[JobProvisioningData] = None,
     volumes: Optional[list[list[Volume]]] = None,
     exclude_not_available: bool = False,
+    kept_blocks: Optional[Mapping[uuid.UUID, int]] = None,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     return get_instance_offers_from_instances(
         instances=fleet_model.instances,
@@ -585,6 +607,7 @@ def get_instance_offers_in_fleet(
         master_job_provisioning_data=master_job_provisioning_data,
         volumes=volumes,
         exclude_not_available=exclude_not_available,
+        kept_blocks=kept_blocks,
     )
 
 
@@ -595,6 +618,7 @@ def get_instance_offers_from_instances(
     master_job_provisioning_data: Optional[JobProvisioningData] = None,
     volumes: Optional[list[list[Volume]]] = None,
     exclude_not_available: bool = False,
+    kept_blocks: Optional[Mapping[uuid.UUID, int]] = None,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     profile = run_spec.merged_profile
     multinode = is_multinode_job(job)
@@ -617,9 +641,28 @@ def get_instance_offers_from_instances(
     )
     instances_with_offers.extend(shared_instances_with_offers)
     instances_with_offers.sort(key=lambda o: o[1].price)
+    if kept_blocks:
+        for instance, offer in instances_with_offers:
+            if not is_instance_offer_available(instance, offer, kept_blocks):
+                offer.availability = InstanceAvailability.BUSY
     if exclude_not_available:
         return _exclude_non_available_instance_offers(instances_with_offers)
     return instances_with_offers
+
+
+def is_instance_offer_available(
+    instance: InstanceModel,
+    offer: InstanceOfferWithAvailability,
+    kept_blocks: Mapping[uuid.UUID, int],
+) -> bool:
+    """
+    Returns `True` if the offer is available and fits into the instance's idle blocks
+    that are not among `kept_blocks`.
+    """
+    if not offer.availability.is_available():
+        return False
+    idle_blocks = common_utils.get_or_error(instance.total_blocks) - instance.busy_blocks
+    return offer.blocks <= idle_blocks - kept_blocks.get(instance.id, 0)
 
 
 async def get_targeted_instance_offers(
@@ -633,6 +676,7 @@ async def get_targeted_instance_offers(
     fleet_id: Optional[uuid.UUID] = None,
     instance_ids: Optional[list[uuid.UUID]] = None,
     lock_instances: bool = False,
+    kept_blocks: Optional[Mapping[uuid.UUID, int]] = None,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     selectors = common_utils.get_or_error(run_spec.merged_profile.instances)
     detaching_instance_ids = await get_instances_ids_with_detaching_volumes(session)
@@ -655,6 +699,7 @@ async def get_targeted_instance_offers(
         master_job_provisioning_data=master_job_provisioning_data,
         volumes=volumes,
         exclude_not_available=exclude_not_available,
+        kept_blocks=kept_blocks,
     )
 
 
@@ -665,6 +710,7 @@ def select_targeted_instance_offers(
     master_job_provisioning_data: Optional[JobProvisioningData] = None,
     volumes: Optional[list[list[Volume]]] = None,
     exclude_not_available: bool = False,
+    kept_blocks: Optional[Mapping[uuid.UUID, int]] = None,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     candidates: list[_TargetedInstanceOffersCandidate] = []
     for fleet_instances in _group_instances_by_fleet(instances).values():
@@ -682,6 +728,7 @@ def select_targeted_instance_offers(
             master_job_provisioning_data=master_job_provisioning_data,
             volumes=volumes,
             exclude_not_available=False,
+            kept_blocks=kept_blocks,
         )
         if len(all_offers) < _get_required_instance_offers(run_spec, job):
             continue
@@ -732,7 +779,10 @@ def _get_required_instance_offers(run_spec: RunSpec, job: Job) -> int:
 
 
 def _run_can_fit_into_fleet(
-    run_spec: RunSpec, fleet_model: FleetModel, fleet_spec: FleetSpec
+    run_spec: RunSpec,
+    fleet_model: FleetModel,
+    fleet_spec: FleetSpec,
+    kept_blocks: Optional[Mapping[uuid.UUID, int]] = None,
 ) -> bool:
     """
     Returns `False` if the run cannot fit into fleet for sure.
@@ -752,6 +802,8 @@ def _run_can_fit_into_fleet(
         for instance in fleet_model.instances:
             if instance.status.is_available() and instance.total_blocks is not None:
                 total_idle_blocks += instance.total_blocks - instance.busy_blocks
+                if kept_blocks is not None:
+                    total_idle_blocks -= kept_blocks.get(instance.id, 0)
         return total_idle_blocks >= nodes_required_num
     # No check for cloud fleets with blocks > 1 since we don't know
     # how many jobs such fleets can accommodate.
