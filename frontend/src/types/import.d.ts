@@ -5,6 +5,7 @@ declare interface IImportExportedModel {
 }
 
 declare interface IImportExport {
+    id: IExport['id'];
     name: string;
     // The project that exports
     project_name: IProject['project_name'];
@@ -18,4 +19,10 @@ declare interface IImport {
 declare type TProjectImports = {
     project_name: IProject['project_name'];
     imports: IImport[];
+};
+
+declare type TProjectImportPolicies = {
+    project_name: IProject['project_name'];
+    // The policy of each model that the project imports, in the export that applies to the project
+    policies: IExportedModelPolicyListItem[];
 };

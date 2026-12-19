@@ -27,7 +27,14 @@ const makeModel = (projectName: string): IModelExtended => ({
 const makeProjectImports = (projectName: string, baseUrl: string | null = getUrl(projectName)): TProjectImports => ({
     project_name: projectName,
     imports: [
-        { export: { name: 'models', project_name: 'exporter-proj', exported_models: [{ name: QWEN, base_url: baseUrl }] } },
+        {
+            export: {
+                id: 'models-id',
+                name: 'models',
+                project_name: 'exporter-proj',
+                exported_models: [{ name: QWEN, base_url: baseUrl }],
+            },
+        },
     ],
 });
 

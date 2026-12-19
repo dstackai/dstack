@@ -648,6 +648,11 @@
         "exports": {
             "title": "Exports",
             "name": "Name",
+            "all_projects": "All projects",
+            "input_price": "Input price / 1M tokens",
+            "cached_input_price": "Cached input price / 1M tokens",
+            "output_price": "Output price / 1M tokens",
+            "quotas": "Quotas",
             "empty_message_title": "No exports",
             "empty_message_text": "No exports to display."
         },
@@ -662,6 +667,7 @@
             "input_tokens": "Input tokens",
             "cached_input_tokens": "Cached input tokens",
             "output_tokens": "Output tokens",
+            "cost": "Cost",
             "total": "Total",
             "empty_message_title": "No usage",
             "empty_message_text": "No usage to display."
