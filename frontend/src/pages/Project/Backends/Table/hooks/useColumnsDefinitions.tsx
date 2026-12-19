@@ -24,6 +24,12 @@ export const useColumnsDefinitions = ({ loading, onDeleteClick, onEditClick }: h
             },
 
             {
+                id: 'credentials',
+                header: t('backend.table.credentials'),
+                cell: (backend: IProjectBackend) => backend.creds_type ?? '-',
+            },
+
+            {
                 id: 'actions',
                 header: '',
 
