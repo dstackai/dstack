@@ -28,14 +28,16 @@ from dstack._internal.core.models.configurations import ServiceConfiguration
 from dstack._internal.core.models.runs import JobStatus, get_service_port
 from dstack._internal.server.models import JobModel, RunModel
 from dstack._internal.server.services.jobs import get_job_provisioning_data, get_job_spec
-from dstack._internal.server.services.jobs.job_replica_grpc_client import (
+from dstack._internal.server.services.jobs.replica_connections.grpc_client import (
     get_service_replica_grpc_channel_over_uds,
 )
-from dstack._internal.server.services.jobs.job_replica_http_client import (
+from dstack._internal.server.services.jobs.replica_connections.http_client import (
     get_service_replica_client,
     get_service_replica_http_client_over_uds,
 )
-from dstack._internal.server.services.jobs.job_replica_tunnel import get_service_replica_tunnel
+from dstack._internal.server.services.jobs.replica_connections.tunnel import (
+    get_service_replica_tunnel,
+)
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.runs import get_run_spec
 from dstack._internal.server.utils.common import gather_async, gather_map_async

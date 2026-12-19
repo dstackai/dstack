@@ -17,7 +17,10 @@ from dstack._internal.core.backends.base.compute import (
     parse_provider_ref_from_name,
 )
 from dstack._internal.core.backends.base.offers import get_catalog_offers
-from dstack._internal.core.backends.massedcompute.api_client import MassedComputeAPIClient
+from dstack._internal.core.backends.massedcompute.api_client import (
+    MassedComputeAPIClient,
+    MassedComputeInstance,
+)
 from dstack._internal.core.backends.massedcompute.models import MassedComputeConfig
 from dstack._internal.core.errors import NotYetTerminated, ProvisioningError
 from dstack._internal.core.models.backends.base import BackendType
@@ -26,6 +29,7 @@ from dstack._internal.core.models.backends.orphans import (
     OwnerType,
     ResourceListing,
 )
+from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
 from dstack._internal.core.models.instances import (
     InstanceAvailability,
     InstanceConfiguration,
@@ -33,6 +37,10 @@ from dstack._internal.core.models.instances import (
 )
 from dstack._internal.core.models.placement import PlacementGroup
 from dstack._internal.core.models.runs import JobProvisioningData
+from dstack._internal.utils.common import get_or_error
+from dstack._internal.utils.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class MassedComputeCompute(
@@ -74,7 +82,22 @@ class MassedComputeCompute(
         command = " && ".join(
             [install_keys, *get_shim_commands(arch=instance_offer.instance.resources.cpu_arch)]
         )
-        instance_id = self.api_client.launch(name, instance_offer.instance.name, command)
+        # MassedCompute launches a VM only with an SSH key of the account.
+        ssh_key_name = _get_ssh_key_name(name)
+        ssh_key_id = self.api_client.add_ssh_key(ssh_key_name, instance_config.ssh_keys[0].public)
+        try:
+            instance_id = self.api_client.launch(
+                name, instance_offer.instance.name, command, ssh_key_name
+            )
+        except Exception:
+            # The SSH key is per-instance. Ensure no leaks on failures.
+            try:
+                self.api_client.delete_ssh_key(ssh_key_id)
+            except Exception:
+                logger.exception(
+                    "Failed to delete MassedCompute SSH key %s after a failed launch", ssh_key_id
+                )
+            raise
         return JobProvisioningData(
             backend=instance_offer.backend,
             instance_type=instance_offer.instance,
@@ -87,7 +110,7 @@ class MassedComputeCompute(
             ssh_port=22,
             dockerized=True,
             ssh_proxy=None,
-            backend_data=None,
+            backend_data=MassedComputeInstanceBackendData(ssh_key_id=ssh_key_id).model_dump_json(),
         )
 
     def update_provisioning_data(
@@ -108,33 +131,108 @@ class MassedComputeCompute(
     def terminate_instance(
         self, instance_id: str, region: str, backend_data: Optional[str] = None
     ) -> None:
-        instance = self.api_client.get_instance(instance_id)
-        if instance is None:
-            return
-        if instance.status.lower() not in {"terminating", "deleting"}:
-            self.api_client.terminate(instance_id)
-        raise NotYetTerminated(f"Waiting for MassedCompute instance {instance_id} to terminate")
+        backend_data_parsed = MassedComputeInstanceBackendData.load(backend_data)
+        _delete_resources(self.api_client, instance_id, backend_data_parsed.ssh_key_id)
 
     def list_resource_groups(self) -> ResourceListing:
+        # SSH keys are listed first, so that the key of an instance launched in between
+        # is not listed without the instance.
+        ssh_keys = {ssh_key.name: ssh_key for ssh_key in self.api_client.list_ssh_keys()}
         groups = []
         for instance in self.api_client.list_instances():
             provider_ref = parse_provider_ref_from_name(instance.name)
-            if provider_ref is None or instance.status.lower() in {"terminating", "deleting"}:
+            if provider_ref is None:
+                continue
+            ssh_key = ssh_keys.pop(_get_ssh_key_name(instance.name), None)
+            is_terminating = _is_terminating(instance)
+            if is_terminating and ssh_key is None:
                 continue
             groups.append(
                 ListedResourceGroup(
                     backend=BackendType.MASSEDCOMPUTE,
                     owner_type=OwnerType.INSTANCE,
                     provider_ref=provider_ref,
-                    primary_id=instance.uuid,
+                    primary_id=None if is_terminating else instance.uuid,
                     region="any",
                     created_at=instance.created,
                     description=instance.name,
-                    backend_data=None,
+                    backend_data=MassedComputeResourceGroupBackendData(
+                        instance_id=instance.uuid,
+                        ssh_key_id=ssh_key.id if ssh_key is not None else None,
+                    ).model_dump_json(),
+                )
+            )
+        for ssh_key in ssh_keys.values():
+            provider_ref = parse_provider_ref_from_name(_get_instance_name(ssh_key.name))
+            if provider_ref is None:
+                continue
+            groups.append(
+                ListedResourceGroup(
+                    backend=BackendType.MASSEDCOMPUTE,
+                    owner_type=OwnerType.INSTANCE,
+                    provider_ref=provider_ref,
+                    primary_id=None,
+                    region="any",
+                    created_at=None,
+                    description=f"SSH key {ssh_key.name}",
+                    backend_data=MassedComputeResourceGroupBackendData(
+                        ssh_key_id=ssh_key.id
+                    ).model_dump_json(),
                 )
             )
         return ResourceListing(resource_groups=groups)
 
     def delete_resource_group(self, group: ListedResourceGroup) -> None:
-        if group.primary_id is not None:
-            self.terminate_instance(group.primary_id, "any")
+        backend_data = validate_json_extra_ignore(
+            MassedComputeResourceGroupBackendData, get_or_error(group.backend_data)
+        )
+        _delete_resources(self.api_client, backend_data.instance_id, backend_data.ssh_key_id)
+
+
+class MassedComputeInstanceBackendData(CoreModel):
+    ssh_key_id: Optional[str] = None
+
+    @classmethod
+    def load(cls, raw: Optional[str]) -> "MassedComputeInstanceBackendData":
+        if raw is None:
+            return cls()
+        return validate_json_extra_ignore(cls, raw)
+
+
+class MassedComputeResourceGroupBackendData(CoreModel):
+    instance_id: Optional[str] = None
+    """The group's instance. It's set without `ListedResourceGroup.primary_id`
+    if the instance is being terminated."""
+    ssh_key_id: Optional[str] = None
+
+
+def _delete_resources(
+    api_client: MassedComputeAPIClient, instance_id: Optional[str], ssh_key_id: Optional[str]
+) -> None:
+    """
+    Terminates the instance, then deletes its SSH key.
+    Raises `NotYetTerminated` until the instance is gone.
+    """
+    if instance_id is not None:
+        instance = api_client.get_instance(instance_id)
+        if instance is not None:
+            if not _is_terminating(instance):
+                api_client.terminate(instance_id)
+            raise NotYetTerminated(
+                f"Waiting for MassedCompute instance {instance_id} to terminate"
+            )
+    if ssh_key_id is not None:
+        api_client.delete_ssh_key(ssh_key_id)
+
+
+def _is_terminating(instance: MassedComputeInstance) -> bool:
+    return instance.status.lower() in {"terminating", "deleting"}
+
+
+def _get_ssh_key_name(instance_name: str) -> str:
+    # MassedCompute allows only letters, digits and spaces in SSH key names.
+    return instance_name.replace("-", " ")
+
+
+def _get_instance_name(ssh_key_name: str) -> str:
+    return ssh_key_name.replace(" ", "-")

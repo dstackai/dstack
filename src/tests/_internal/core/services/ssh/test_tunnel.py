@@ -206,6 +206,41 @@ class TestSSHTunnel:
         ]
 
     @pytest.mark.usefixtures("ssh_client_info")
+    def test_open_command_via_master(self) -> None:
+        tunnel = SSHTunnel(
+            destination="root@localhost",
+            identity=FilePath("/home/user/.ssh/id_rsa"),
+            control_sock_path="/tmp/control.sock",
+            options={},
+            port=10022,
+            via_control_sock_path="/tmp/parent/control.sock",
+        )
+        assert tunnel.open_command() == [
+            "/usr/bin/ssh",
+            "-F",
+            "none",
+            "-i",
+            "/home/user/.ssh/id_rsa",
+            "-E",
+            f"{tunnel.temp_dir.name}/tunnel.log",
+            "-N",
+            "-f",
+            "-o",
+            "ControlMaster=auto",
+            "-S",
+            "/tmp/control.sock",
+            "-p",
+            "10022",
+            "-o",
+            (
+                "ProxyCommand="
+                "/usr/bin/ssh -F none -o BatchMode=yes -S /tmp/parent/control.sock"
+                " -W %h:%p dstack-via-master.invalid"
+            ),
+            "root@localhost",
+        ]
+
+    @pytest.mark.usefixtures("ssh_client_info")
     def test_open_command_with_two_proxies(self) -> None:
         tunnel = SSHTunnel(
             destination="ubuntu@my-server",

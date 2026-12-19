@@ -125,6 +125,7 @@ from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
 from dstack._internal.server.services.runs import run_model_to_run
 from dstack._internal.server.services.runs.spec import run_spec_has_replica_ip_refs
 from dstack._internal.server.services.secrets import get_project_secrets_mapping
+from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
 from dstack._internal.server.services.storage import get_default_storage
 from dstack._internal.server.utils import tracing
 from dstack._internal.utils.common import get_current_datetime, get_or_error, run_async
@@ -676,6 +677,7 @@ async def _process_provisioning_status(
                 server_ssh_private_keys,
                 job_provisioning_data,
                 None,
+                context.job_model,
                 run=context.run,
                 job_model=context.job_model,
                 jrd=get_job_runtime_data(context.job_model),
@@ -686,7 +688,7 @@ async def _process_provisioning_status(
                 ssh_user=ssh_user,
                 ssh_key=user_ssh_key,
             )
-        except client.PeerConnectionError as e:
+        except PeerConnectionError as e:
             # Expected while the instance is still booting
             logger.debug("%s: shim is unreachable: %s", fmt(context.job_model), e)
             success = False
@@ -711,6 +713,7 @@ async def _process_provisioning_status(
                 server_ssh_private_keys,
                 job_provisioning_data,
                 None,
+                context.job_model,
             ):
                 runner_submission = await _prepare_runner_submission(context, result)
                 if runner_submission is None:
@@ -733,6 +736,7 @@ async def _process_provisioning_status(
                     server_ssh_private_keys,
                     job_provisioning_data,
                     None,
+                    context.job_model,
                     run=context.run,
                     job_model=context.job_model,
                     job=context.job,
@@ -750,7 +754,7 @@ async def _process_provisioning_status(
                 )
                 if submit_result.success:
                     return
-        except client.PeerConnectionError as e:
+        except PeerConnectionError as e:
             # Expected while the instance is still booting
             logger.debug("%s: runner is unreachable: %s", fmt(context.job_model), e)
         except client.RunnerResponseError as e:
@@ -790,6 +794,7 @@ async def _process_pulling_status(
             server_ssh_private_keys,
             job_provisioning_data,
             None,
+            context.job_model,
             job_model=context.job_model,
             jrd=_get_result_job_runtime_data(context.job_model, result),
         )
@@ -828,6 +833,7 @@ async def _process_pulling_status(
             server_ssh_private_keys,
             job_provisioning_data,
             job_runtime_data,
+            context.job_model,
         ):
             _reset_disconnected_at(context.job_model, result)
             return
@@ -852,6 +858,7 @@ async def _process_pulling_status(
             server_ssh_private_keys,
             job_provisioning_data,
             job_runtime_data,
+            context.job_model,
             run=context.run,
             job_model=context.job_model,
             job=context.job,
@@ -870,7 +877,7 @@ async def _process_pulling_status(
         if submit_result.success:
             _reset_disconnected_at(context.job_model, result)
             return
-    except client.PeerConnectionError as e:
+    except PeerConnectionError as e:
         logger.debug("%s: instance is unreachable: %s", fmt(context.job_model), e)
     except (client.ShimResponseError, client.RunnerResponseError) as e:
         # Same outcome as a connection error, but the cause is logged instead of being
@@ -903,10 +910,11 @@ async def _process_running_status(
             server_ssh_private_keys,
             job_provisioning_data,
             context.job_submission.job_runtime_data,
+            context.job_model,
             run_model=context.run_model,
             job_model=context.job_model,
         )
-    except client.PeerConnectionError as e:
+    except PeerConnectionError as e:
         logger.debug("%s: instance is unreachable: %s", fmt(context.job_model), e)
         _handle_instance_unreachable(context, result, job_provisioning_data)
         return

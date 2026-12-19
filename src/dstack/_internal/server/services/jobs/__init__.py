@@ -59,6 +59,7 @@ from dstack._internal.server.services.offers import get_shared_instance_type
 from dstack._internal.server.services.probes import probe_model_to_probe
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
+from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
 from dstack._internal.server.services.sshproxy import (
     build_proxied_job_ssh_command,
     build_proxied_job_ssh_url_authority,
@@ -393,8 +394,8 @@ async def stop_runner(job_model: JobModel, instance_model: InstanceModel):
     if jpd is not None:
         jrd = get_job_runtime_data(job_model)
         try:
-            await run_async(_stop_runner, ssh_private_keys, jpd, jrd, job_model)
-        except client.PeerConnectionError as e:
+            await run_async(_stop_runner, ssh_private_keys, jpd, jrd, job_model, job_model)
+        except PeerConnectionError as e:
             logger.debug("%s: failed to stop runner: %s", fmt(job_model), e)
 
 

@@ -20,6 +20,7 @@ from dstack._internal.server.services.instances import get_instance_ssh_private_
 from dstack._internal.server.services.jobs import get_job_provisioning_data, get_job_runtime_data
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
+from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
 from dstack._internal.server.utils import tracing
 from dstack._internal.server.utils.common import gather_map_async
 from dstack._internal.utils.common import batched, get_current_datetime, get_or_error, run_async
@@ -127,9 +128,10 @@ async def _collect_job_metrics(job_model: JobModel) -> Optional[str]:
             ssh_private_keys,
             jpd,
             jrd,
+            job_model,
             job_model.id,
         )
-    except client.PeerConnectionError as e:
+    except PeerConnectionError as e:
         logger.warning(
             "Failed to connect to job %s to collect Prometheus metrics: %s",
             job_model.job_name,

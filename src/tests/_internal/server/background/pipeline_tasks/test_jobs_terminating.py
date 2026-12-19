@@ -38,10 +38,10 @@ from dstack._internal.server.models import (
 )
 from dstack._internal.server.schemas.runner import LogEvent, PullResponse
 from dstack._internal.server.services.runner.client import (
-    PeerConnectionError,
     RunnerClient,
     RunnerError,
 )
+from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
 from dstack._internal.server.testing.common import (
     ComputeMockSpec,
     create_backend,
@@ -75,7 +75,9 @@ def worker() -> JobTerminatingWorker:
 @pytest.fixture
 def ssh_tunnel_mock(monkeypatch: pytest.MonkeyPatch) -> Mock:
     mock = MagicMock(spec_set=SSHTunnel)
-    monkeypatch.setattr("dstack._internal.server.services.runner.pool.SSHTunnel", mock)
+    monkeypatch.setattr(
+        "dstack._internal.server.services.ssh_connections.connection.SSHTunnel", mock
+    )
     return mock
 
 
@@ -1082,7 +1084,9 @@ class TestJobTerminatingWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as SSHTunnelMock,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as SSHTunnelMock,
             patch(
                 "dstack._internal.server.services.runner.client.ShimClient.from_address"
             ) as ShimClientMock,
