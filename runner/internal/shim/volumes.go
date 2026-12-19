@@ -23,6 +23,13 @@ func prepareVolumes(ctx context.Context, taskConfig TaskConfig) error {
 	}
 	log.Debug(ctx, "Preparing volumes...")
 	for _, volume := range taskConfig.Volumes {
+		if volume.NFSSource != "" {
+			if err := mountVerdaSFS(ctx, volume); err != nil {
+				return err
+			}
+			continue
+		}
+
 		err := formatAndMountVolume(ctx, volume)
 		if err != nil {
 			return fmt.Errorf("format and mount volume: %w", err)

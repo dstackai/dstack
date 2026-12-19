@@ -66,6 +66,7 @@ type InstanceMountPoint struct {
 }
 
 type VolumeInfo struct {
+	NFSSource  string `json:"nfs_source,omitempty"`
 	Backend    string `json:"backend"`
 	Name       string `json:"name"`
 	VolumeId   string `json:"volume_id"`

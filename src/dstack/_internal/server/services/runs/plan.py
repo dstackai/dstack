@@ -12,7 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager, raiseload
 from sqlalchemy.orm.attributes import set_committed_value
 
-from dstack._internal.core.models.common import EntityReference
+from dstack._internal.core.backends.base.profile_options import get_backend_profile_options
+from dstack._internal.core.backends.verda.models import VerdaInstanceBackendData, VerdaStoredConfig
+from dstack._internal.core.backends.verda.profile_options import VerdaProfileOptions
+from dstack._internal.core.models.backends.base import BackendType
+from dstack._internal.core.models.common import EntityReference, validate_json_extra_ignore
 from dstack._internal.core.models.fleets import FleetSpec, InstanceGroupPlacement
 from dstack._internal.core.models.instances import (
     InstanceAvailability,
@@ -47,6 +51,7 @@ from dstack._internal.server.services.fleets import (
 from dstack._internal.server.services.instances import (
     filter_instances,
     get_instance_effective_offer,
+    get_instance_provisioning_data,
     get_pool_instances,
     get_shared_instances_with_offers,
     is_placeholder_instance,
@@ -145,6 +150,7 @@ async def get_job_plans(
     for jobs in job_batches:
         plan_job = jobs[0]
         if candidate_fleet_models is not None:
+            await session.commit()
             # Regular job planning
             fleet_model, instance_offers, backend_offers = await find_optimal_fleet_with_offers(
                 project=project,
@@ -570,6 +576,56 @@ async def _select_candidate_fleet_models(
     return fleet_models_with_instances + fleet_models_without_instances
 
 
+def _filter_verda_instances(
+    fleet: FleetModel | None,
+    instances: list[InstanceModel],
+    run_spec: RunSpec,
+    volumes: list[list[Volume]] | None,
+    *,
+    project: ProjectModel,
+) -> list[InstanceModel]:
+    profile = run_spec.merged_profile
+    if fleet is not None:
+        fleet_profile = get_fleet_spec(fleet).merged_profile
+        if get_backend_profile_options(fleet_profile.backend_options, VerdaProfileOptions):
+            combined = combine_fleet_and_run_profiles(fleet_profile, profile)
+            if combined is None:
+                return []
+            profile = combined
+
+    options = get_backend_profile_options(profile.backend_options, VerdaProfileOptions)
+    donor_name = options.boot_volume if options else None
+    names = [
+        v.name for group in volumes or [] for v in group if v.get_backend() == BackendType.VERDA
+    ]
+
+    config = None
+    if donor_name or names:
+        backend = next((b for b in project.backends if b.type == BackendType.VERDA), None)
+        if backend:
+            config = validate_json_extra_ignore(VerdaStoredConfig, backend.config)
+
+    allow_sfs = not names or (
+        config is not None
+        and config.sfs_enabled
+        and (not options or options.allows_filesystems(names))
+    )
+
+    result = []
+    for instance in instances:
+        data = get_instance_provisioning_data(instance)
+        if not data or data.get_base_backend() != BackendType.VERDA:
+            if not donor_name:
+                result.append(instance)
+            continue
+
+        metadata = VerdaInstanceBackendData.load(data.backend_data)
+        if allow_sfs and metadata.matches_boot_volume(donor_name, config):
+            result.append(instance)
+
+    return result
+
+
 def get_instance_offers_in_fleet(
     fleet_model: FleetModel,
     run_spec: RunSpec,
@@ -579,7 +635,9 @@ def get_instance_offers_in_fleet(
     exclude_not_available: bool = False,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     return get_instance_offers_from_instances(
-        instances=fleet_model.instances,
+        instances=_filter_verda_instances(
+            fleet_model, fleet_model.instances, run_spec, volumes, project=fleet_model.project
+        ),
         run_spec=run_spec,
         job=job,
         master_job_provisioning_data=master_job_provisioning_data,
@@ -676,7 +734,9 @@ def select_targeted_instance_offers(
         ):
             continue
         all_offers = get_instance_offers_from_instances(
-            instances=fleet_instances,
+            instances=_filter_verda_instances(
+                fleet, fleet_instances, run_spec, volumes, project=fleet.project
+            ),
             run_spec=run_spec,
             job=job,
             master_job_provisioning_data=master_job_provisioning_data,
@@ -839,6 +899,18 @@ async def _get_pool_offers(
     detaching_instances_ids = await get_instances_ids_with_detaching_volumes(session)
     pool_instances = await get_pool_instances(session, project)
     pool_instances = [i for i in pool_instances if i.id not in detaching_instances_ids]
+    ungrouped = [i for i in pool_instances if i.fleet_id is None]
+    filtered = (
+        _filter_verda_instances(None, ungrouped, run_spec, volumes, project=ungrouped[0].project)
+        if ungrouped
+        else []
+    )
+    for group in _group_instances_by_fleet(pool_instances).values():
+        fleet = common_utils.get_or_error(group[0].fleet)
+        filtered.extend(
+            _filter_verda_instances(fleet, group, run_spec, volumes, project=fleet.project)
+        )
+    pool_instances = filtered
     multinode = is_multinode_job(job)
     shared_instances_with_offers = get_shared_instances_with_offers(
         instances=pool_instances,
@@ -892,6 +964,7 @@ async def get_non_fleet_offers(
     if skip_backend_offers:
         backend_offers = []
     else:
+        await session.commit()
         async with backends_cache.lease_project_backends(project) as backends:
             backends_with_offers = await get_offers_by_requirements(
                 backends=backends,
@@ -935,6 +1008,7 @@ async def get_backend_offers_in_run_candidate_fleets(
         run_model=None,
         run_spec=run_spec,
     )
+    await session.commit()
     seen_offer_identities = set()
     offers: list[InstanceOfferWithAvailability] = []
     for candidate_fleet_model in candidate_fleet_models:

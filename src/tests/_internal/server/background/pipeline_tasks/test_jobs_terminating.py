@@ -20,7 +20,7 @@ from dstack._internal.core.models.runs import (
     RunStatus,
     RunTerminationReason,
 )
-from dstack._internal.core.models.volumes import VolumeStatus
+from dstack._internal.core.models.volumes import VerdaVolumeConfiguration, VolumeStatus
 from dstack._internal.core.services.ssh.tunnel import SSHTunnel
 from dstack._internal.server.background.pipeline_tasks.jobs_terminating import (
     JobTerminatingFetcher,
@@ -1321,8 +1321,76 @@ class TestJobTerminatingWorker:
         assert job.instance is None
         assert instance.busy_blocks == 1
 
+    @pytest.mark.parametrize("fail_first", [False, True])
+    async def test_verda_detaches_only_after_last_job(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker, fail_first: bool
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            backend=BackendType.VERDA,
+            configuration=VerdaVolumeConfiguration(
+                name="models", region="FIN-01", volume_id=str(uuid.uuid4())
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(),
+        )
+        instance = await create_instance(
+            session=session, project=project, status=InstanceStatus.BUSY, volumes=[volume]
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        jobs = [
+            await create_job(
+                session=session,
+                run=run,
+                status=JobStatus.TERMINATING,
+                job_num=i,
+                termination_reason=JobTerminationReason.TERMINATED_BY_USER,
+                job_provisioning_data=get_job_provisioning_data(
+                    backend=BackendType.VERDA, region="FIN-01"
+                ),
+                job_runtime_data=get_job_runtime_data(volume_names=["models"]),
+                instance=instance,
+            )
+            for i in range(2)
+        ]
+        for job in jobs:
+            _lock_job(job)
+        await session.commit()
+        backend = Mock()
+        compute = Mock(spec=ComputeMockSpec)
+        backend.compute.return_value = compute
+        compute.is_volume_detached.return_value = True
+        if fail_first:
+            compute.detach_volume.side_effect = [RuntimeError("Temporary failure"), None]
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(backend),
+        ):
+            await worker.process(_job_to_pipeline_item(jobs[0]))
+            compute.detach_volume.assert_not_called()
+            await worker.process(_job_to_pipeline_item(jobs[1]))
+            compute.detach_volume.assert_called_once()
+
+            if fail_first:
+                job = jobs[1]
+                await session.refresh(job)
+                assert job.status == JobStatus.TERMINATING
+                assert (await session.execute(select(VolumeAttachmentModel))).scalar_one()
+                _lock_job(job)
+                await session.commit()
+                await worker.process(_job_to_pipeline_item(job))
+                assert compute.detach_volume.call_count == 2
+
+        assert (await session.execute(select(VolumeAttachmentModel))).scalar_one_or_none() is None
+
+    @pytest.mark.parametrize("fail_first", [False, True])
     async def test_detaches_job_volumes_on_shared_instance(
-        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker, fail_first: bool
     ):
         project = await create_project(session=session)
         user = await create_user(session=session)
@@ -1376,9 +1444,20 @@ class TestJobTerminatingWorker:
             backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
             backend_mock.compute.return_value.is_volume_detached.return_value = True
 
+            compute = backend_mock.compute.return_value
+            if fail_first:
+                compute.detach_volume.side_effect = [RuntimeError("Temporary failure"), None]
+                await worker.process(_job_to_pipeline_item(job))
+                await session.refresh(job)
+                assert job.status == JobStatus.TERMINATING
+                assert job.volumes_detached_at is None
+                assert job.instance_id == instance.id
+                _lock_job(job)
+                await session.commit()
+
             await worker.process(_job_to_pipeline_item(job))
 
-            backend_mock.compute.return_value.detach_volume.assert_called_once()
+            assert compute.detach_volume.call_count == (2 if fail_first else 1)
             backend_mock.compute.return_value.is_volume_detached.assert_called_once()
 
         await session.refresh(job)

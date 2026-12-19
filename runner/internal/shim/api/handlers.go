@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os/exec"
 
 	"github.com/dstackai/dstack/runner/internal/common/api"
 	"github.com/dstackai/dstack/runner/internal/common/log"
@@ -16,9 +17,11 @@ func (s *ShimServer) HealthcheckHandler(w http.ResponseWriter, r *http.Request) 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	_, err := exec.LookPath("mount.nfs")
 	return &HealthcheckResponse{
-		Service: "dstack-shim",
-		Version: s.version,
+		VerdaSFS: err == nil,
+		Service:  "dstack-shim",
+		Version:  s.version,
 	}, nil
 }
 

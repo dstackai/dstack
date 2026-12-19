@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 from pathlib import PurePosixPath
-from typing import Annotated, Any, Dict, List, Literal, Optional, Self, Tuple, Union
+from typing import Annotated, Any, ClassVar, Dict, List, Literal, Optional, Self, Tuple, Union
 
 from pydantic import Field, RootModel, ValidationError, field_validator
 
@@ -33,6 +33,9 @@ class VolumeStatus(str, Enum):
 
 
 class BaseVolumeConfiguration(CoreModel):
+    shared_attachment: ClassVar[bool] = False
+    """Jobs on the same VM can share one provider attachment until the last job stops."""
+
     type: Literal["volume"] = "volume"
     backend: Any
     """`backend` is used as a tagged union discriminator. Subclasses must override its type
@@ -107,6 +110,16 @@ class VolumeConfigurationWithVolumeID(BaseVolumeConfiguration):
     @property
     def external_volume_id(self) -> Optional[str]:
         return self.volume_id
+
+
+class VerdaVolumeConfiguration(
+    VolumeConfigurationWithRegion, VolumeConfigurationWithVolumeID, VolumeConfigurationWithSize
+):
+    shared_attachment: ClassVar[bool] = True
+
+    backend: Annotated[Literal[BackendType.VERDA], Field(description="The volume backend")] = (
+        BackendType.VERDA
+    )
 
 
 class AWSVolumeConfiguration(
@@ -194,6 +207,7 @@ class LiumVolumeConfiguration(VolumeConfigurationWithVolumeID):
 
 
 AnyVolumeConfiguration = Union[
+    VerdaVolumeConfiguration,
     AWSVolumeConfiguration,
     GCPVolumeConfiguration,
     RunpodVolumeConfiguration,
@@ -237,6 +251,7 @@ class VolumeProvisioningData(CoreModel):
 
 
 class VolumeAttachmentData(CoreModel):
+    nfs_source: Optional[str] = None
     device_name: Optional[str] = None
 
 

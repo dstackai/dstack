@@ -2,6 +2,16 @@
 
 The `volume` configuration type allows creating, registering, and updating [volumes](../../concepts/volumes.md).
 
+=== "Verda"
+
+    Use `size` to create an SFS or `volume_id` to register one in the same region.
+
+    #SCHEMA# dstack._internal.core.models.volumes.VerdaVolumeConfiguration
+        overrides:
+            show_root_heading: false
+            backend:
+                required: true
+
 === "AWS"
 
     #SCHEMA# dstack._internal.core.models.volumes.AWSVolumeConfiguration

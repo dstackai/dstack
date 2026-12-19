@@ -7,8 +7,9 @@ import (
 )
 
 type HealthcheckResponse struct {
-	Service string `json:"service"`
-	Version string `json:"version"`
+	VerdaSFS bool   `json:"verda_sfs,omitempty"`
+	Service  string `json:"service"`
+	Version  string `json:"version"`
 }
 
 type ShutdownRequest struct {

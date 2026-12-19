@@ -66,6 +66,14 @@ The `fleet` configuration type allows creating and updating fleets.
           type:
             required: true
 
+    #### `backend_options[n][type=verda]` { #backend_options-verda data-toc-label="verda" }
+
+    #SCHEMA# dstack._internal.core.backends.verda.profile_options.VerdaProfileOptions
+        overrides:
+          show_root_heading: false
+          type:
+            required: true
+
 === "SSH fleet"
 
     ## Root reference

@@ -466,6 +466,7 @@ async def select_instances_by_selectors(
             .load_only(FleetModel.id, FleetModel.name, FleetModel.project_id, FleetModel.spec)
             .contains_eager(FleetModel.project)
             .load_only(ProjectModel.name)
+            .selectinload(ProjectModel.backends)
         )
     )
     if lock_instances:
@@ -780,7 +781,12 @@ async def get_pool_instances(
             ),
             InstanceModel.deleted == False,
         )
-        .options(joinedload(InstanceModel.fleet))
+        .options(
+            joinedload(InstanceModel.fleet)
+            .joinedload(FleetModel.project)
+            .selectinload(ProjectModel.backends),
+            joinedload(InstanceModel.project).selectinload(ProjectModel.backends),
+        )
     )
     instance_models = list(res.unique().scalars().all())
     return instance_models
