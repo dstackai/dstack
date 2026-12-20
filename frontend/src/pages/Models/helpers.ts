@@ -19,9 +19,9 @@ export const getModelGateway = (baseUrl?: IModelEndpoint['base_url']) => {
 };
 
 /**
- * Merges the models of runs and the models that the user's projects import, so that a model shows once.
+ * Merges the models of a project's runs and the models that it imports, so that a model shows once.
  * A model is the project that runs it and its name. It takes the first of its runs that isn't finished, else its latest run:
- * `models` have the latest run first. It takes an endpoint from each of the user's projects that has it.
+ * `models` have the latest run first.
  */
 export const mergeModels = (models: IModelExtended[], projectsImports: TProjectImports[]): IModelExtended[] => {
     const importedModels = projectsImports.flatMap(({ project_name, imports }) =>
@@ -55,8 +55,8 @@ export const mergeModels = (models: IModelExtended[], projectsImports: TProjectI
 const MODEL_STATUSES: TModelStatus[] = ['active', 'provisioning', 'not_available'];
 
 /**
- * A project's own model is active once a replica has passed its probes, and not available once its run is finished
- * or terminating. An imported model has its status from the import list, where an older server gives it a URL alone.
+ * A model is active once a replica that serves it is ready, and provisioning until then. A project's own model is
+ * not available once its run is finished or terminating, an imported one while its import list gives it no URL.
  */
 export const getModelStatus = (model: IModelExtended): TModelStatus => {
     if (model.run) {
@@ -69,7 +69,12 @@ export const getModelStatus = (model: IModelExtended): TModelStatus => {
 
     const endpoint = model.endpoints.find(({ base_url }) => base_url);
 
-    return endpoint ? (endpoint.status ?? 'active') : 'not_available';
+    if (!endpoint) {
+        return 'not_available';
+    }
+
+    // An older server doesn't say whether a replica is ready
+    return endpoint.ready === false ? 'provisioning' : 'active';
 };
 
 /**

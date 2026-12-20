@@ -88,7 +88,7 @@ describe('Models helpers', () => {
         expect(getModelStatus(withRun({ status: 'terminated', ready: false }))).toBe('not_available');
         // An older server gives an imported model a URL alone
         expect(getModelStatus(imported)).toBe('active');
-        expect(getModelStatus(withEndpoint({ status: 'provisioning' }))).toBe('provisioning');
+        expect(getModelStatus(withEndpoint({ ready: false }))).toBe('provisioning');
         expect(getModelStatus(withEndpoint({ base_url: null }))).toBe('not_available');
     });
 

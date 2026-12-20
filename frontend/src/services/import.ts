@@ -35,33 +35,16 @@ export const importApi = createApi({
             keepUnusedDataFor: 0,
         }),
 
-        // One policies request for each of the projects. The user is a member of them, so a failure is an error
-        getProjectsImportPolicies: builder.query<TProjectImportPolicies[], { project_names: IProject['project_name'][] }>({
-            queryFn: async ({ project_names }, api, extraOptions, baseQuery) => {
-                const results = await Promise.all(
-                    project_names.map((projectName) =>
-                        baseQuery({
-                            url: API.PROJECTS.IMPORTS_POLICIES_LIST(projectName),
-                            method: 'POST',
-                        }),
-                    ),
-                );
+        // The policy of each model that the project imports, in the export that applies to the project
+        getProjectImportPolicies: builder.query<IExportedModelPolicyListItem[], { project_name: IProject['project_name'] }>({
+            query: ({ project_name }) => ({
+                url: API.PROJECTS.IMPORTS_POLICIES_LIST(project_name),
+                method: 'POST',
+            }),
 
-                const failed = results.find(({ error }) => error);
-
-                if (failed?.error) {
-                    return { error: failed.error };
-                }
-
-                return {
-                    data: results.map(({ data }, index) => ({
-                        project_name: project_names[index],
-                        policies: (data as { policies: IExportedModelPolicyListItem[] }).policies,
-                    })),
-                };
-            },
+            transformResponse: (response: { policies: IExportedModelPolicyListItem[] }) => response.policies,
         }),
     }),
 });
 
-export const { useGetProjectsImportsQuery, useGetProjectsImportPoliciesQuery } = importApi;
+export const { useGetProjectsImportsQuery, useGetProjectImportPoliciesQuery } = importApi;

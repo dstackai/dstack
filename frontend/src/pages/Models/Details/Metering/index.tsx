@@ -123,7 +123,8 @@ export const ModelMetering: React.FC<{ model: IModelExtended }> = ({ model }) =>
                                 enteredTextLabel: (value) => `Use: ${value}`,
                             }}
                             filteringOptions={[...filteringOptions, ...userFilteringOptions]}
-                            filteringProperties={filteringProperties}
+                            // The page of an imported model has the tokens of its project alone
+                            filteringProperties={filteringProperties.filter(({ key }) => model.run || key !== 'project_name')}
                             filteringStatusType={filteringStatusType}
                             onLoadItems={handleLoadItems}
                         />

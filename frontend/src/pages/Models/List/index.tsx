@@ -19,7 +19,7 @@ import { useBreadcrumbs, useCollection } from 'hooks';
 import { getServerError } from 'libs';
 import { ROUTES } from 'routes';
 import { useGetProjectGatewaysQuery } from 'services/gateway';
-import { useGetProjectsImportPoliciesQuery } from 'services/import';
+import { useGetProjectImportPoliciesQuery } from 'services/import';
 
 import { ModelStatus } from '../components/ModelStatus';
 import { formatPrice, PRICES } from '../Details/Exports/helpers';
@@ -79,8 +79,8 @@ export const List: React.FC = () => {
     );
 
     // The prices that the project gets for the models it imports
-    const { currentData: importPolicies, isFetching: isFetchingPolicies } = useGetProjectsImportPoliciesQuery(
-        { project_names: [projectName ?? ''] },
+    const { currentData: importPolicies, isFetching: isFetchingPolicies } = useGetProjectImportPoliciesQuery(
+        { project_name: projectName ?? '' },
         { skip: !product.hasBilling || !projectName },
     );
 
@@ -134,7 +134,7 @@ export const List: React.FC = () => {
     // The region first, the status last. The project's own model has no prices: it pays for the compute, not for tokens
     const renderModel = (model: IModelExtended) => {
         const region = getModelRegion(model, gateways);
-        const prices = importPolicies?.[0]?.policies.find(({ model_name }) => model_name === model.name)?.policy?.prices;
+        const prices = importPolicies?.find(({ model_name }) => model_name === model.name)?.policy?.prices;
 
         return (
             <SpaceBetween size="s">

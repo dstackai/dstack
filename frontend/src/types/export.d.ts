@@ -31,7 +31,7 @@ declare interface IExportedModelQuotas {
 }
 
 declare interface IExportedModelPolicy {
-    // `null` if the model is free
+    // `null` if the export sets no prices
     prices: IExportedModelPrices | null;
     quotas: IExportedModelQuotas;
 }

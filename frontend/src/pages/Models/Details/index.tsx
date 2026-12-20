@@ -25,7 +25,7 @@ import { useAppSelector, useBreadcrumbs } from 'hooks';
 import { copyToClipboard, getServerError, riseRouterException, TOKEN_MASK } from 'libs';
 import { ROUTES } from 'routes';
 import { useGetProjectGatewaysQuery } from 'services/gateway';
-import { useGetProjectsImportPoliciesQuery } from 'services/import';
+import { useGetProjectImportPoliciesQuery } from 'services/import';
 
 import { selectAuthToken } from 'App/slice';
 
@@ -69,12 +69,12 @@ export const ModelDetailsPage: React.FC = () => {
     // The prices and quotas that the project gets for a model it imports
     const hasExportPolicy = product.hasBilling && !!model && !model.run;
 
-    const { currentData: importPolicies } = useGetProjectsImportPoliciesQuery(
-        { project_names: [paramProjectName] },
+    const { currentData: importPolicies } = useGetProjectImportPoliciesQuery(
+        { project_name: paramProjectName },
         { skip: !hasExportPolicy },
     );
 
-    const exportPolicy = importPolicies?.[0]?.policies.find(({ model_name }) => model_name === paramModelName)?.policy;
+    const exportPolicy = importPolicies?.find(({ model_name }) => model_name === paramModelName)?.policy;
 
     useBreadcrumbs([
         {

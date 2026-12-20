@@ -453,14 +453,14 @@ class TestListImports:
             )
             for imp in response.json()["imports"]
         }
-        not_served = {"base_url": None, "status": None, "gateway_region": None}
+        not_served = {"base_url": None, "ready": False, "gateway_region": None}
         assert exported_models == {
             "ExporterProject": [
                 {"name": "not-running-model", **not_served},
                 {
                     "name": "running-model",
                     "base_url": "https://gateway.example.com/ImporterProject",
-                    "status": "active",
+                    "ready": True,
                     "gateway_region": "us",
                 },
             ],

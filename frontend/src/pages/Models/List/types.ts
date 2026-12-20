@@ -1,6 +1,6 @@
 export type TModelStatus = 'active' | 'provisioning' | 'not_available';
 
-// A project's model endpoint. An imported model has its status and its gateway's region from the import list
+// A project's model endpoint. An imported model has its readiness and its gateway's region from the import list
 export interface IModelEndpoint extends Omit<IImportExportedModel, 'name'> {
     project_name: IProject['project_name'];
 }
