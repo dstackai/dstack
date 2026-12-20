@@ -45,15 +45,6 @@ const footerColumns: FooterColumn[] = [
     ],
   },
   {
-    heading: 'Examples',
-    links: [
-      { label: 'Training', href: docsUrl('examples/training/trl/') },
-      { label: 'Clusters', href: docsUrl('examples/clusters/aws/') },
-      { label: 'Inference', href: docsUrl('examples/inference/sglang/') },
-      { label: 'Accelerators', href: docsUrl('examples/accelerators/amd/') },
-    ],
-  },
-  {
     heading: 'Community',
     links: [
       { label: 'GitHub', href: 'https://github.com/dstackai/dstack', external: true },
