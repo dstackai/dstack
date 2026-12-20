@@ -469,25 +469,7 @@
             "artifacts": "Artifacts",
             "artifacts_count": "Artifacts",
             "hub_user_name": "User",
-            "service_url": "Service URL",
-            "statuses": {
-                "pending": "Pending",
-                "submitted": "Submitted",
-                "provisioning": "Provisioning",
-                "pulling": "Pulling",
-                "downloading": "Downloading",
-                "running": "Running",
-                "uploading": "Uploading",
-                "stopping": "Stopping",
-                "stopped": "Stopped",
-                "terminating": "Terminating",
-                "terminated": "Terminated",
-                "aborting": "Aborting",
-                "aborted": "Aborted",
-                "failed": "Failed",
-                "done": "Done",
-                "building": "Building"
-            }
+            "service_url": "Service URL"
         },
         "tag": {
             "list_page_title": "Artifacts",

@@ -16,7 +16,7 @@ export const MAX_TOKENS = 4096;
 /**
  * The URL through which the page's project accesses the model, for the chat and the code.
  */
-export const getModelUrl = (model?: IModelExtended) => getModelGateway(model?.endpoints[0]?.base_url);
+export const getModelUrl = (model?: IModelExtended) => getModelGateway(model?.endpoint.base_url);
 
 type TChatCompletionChunk = OpenAI.Chat.Completions.ChatCompletionChunk;
 
@@ -108,7 +108,7 @@ export const hasModelMetering = (model: IModelExtended, projects: IProject[], us
         return true;
     }
 
-    const modelProjectNames = [model.project_name, ...model.endpoints.map(({ project_name }) => project_name)];
+    const modelProjectNames = [model.project_name, model.endpoint.project_name];
 
     return projects.some(
         (project) =>

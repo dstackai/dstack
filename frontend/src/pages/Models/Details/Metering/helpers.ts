@@ -103,7 +103,7 @@ export const getMeteringRequestParams = ({
     model_project_name: model.project_name,
     model_name: model.name,
     ...filters,
-    ...(model.run ? {} : { project_name: model.endpoints[0]?.project_name }),
+    ...(model.run ? {} : { project_name: model.endpoint.project_name }),
 });
 
 /**

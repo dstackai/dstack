@@ -18,7 +18,7 @@ export interface IModelExtended {
     // The project that runs the model
     project_name: IProject['project_name'];
     // The model endpoint of the project that the model is listed in
-    endpoints: IModelEndpoint[];
+    endpoint: IModelEndpoint;
     // An imported model has no run in the project
     run?: IModelRun;
 }

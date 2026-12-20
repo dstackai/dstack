@@ -1,7 +1,8 @@
 .page {
     height: 100%;
 
-    & [class^="awsui_tabs-content"] {
+    // The page's tabs have no content of their own
+    .tabs [class^="awsui_tabs-content"] {
         display: none;
     }
 
@@ -27,10 +28,5 @@
         position: absolute;
         right: 20px;
         top: 80px;
-    }
-
-    // The page hides the content of its own tabs, which have none
-    & [class^="awsui_tabs-content"] {
-        display: block;
     }
 }

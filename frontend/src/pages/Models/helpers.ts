@@ -1,4 +1,4 @@
-import { groupBy as _groupBy, sortBy as _sortBy, uniqBy as _uniqBy } from 'lodash';
+import { sortBy as _sortBy, uniqBy as _uniqBy } from 'lodash';
 
 import { isValidUrl } from 'libs';
 
@@ -18,40 +18,6 @@ export const getModelGateway = (baseUrl?: IModelEndpoint['base_url']) => {
     return document.location.origin + baseUrl;
 };
 
-/**
- * Merges the models of a project's runs and the models that it imports, so that a model shows once.
- * A model is the project that runs it and its name. It takes the first of its runs that isn't finished, else its latest run:
- * `models` have the latest run first.
- */
-export const mergeModels = (models: IModelExtended[], projectsImports: TProjectImports[]): IModelExtended[] => {
-    const importedModels = projectsImports.flatMap(({ project_name, imports }) =>
-        imports.flatMap(({ export: { project_name: exportProjectName, exported_models } }) =>
-            exported_models.map(
-                ({ name, ...endpoint }): IModelExtended => ({
-                    name,
-                    project_name: exportProjectName,
-                    endpoints: [{ project_name, ...endpoint }],
-                }),
-            ),
-        ),
-    );
-
-    const modelGroups = _groupBy([...models, ...importedModels], ({ project_name, name }) => `${project_name}/${name}`);
-
-    return Object.values(modelGroups).map((sameModels) => {
-        // A finished run has the status of its latest job submission
-        const model = sameModels.find(({ run }) => run && !finishedJobs.includes(run.status)) ?? sameModels[0];
-
-        return {
-            ...model,
-            endpoints: _uniqBy(
-                [model, ...sameModels].flatMap(({ endpoints }) => endpoints),
-                'project_name',
-            ),
-        };
-    });
-};
-
 const MODEL_STATUSES: TModelStatus[] = ['active', 'provisioning', 'not_available'];
 
 /**
@@ -67,36 +33,50 @@ export const getModelStatus = (model: IModelExtended): TModelStatus => {
         return model.run.ready ? 'active' : 'provisioning';
     }
 
-    const endpoint = model.endpoints.find(({ base_url }) => base_url);
-
-    if (!endpoint) {
+    if (!model.endpoint.base_url) {
         return 'not_available';
     }
 
     // An older server doesn't say whether a replica is ready
-    return endpoint.ready === false ? 'provisioning' : 'active';
+    return model.endpoint.ready === false ? 'provisioning' : 'active';
 };
 
 /**
- * The models of one project, one for a name: the model that answers under the name at the project's endpoint.
- * That is an active model before one that is provisioning, and the project's own model before an imported one.
+ * The models of a project: the models of its runs, `models`, and the models of its import list. A name is one model,
+ * the one that answers under it at the project's endpoint: an active model before one that is provisioning,
+ * the project's own model before an imported one, and a later run before an earlier one, as `models` have them.
  */
-export const getProjectModels = (models: IModelExtended[], projectsImports: TProjectImports[]): IModelExtended[] =>
-    _uniqBy(
+export const getProjectModels = (
+    models: IModelExtended[],
+    imports: IImport[],
+    projectName: IProject['project_name'],
+): IModelExtended[] => {
+    const importedModels = imports.flatMap(({ export: { project_name, exported_models } }) =>
+        exported_models.map(
+            ({ name, ...endpoint }): IModelExtended => ({
+                name,
+                project_name,
+                endpoint: { project_name: projectName, ...endpoint },
+            }),
+        ),
+    );
+
+    return _uniqBy(
         _sortBy(
-            mergeModels(models, projectsImports),
+            [...models, ...importedModels],
             (model) => MODEL_STATUSES.indexOf(getModelStatus(model)),
             (model) => !model.run,
         ),
         'name',
     );
+};
 
 /**
  * The region of the gateway that serves the model. An imported model has it from the import list.
  * A project's own model is on the gateway whose domain its URL is on.
  */
 export const getModelRegion = (model: IModelExtended, gateways: IGateway[] = []) => {
-    const { base_url, gateway_region } = model.endpoints[0] ?? {};
+    const { base_url, gateway_region } = model.endpoint;
 
     if (gateway_region || !base_url || !isValidUrl(base_url)) {
         return gateway_region;

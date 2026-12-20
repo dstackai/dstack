@@ -142,7 +142,7 @@ export const getExtendedModelFromRun = (run: IRun): IModelExtended | null => {
         name: model.name,
         project_name: run.project_name,
         // A finished run keeps its URL: the model is back at it when the service is applied again
-        endpoints: [{ project_name: run.project_name, base_url: model.base_url }],
+        endpoint: { project_name: run.project_name, base_url: model.base_url },
         run: {
             id: run.id,
             run_name: run?.run_spec.run_name ?? 'No run name',

@@ -10,7 +10,7 @@ import { projectApi } from 'services/project';
 import { runApi } from 'services/run';
 
 import { useModel } from './Details/hooks';
-import { useProjectsImports } from './hooks';
+import { useProjectImports } from './hooks';
 
 let mockHasExports: boolean;
 
@@ -152,14 +152,14 @@ describe('Models hooks', () => {
 
     test("requests the project's import list where the server has exports", async () => {
         mockHasExports = true;
-        await renderHook(() => useProjectsImports({ project_name: 'importer-proj' }));
+        await renderHook(() => useProjectImports({ project_name: 'importer-proj' }));
 
         expect(requests).toEqual([['/api/project/importer-proj/imports/list']]);
     });
 
     test('requests nothing where the server has no exports', async () => {
         mockHasExports = false;
-        await renderHook(() => useProjectsImports({ project_name: 'importer-proj' }));
+        await renderHook(() => useProjectImports({ project_name: 'importer-proj' }));
 
         expect(requests).toEqual([]);
     });

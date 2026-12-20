@@ -7,7 +7,7 @@ import { useGetProjectQuery } from 'services/project';
 import { selectUserData } from 'App/slice';
 
 import { getProjectModels } from '../helpers';
-import { useProjectsImports, useRunModels } from '../hooks';
+import { useProjectImports, useRunModels } from '../hooks';
 import { hasModelMetering } from './helpers';
 
 /**
@@ -22,11 +22,11 @@ export const useModel = (projectName: IProject['project_name'], modelName: IMode
         (activeModels) => !!activeModels && !activeModels.some(({ name }) => name === modelName),
     );
 
-    const imports = useProjectsImports({ project_name: projectName });
+    const { imports, isFetching: isFetchingImports } = useProjectImports({ project_name: projectName });
     // The user's role in the project tells whether the user gets the Metering tab
     const projectQuery = useGetProjectQuery({ name: projectName }, { skip: !product.hasBilling });
 
-    const isLoading = runModels.isFetching || imports.isFetching || projectQuery.isFetching;
+    const isLoading = runModels.isFetching || isFetchingImports || projectQuery.isFetching;
     const error = isLoading ? undefined : runModels.error;
 
     const model = useMemo(() => {
@@ -34,8 +34,8 @@ export const useModel = (projectName: IProject['project_name'], modelName: IMode
             return;
         }
 
-        return getProjectModels(runModels.models, imports.projectsImports).find(({ name }) => name === modelName);
-    }, [isLoading, error, runModels.models, imports.projectsImports, modelName]);
+        return getProjectModels(runModels.models, imports, projectName).find(({ name }) => name === modelName);
+    }, [isLoading, error, runModels.models, imports, projectName, modelName]);
 
     return {
         model,

@@ -44,7 +44,7 @@ export const useRunModels = (filters: TModelsFilters, needsLatestRuns: (activeMo
  * An imported model has no user, so a filter by user leaves the imported models out.
  * Exports exist only where the server enables them. Elsewhere there are no imports, and nothing is requested.
  */
-export const useProjectsImports = (filters: TModelsFilters) => {
+export const useProjectImports = (filters: TModelsFilters) => {
     const importsQuery = useGetProjectsImportsQuery(
         { project_names: [filters.project_name ?? ''] },
         { skip: !product.hasExports || !filters.project_name || !!filters.username },
@@ -58,7 +58,7 @@ export const useProjectsImports = (filters: TModelsFilters) => {
     };
 
     return {
-        projectsImports: importsQuery.currentData ?? [],
+        imports: importsQuery.currentData?.[0]?.imports ?? [],
         isFetching: importsQuery.isFetching,
         refetch,
     } as const;

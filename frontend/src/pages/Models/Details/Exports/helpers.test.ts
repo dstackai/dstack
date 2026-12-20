@@ -3,7 +3,11 @@ import { formatPrice, formatQuotas, getModelExports } from './helpers';
 import { IModelExtended } from '../../List/types';
 
 // exporter-proj runs the model
-const model: IModelExtended = { name: 'Qwen/Qwen3.8-Flash-Next', project_name: 'exporter-proj', endpoints: [] };
+const model: IModelExtended = {
+    name: 'Qwen/Qwen3.8-Flash-Next',
+    project_name: 'exporter-proj',
+    endpoint: { project_name: 'exporter-proj', base_url: null },
+};
 
 const getExportId = (projectName: string, exportName: string) => `${projectName}/${exportName}`;
 

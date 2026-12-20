@@ -172,7 +172,9 @@ export const ModelDetailsPage: React.FC = () => {
 
                 {model && (
                     <>
-                        <Tabs withNavigation tabs={tabs} activeTabId={activeTabId} />
+                        <div className={styles.tabs}>
+                            <Tabs withNavigation tabs={tabs} activeTabId={activeTabId} />
+                        </div>
 
                         {activeTabId === ModelTab.Details && (
                             <>

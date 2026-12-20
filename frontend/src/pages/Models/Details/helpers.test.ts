@@ -21,7 +21,7 @@ jest.mock('product', () => ({
 const model: IModelExtended = {
     name: 'Qwen/Qwen3.6-27B-FP8',
     project_name: 'exporter-proj',
-    endpoints: [{ project_name: 'importer-proj', base_url: 'https://gateway.example.com/importer-proj' }],
+    endpoint: { project_name: 'importer-proj', base_url: 'https://gateway.example.com/importer-proj' },
 };
 
 const makeUser = (globalRole: TUserRole): IUser => ({

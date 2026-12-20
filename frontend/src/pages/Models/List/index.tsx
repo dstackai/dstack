@@ -24,7 +24,7 @@ import { useGetProjectImportPoliciesQuery } from 'services/import';
 import { ModelStatus } from '../components/ModelStatus';
 import { formatPrice, PRICES } from '../Details/Exports/helpers';
 import { getModelRegion, getModelStatus, getProjectModels } from '../helpers';
-import { useProjectsImports, useRunModels } from '../hooks';
+import { useProjectImports, useRunModels } from '../hooks';
 import { useEmptyMessages, useFilters } from './hooks';
 
 import { IModelExtended } from './types';
@@ -67,11 +67,7 @@ export const List: React.FC = () => {
         refetch: refetchRuns,
     } = useRunModels(filteringRequestParams, () => !onlyActive);
 
-    const {
-        projectsImports,
-        isFetching: isFetchingImports,
-        refetch: refetchImports,
-    } = useProjectsImports(filteringRequestParams);
+    const { imports, isFetching: isFetchingImports, refetch: refetchImports } = useProjectImports(filteringRequestParams);
 
     const { currentData: gateways, isFetching: isFetchingGateways } = useGetProjectGatewaysQuery(
         { projectName: projectName ?? '' },
@@ -90,10 +86,10 @@ export const List: React.FC = () => {
             return [];
         }
 
-        return getProjectModels(runModels, projectsImports).filter(
+        return getProjectModels(runModels, imports, projectName).filter(
             (model) => !onlyActive || getModelStatus(model) === 'active',
         );
-    }, [error, projectName, runModels, projectsImports, onlyActive]);
+    }, [error, projectName, runModels, imports, onlyActive]);
 
     const isLoading = isFetchingRuns || isFetchingImports || isFetchingGateways || isFetchingPolicies;
 
