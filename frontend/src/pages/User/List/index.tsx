@@ -145,7 +145,12 @@ export const UserList: React.FC = () => {
                                     {t('common.edit')}
                                 </Button>
 
-                                <Button formAction="none" onClick={toggleDeleteConfirm} disabled={isDisabledDelete}>
+                                <Button
+                                    variant="danger-normal"
+                                    formAction="none"
+                                    onClick={toggleDeleteConfirm}
+                                    disabled={isDisabledDelete}
+                                >
                                     {t('common.delete')}
                                 </Button>
 
@@ -177,6 +182,7 @@ export const UserList: React.FC = () => {
             />
 
             <ConfirmationDialog
+                danger
                 visible={showDeleteConfirm}
                 content={<Box variant="span">{t('confirm_dialog.message')}</Box>}
                 onDiscard={toggleDeleteConfirm}

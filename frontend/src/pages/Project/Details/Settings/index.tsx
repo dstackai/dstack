@@ -663,6 +663,7 @@ export const ProjectSettings: React.FC = () => {
             )}
 
             <ConfirmationDialog
+                danger
                 visible={isChangeVisibilityVisible}
                 onDiscard={() => setIsChangeVisibilityVisible(false)}
                 onConfirm={confirmChangeVisibility}
@@ -691,6 +692,7 @@ export const ProjectSettings: React.FC = () => {
             />
 
             <ConfirmationDialog
+                danger
                 visible={newOwner !== null}
                 onDiscard={closeChangeOwnerDialog}
                 onConfirm={confirmChangeOwner}
@@ -739,6 +741,7 @@ export const ProjectSettings: React.FC = () => {
             />
 
             <ConfirmationDialog
+                danger
                 visible={isResetTemplatesRepoVisible}
                 onDiscard={closeResetTemplatesRepoDialog}
                 onConfirm={confirmResetTemplatesRepo}

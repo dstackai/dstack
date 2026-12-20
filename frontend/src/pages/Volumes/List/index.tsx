@@ -93,6 +93,7 @@ export const VolumeList: React.FC = () => {
                     actions={
                         <SpaceBetween size="xs" direction="horizontal">
                             <ButtonWithConfirmation
+                                variant="danger-normal"
                                 disabled={isDisabledDeleteSelected}
                                 formAction="none"
                                 onClick={deleteSelectedVolumes}

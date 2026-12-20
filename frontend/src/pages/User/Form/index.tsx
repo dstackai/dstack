@@ -150,7 +150,7 @@ export const UserForm: React.FC<Props> = ({
                                     <Button
                                         disabled={loading || disabledRefreshToken}
                                         formAction="none"
-                                        variant="normal"
+                                        variant="danger-normal"
                                         onClick={onRefreshToken}
                                     >
                                         {t('users.edit.refresh_token_button_label')}

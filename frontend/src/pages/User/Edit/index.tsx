@@ -130,6 +130,7 @@ export const UserEdit: React.FC = () => {
             </ContentLayout>
 
             <ConfirmationDialog
+                danger
                 title={t('users.edit.refresh_token_confirm_title')}
                 content={<Box variant="span">{t('users.edit.refresh_token_confirm_message')}</Box>}
                 confirmButtonLabel={t('users.edit.refresh_token_button_label')}

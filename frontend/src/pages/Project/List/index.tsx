@@ -119,6 +119,7 @@ export const ProjectList: React.FC = () => {
                             isAvailableProjectManaging && (
                                 <SpaceBetween size="xs" direction="horizontal">
                                     <ButtonWithConfirmation
+                                        variant="danger-normal"
                                         disabled={isDisabledDeleteSelected}
                                         formAction="none"
                                         onClick={deleteSelectedProjects}

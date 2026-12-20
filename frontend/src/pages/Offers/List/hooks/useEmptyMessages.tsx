@@ -6,6 +6,8 @@ import { Button, ListEmptyMessage } from 'components';
 
 import { ROUTES } from 'routes';
 
+import { NoProjectsMessage, useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
+
 export const useEmptyMessages = ({
     clearFilter,
     projectName,
@@ -23,6 +25,7 @@ export const useEmptyMessages = ({
 }) => {
     const { t } = useTranslation();
     const navigate = useNavigate();
+    const hasNoProjects = useHasNoProjects();
 
     const renderNoMatchMessage = useCallback<() => React.ReactNode>(() => {
         return (
@@ -33,6 +36,10 @@ export const useEmptyMessages = ({
     }, [clearFilter]);
 
     const renderEmptyMessage = useCallback<() => React.ReactNode>(() => {
+        if (!projectName && hasNoProjects) {
+            return <NoProjectsMessage message={t('offer.no_projects_message_text')} />;
+        }
+
         if (!projectName) {
             return (
                 <ListEmptyMessage
@@ -65,7 +72,7 @@ export const useEmptyMessages = ({
                 </Button>
             </ListEmptyMessage>
         );
-    }, [projectName, groupBySelected, ungrouped, hasCustomFilters, renderNoMatchMessage, isFleet]);
+    }, [projectName, hasNoProjects, groupBySelected, ungrouped, hasCustomFilters, renderNoMatchMessage, isFleet]);
 
     return { renderEmptyMessage, renderNoMatchMessage } as const;
 };

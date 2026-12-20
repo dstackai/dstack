@@ -44,6 +44,7 @@ export const ButtonWithConfirmation: React.FC<IProps> = ({
             <Button {...props} onClick={toggleDeleteConfirm} />
 
             <ConfirmationDialog
+                danger
                 visible={showDeleteConfirm}
                 onDiscard={toggleDeleteConfirm}
                 onConfirm={onConfirm}

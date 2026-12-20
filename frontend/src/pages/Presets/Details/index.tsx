@@ -69,6 +69,7 @@ export const PresetDetails: React.FC = () => {
                                 </Button>
                                 {data.can_delete && (
                                     <ButtonWithConfirmation
+                                        variant="danger-normal"
                                         disabled={isDeleting}
                                         formAction="none"
                                         onClick={deleteClickHandle}

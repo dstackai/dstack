@@ -1,8 +1,9 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+
+import { Button } from '../Button';
 
 import { IProps } from './types';
 
@@ -30,7 +31,7 @@ export const DetailsHeader: React.FC<IProps> = ({
                     )}
 
                     {deleteAction && (
-                        <Button onClick={deleteAction} disabled={deleteDisabled}>
+                        <Button variant="danger-normal" onClick={deleteAction} disabled={deleteDisabled}>
                             {t('common.delete')}
                         </Button>
                     )}

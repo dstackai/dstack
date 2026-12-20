@@ -11,6 +11,7 @@ import { ROUTES } from 'routes';
 import { useGetRunsQuery, useLazyGetRunsQuery } from 'services/run';
 
 import { NoFleetProjectAlert } from 'pages/Project/components/NoFleetProjectAlert';
+import { useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
 
 import { useRunListPreferences } from './Preferences/useRunListPreferences';
 import {
@@ -30,6 +31,7 @@ export const RunList: React.FC = () => {
     const { t } = useTranslation();
     const [preferences] = useRunListPreferences();
     const navigate = useNavigate();
+    const hasNoProjects = useHasNoProjects();
 
     useBreadcrumbs([
         {
@@ -155,15 +157,30 @@ export const RunList: React.FC = () => {
                         variant="awsui-h1-sticky"
                         actions={
                             <SpaceBetween size="xs" direction="horizontal">
-                                <Button variant="primary" onClick={launchHandle}>
+                                <Button
+                                    variant="primary"
+                                    onClick={launchHandle}
+                                    // Launch needs a project: the user's own, or the one in the filter.
+                                    disabled={hasNoProjects && !filteringRequestParams.project_name}
+                                >
                                     {t('runs.launch_button')}
                                 </Button>
 
-                                <Button formAction="none" onClick={abortClickHandle} disabled={isDisabledAbortButton}>
+                                <Button
+                                    variant="danger-normal"
+                                    formAction="none"
+                                    onClick={abortClickHandle}
+                                    disabled={isDisabledAbortButton}
+                                >
                                     {t('common.abort')}
                                 </Button>
 
-                                <Button formAction="none" onClick={stopClickHandle} disabled={isDisabledStopButton}>
+                                <Button
+                                    variant="danger-normal"
+                                    formAction="none"
+                                    onClick={stopClickHandle}
+                                    disabled={isDisabledStopButton}
+                                >
                                     {t('common.stop')}
                                 </Button>
 

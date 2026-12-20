@@ -15,6 +15,7 @@ import { useGetAllTemplatesQuery } from 'services/templates';
 
 import { getRequestParams } from 'pages/Offers/List';
 import { getOfferFilters, toRangeTokens, useFilters } from 'pages/Offers/List/hooks/useFilters';
+import { NoProjectsMessage, useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
 import { useCheckAvailableProjectPermission } from 'pages/Project/hooks/useCheckAvailableProjectPermission';
 
 import { AGENTS_INFO, CLI_INFO, getTemplatesInfo } from './constants';
@@ -91,9 +92,19 @@ export const LaunchOptions: FC = () => {
         { skip: !product.hasTemplates || !projectName },
     );
 
+    const hasNoProjects = useHasNoProjects();
+
     const renderWaysToLaunch = () => {
         if (!projectName) {
-            return <Box color="text-body-secondary">{t('runs.launch_page.select_project')}</Box>;
+            return (
+                <Box color="text-body-secondary">
+                    {hasNoProjects ? (
+                        <NoProjectsMessage message={t('projects.run.no_projects_message_text')} />
+                    ) : (
+                        t('runs.launch_page.select_project')
+                    )}
+                </Box>
+            );
         }
 
         // Templates are an Enterprise feature; without them, the CLI is the only way to launch.
