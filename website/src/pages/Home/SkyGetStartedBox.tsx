@@ -16,6 +16,7 @@ const MARKETPLACE_CLOUDS: Cloud[] = [
   { logo: 'lambda', name: 'Lambda' },
   { logo: 'runpod', name: 'Runpod' },
   { logo: 'verda', name: 'Verda' },
+  { logo: 'massedcompute', name: 'MassedCompute' },
 ];
 // Every cloud backend in the docs (concepts/backends.md), in its order there.
 const OWN_CLOUDS: Cloud[] = [
