@@ -346,10 +346,9 @@ priority: 50
 </div>
 
 `dstack` tries to provision runs with higher priority first.
-If a run with a higher priority has no capacity and is retrying,
-runs with a lower priority don't take the idle fleet instances that it can use.
-This doesn't apply to new instances: if a high priority run cannot be provisioned,
-it does not block other runs with lower priority from provisioning new instances.
+While a run is retrying on `no-capacity`, idle instances that it can use
+are not given to runs with lower priority.
+Runs with lower priority can still provision new instances.
 
 ## Ports
 
