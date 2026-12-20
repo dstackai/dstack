@@ -30,8 +30,8 @@ export const useBackendsTable = (projectName: IProject['project_name'], backends
             });
     };
 
-    const addBackend = () => {
-        navigate(ROUTES.PROJECT.BACKEND.ADD.FORMAT(projectName));
+    const addBackend = (type: string) => {
+        navigate(`${ROUTES.PROJECT.BACKEND.ADD.FORMAT(projectName)}?type=${type}`);
     };
 
     return { data: backends, isDeleting, editBackend, deleteBackend, addBackend } as const;
