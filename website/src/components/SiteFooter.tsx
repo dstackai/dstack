@@ -38,10 +38,10 @@ const socialLinks: { label: string; href: string; path: string }[] = [
 const footerColumns: FooterColumn[] = [
   {
     heading: 'Documentation',
-    // TODO: Add the dstack Sky docs once they're published.
     links: [
       { label: 'dstack', href: DOCS_URL },
       { label: 'dstack Factory', href: docsUrl('factory/') },
+      { label: 'dstack Sky', href: docsUrl('sky/') },
     ],
   },
   {

@@ -292,6 +292,11 @@ extra:
       group: Self-hosted
       icon: products/factory
       path: docs/factory/
+    - name: dstack Sky
+      description: Unified access to GPU clouds. Better prices and one billing.
+      group: Hosted by us
+      icon: products/sky
+      path: docs/sky/
   generator: false
   analytics:
     provider: google
