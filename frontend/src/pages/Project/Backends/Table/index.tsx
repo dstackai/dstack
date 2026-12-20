@@ -1,15 +1,16 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { product } from 'product';
 
-import { Button, ButtonWithConfirmation, Header, InfoLink, ListEmptyMessage, SpaceBetween, Table } from 'components';
+import { ButtonWithConfirmation, Header, InfoLink, ListEmptyMessage, SpaceBetween, Table } from 'components';
 
 import { useCollection, useHelpPanel } from 'hooks';
+import { useGetBackendTypesQuery } from 'services/backend';
 
 import { BACKENDS_HELP_SELF_HOSTED, BACKENDS_HELP_SKY } from './constants';
 import { useColumnsDefinitions } from './hooks';
 
-import { IProps } from './types';
+import { IBackendsTableItem, IProps } from './types';
 const INFO = product.hasBilling ? BACKENDS_HELP_SKY : BACKENDS_HELP_SELF_HOSTED;
 
 export const BackendsTable: React.FC<IProps> = ({
@@ -21,16 +22,23 @@ export const BackendsTable: React.FC<IProps> = ({
 }) => {
     const { t } = useTranslation();
     const [openHelpPanel] = useHelpPanel();
+    const [isNotConfiguredExpanded, setIsNotConfiguredExpanded] = useState<boolean>();
+    const { data: types } = useGetBackendTypesQuery(undefined, { skip: !onClickAddBackend });
+
+    const tableItems = useMemo<IBackendsTableItem[]>(() => {
+        const configured = (backends ?? []).map((backend) => ({ name: backend.name, backend }));
+        const notConfigured = (types ?? [])
+            .filter((type) => !configured.some(({ name }) => name === type))
+            .map((type) => ({ name: type }));
+
+        return notConfigured.length ? [...configured, { name: 'not_configured', children: notConfigured }] : configured;
+    }, [backends, types]);
 
     const renderEmptyMessage = (): React.ReactNode => {
-        return (
-            <ListEmptyMessage title={t('backend.empty_message_title')} message={t('backend.empty_message_text')}>
-                {onClickAddBackend && <Button onClick={onClickAddBackend}>{t('common.add')}</Button>}
-            </ListEmptyMessage>
-        );
+        return <ListEmptyMessage title={t('backend.empty_message_title')} message={t('backend.empty_message_text')} />;
     };
 
-    const { items, collectionProps } = useCollection(backends ?? [], {
+    const { items, collectionProps } = useCollection(tableItems, {
         filtering: {
             empty: renderEmptyMessage(),
             noMatch: renderEmptyMessage(),
@@ -45,10 +53,11 @@ export const BackendsTable: React.FC<IProps> = ({
     const deleteSelectedBackends = () => {
         if (!selectedItems?.length || !deleteBackends) return;
 
-        deleteBackends(selectedItems);
+        deleteBackends(selectedItems.flatMap(({ backend }) => backend ?? []));
     };
 
     const { columns } = useColumnsDefinitions({
+        onAddClick: onClickAddBackend,
         ...(editBackend ? { onEditClick: (backend) => editBackend(backend) } : {}),
     });
 
@@ -63,6 +72,15 @@ export const BackendsTable: React.FC<IProps> = ({
             {...collectionProps}
             columnDefinitions={columns}
             items={items}
+            trackBy="name"
+            isItemDisabled={(item) => !item.backend}
+            expandableRows={{
+                getItemChildren: (item) => item.children ?? [],
+                isItemExpandable: (item) => !!item.children,
+                // Expanded by default only if no backend is configured.
+                expandedItems: tableItems.filter((item) => item.children && (isNotConfiguredExpanded ?? !backends?.length)),
+                onExpandableItemToggle: ({ detail }) => setIsNotConfiguredExpanded(detail.expanded),
+            }}
             loadingText={t('common.loading')}
             selectionType={deleteBackends || editBackend ? 'multi' : undefined}
             stickyHeader={true}
@@ -82,12 +100,6 @@ export const BackendsTable: React.FC<IProps> = ({
                                 >
                                     {t('common.delete')}
                                 </ButtonWithConfirmation>
-                            )}
-
-                            {onClickAddBackend && (
-                                <Button onClick={onClickAddBackend} /*disabled={isDisabledAddBackendButton}*/>
-                                    {t('common.add')}
-                                </Button>
                             )}
                         </SpaceBetween>
                     }

@@ -120,7 +120,9 @@
         "table": {
             "region": "Region",
             "bucket": "Storage",
-            "credentials": "Credentials"
+            "marketplace": "Marketplace",
+            "byoc": "BYOC",
+            "not_configured": "Not configured"
         },
 
         "edit": {
@@ -214,8 +216,7 @@
             "project_name": "Name",
             "owner": "Owner",
             "project_name_description": "Only latin characters, dashes, underscores, and digits",
-            "project_type": "Project type",
-            "project_type_description": "Choose which project type you want to create",
+            "billing_description": "Choose whether to use the marketplace or your own cloud account",
             "backends": "Backends",
             "base_backends_description": "dstack will automatically collect offers from the following providers. Deselect providers you don’t want to use.",
             "backends_description": "The following backends can be configured with your own cloud credentials in the project settings after the project is created.",

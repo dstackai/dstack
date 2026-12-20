@@ -1,18 +1,22 @@
 import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { product } from 'product';
 
-import { Button } from 'components';
+import { Box, Button } from 'components';
 import { ButtonWithConfirmation } from 'components/ButtonWithConfirmation';
+
+import { IBackendsTableItem } from '../types';
 
 import styles from '../styles.module.scss';
 
 type hookArgs = {
     loading?: boolean;
+    onAddClick?: (type: string) => void;
     onDeleteClick?: (backend: IProjectBackend) => void;
     onEditClick?: (backend: IProjectBackend) => void;
 };
 
-export const useColumnsDefinitions = ({ loading, onDeleteClick, onEditClick }: hookArgs) => {
+export const useColumnsDefinitions = ({ loading, onAddClick, onDeleteClick, onEditClick }: hookArgs) => {
     const { t } = useTranslation();
 
     const columns = useMemo(() => {
@@ -20,24 +24,54 @@ export const useColumnsDefinitions = ({ loading, onDeleteClick, onEditClick }: h
             {
                 id: 'type',
                 header: t('projects.edit.backend_type'),
-                cell: (backend: IProjectBackend) => backend.config.type,
+                cell: ({ name, backend, children }: IBackendsTableItem) => {
+                    if (children) {
+                        return (
+                            <Box fontWeight="bold">
+                                {t('backend.table.not_configured')}{' '}
+                                <Box variant="span" color="text-status-inactive">
+                                    ({children.length})
+                                </Box>
+                            </Box>
+                        );
+                    }
+
+                    return backend ? name : <Box color="text-status-inactive">{name}</Box>;
+                },
             },
 
-            {
-                id: 'credentials',
-                header: t('backend.table.credentials'),
-                cell: (backend: IProjectBackend) => backend.creds_type ?? '-',
-            },
+            ...(product.hasBilling
+                ? [
+                      {
+                          id: 'billing',
+                          header: t('billing.title'),
+                          cell: ({ backend }: IBackendsTableItem) =>
+                              backend &&
+                              t(backend.creds_type === 'dstack' ? 'backend.table.marketplace' : 'backend.table.byoc'),
+                      },
+                  ]
+                : []),
 
             {
                 id: 'actions',
                 header: '',
 
-                cell: (backend: IProjectBackend) =>
-                    backend.config.type !== 'dstack' && (
+                cell: ({ name, backend, children }: IBackendsTableItem) =>
+                    !children &&
+                    backend?.config.type !== 'dstack' && (
                         <div className={styles.cell}>
                             <div className={styles.contextMenu}>
-                                {onEditClick && (
+                                {!backend && onAddClick && (
+                                    <Button
+                                        disabled={loading}
+                                        formAction="none"
+                                        onClick={() => onAddClick(name)}
+                                        variant="icon"
+                                        iconName="add-plus"
+                                    />
+                                )}
+
+                                {backend && onEditClick && (
                                     <Button
                                         disabled={loading}
                                         formAction="none"
@@ -47,7 +81,7 @@ export const useColumnsDefinitions = ({ loading, onDeleteClick, onEditClick }: h
                                     />
                                 )}
 
-                                {onDeleteClick && (
+                                {backend && onDeleteClick && (
                                     <ButtonWithConfirmation
                                         disabled={loading}
                                         formAction="none"
@@ -63,7 +97,7 @@ export const useColumnsDefinitions = ({ loading, onDeleteClick, onEditClick }: h
                     ),
             },
         ];
-    }, [loading, onEditClick, onDeleteClick]);
+    }, [loading, onAddClick, onEditClick, onDeleteClick]);
 
     return { columns } as const;
 };

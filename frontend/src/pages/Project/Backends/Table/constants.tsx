@@ -12,13 +12,12 @@ export const BACKENDS_HELP_SKY = {
             <p>
                 By default, <code>{product.name}</code> includes a preset of backends that let you access compute from the{' '}
                 <code>dstack</code> marketplace and pay through your <code>{product.name}</code> user billing. These backends
-                show <code>dstack</code> in the <code>Credentials</code> column.
+                show <code>Marketplace</code> in the <code>Billing</code> column.
             </p>
-            <h4>Your own cloud accounts</h4>
+            <h4>BYOC</h4>
             <p>
                 You can also configure custom backends to use your own cloud providers, either instead of or in addition to the
-                default ones. These backends show the type of your credentials in the <code>Credentials</code> column, for
-                example <code>api_key</code>.
+                default ones. These backends show <code>BYOC</code> in the <code>Billing</code> column.
             </p>
             <p>
                 See the{' '}
@@ -37,10 +36,6 @@ export const BACKENDS_HELP_SELF_HOSTED = {
         <>
             <p>
                 To use <code>dstack</code> with cloud providers, you have to configure backends.
-            </p>
-            <p>
-                The <code>Credentials</code> column shows the type of each backend's credentials, for example{' '}
-                <code>api_key</code>.
             </p>
             <p>
                 See the{' '}
