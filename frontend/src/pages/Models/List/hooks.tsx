@@ -1,21 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
 import type { PropertyFilterProps, ToggleProps } from 'components';
 import { Button, ListEmptyMessage } from 'components';
 
-import { useAppSelector, useLocalStorageState } from 'hooks';
+import { useLocalStorageState } from 'hooks';
+import { useRememberedProject } from 'hooks/useRememberedProject';
 import {
     getNamePatternFilterRequestParams,
+    openPropertyFilterValues,
     requestParamsToTokens,
     tokensToRequestParams,
     tokensToSearchParams,
 } from 'libs/filters';
-import { useGetProjectsQuery, useLazyGetProjectsQuery } from 'services/project';
+import { useLazyGetProjectsQuery } from 'services/project';
 import { useLazyGetUserListQuery } from 'services/user';
-
-import { selectUserName } from 'App/slice';
 
 import { TModelsFilters } from './types';
 
@@ -63,12 +63,7 @@ const limit = 100;
 export const useFilters = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const [onlyActive, setOnlyActive] = useLocalStorageState('model-list-filter-only-active', true);
-    // The page shows the models of one project. Its project is remembered, as on the Offers page
-    const [rememberedProject, setRememberedProject] = useLocalStorageState<string | null>('project-filter-project_name', null);
     const propertyFilterRef = useRef<PropertyFilterProps.Ref>(null);
-    const projectIsRestored = useRef(false);
-    const userName = useAppSelector(selectUserName);
-    const { data: projectsData } = useGetProjectsQuery({ username: userName ?? '', limit: 2 }, { skip: !userName });
     const [filteringOptions, setFilteringOptions] = useState<PropertyFilterProps.FilteringOption[]>([]);
     const [filteringStatusType, setFilteringStatusType] = useState<PropertyFilterProps.StatusType | undefined>();
     const [getProjects] = useLazyGetProjectsQuery();
@@ -123,41 +118,19 @@ export const useFilters = () => {
         }) as TModelsFilters;
     }, [propertyFilterQuery]);
 
-    const projectName = filteringRequestParams.project_name;
-
-    useEffect(() => {
-        if (projectName) {
-            projectIsRestored.current = true;
-            setRememberedProject(projectName);
-        } else if (!projectIsRestored.current && (rememberedProject || projectsData)) {
-            projectIsRestored.current = true;
-
-            // The remembered project, else the user's only one
-            const restoredProject = rememberedProject ?? (projectsData?.data.length === 1 && projectsData.data[0].project_name);
-
-            if (restoredProject) {
-                setQuery({
-                    ...propertyFilterQuery,
-                    tokens: [
-                        ...propertyFilterQuery.tokens,
-                        { operator: '=', propertyKey: filterKeys.PROJECT_NAME, value: restoredProject },
-                    ],
-                });
-
-                return;
-            }
-
-            // Otherwise the user picks one. Cloudscape only exposes focus: entering "Project = " opens the list of projects
-            propertyFilterRef.current?.focus();
-
-            const input = document.activeElement;
-
-            if (input instanceof HTMLInputElement) {
-                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Project = ');
-                input.dispatchEvent(new Event('input', { bubbles: true }));
-            }
-        }
-    }, [projectName, projectsData]);
+    // The page shows the models of one project, so its filter always has one, as on the Offers page
+    useRememberedProject({
+        projectName: filteringRequestParams.project_name,
+        selectProject: (projectName) =>
+            setQuery({
+                ...propertyFilterQuery,
+                tokens: [
+                    ...propertyFilterQuery.tokens,
+                    { operator: '=', propertyKey: filterKeys.PROJECT_NAME, value: projectName },
+                ],
+            }),
+        askForProject: () => openPropertyFilterValues(propertyFilterRef.current, 'Project'),
+    });
 
     const handleLoadItems: PropertyFilterProps['onLoadItems'] = async ({ detail: { filteringProperty, filteringText } }) => {
         setFilteringOptions([]);

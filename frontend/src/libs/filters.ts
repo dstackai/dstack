@@ -167,3 +167,22 @@ export const requestParamsToArray = <Key extends string>({
 
     return paramValues;
 };
+
+/**
+ * Opens the list of values of a property in a property filter.
+ * Cloudscape only exposes focus. Entering "Property = " opens its list of values.
+ */
+export const openPropertyFilterValues = (propertyFilter: PropertyFilterProps.Ref | null, propertyLabel: string) => {
+    if (!propertyFilter) return;
+    propertyFilter.focus();
+
+    const input = document.activeElement;
+    const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+
+    if (!(input instanceof HTMLInputElement) || !setInputValue) {
+        return;
+    }
+
+    setInputValue.call(input, `${propertyLabel} = `);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+};

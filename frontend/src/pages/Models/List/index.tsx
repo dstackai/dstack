@@ -6,10 +6,10 @@ import {
     Alert,
     Box,
     Button,
+    CardLink,
     Cards,
     Header,
     ListEmptyMessage,
-    NavigateLink,
     PropertyFilter,
     SpaceBetween,
     Toggle,
@@ -162,13 +162,7 @@ export const List: React.FC = () => {
             cardsPerRow={[{ cards: 1 }, { cards: 2, minWidth: 660 }, { cards: 3, minWidth: 1020 }]}
             cardDefinition={{
                 header: (model) => (
-                    <NavigateLink
-                        className={styles.cardLink}
-                        fontSize="inherit"
-                        href={ROUTES.MODELS.DETAILS.FORMAT(projectName ?? '', model.name)}
-                    >
-                        {model.name}
-                    </NavigateLink>
+                    <CardLink href={ROUTES.MODELS.DETAILS.FORMAT(projectName ?? '', model.name)}>{model.name}</CardLink>
                 ),
                 sections: [{ id: 'model', content: renderModel }],
             }}

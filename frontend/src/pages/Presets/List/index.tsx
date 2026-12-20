@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import { usePresetViewer } from 'PublicApp/PresetApp';
 
-import { Alert, Button, Cards, Header, ListEmptyMessage, NavigateLink, Pagination } from 'components';
+import { Alert, Button, CardLink, Cards, Header, ListEmptyMessage, Pagination } from 'components';
 
 import { DATE_TIME_FORMAT, PRESETS_DOCS_URL } from 'consts';
 import { useBreadcrumbs } from 'hooks';
@@ -86,14 +86,12 @@ export const PresetList: React.FC = () => {
             totalItemsCount={filtered.length}
             cardDefinition={{
                 header: (preset) => (
-                    <NavigateLink
-                        className={styles.cardLink}
-                        fontSize="inherit"
+                    <CardLink
                         href={ROUTES.PRESETS.DETAILS.FORMAT(preset.project_name, preset.name ?? preset.id)}
                         ariaLabel={`${preset.repo} — ${getPresetReference(preset)}`}
                     >
                         {preset.repo}
-                    </NavigateLink>
+                    </CardLink>
                 ),
                 sections: [
                     {

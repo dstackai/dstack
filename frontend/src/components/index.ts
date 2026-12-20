@@ -76,6 +76,7 @@ export type { SegmentedControlProps } from '@cloudscape-design/components/segmen
 
 // custom components
 export { NavigateLink } from './NavigateLink';
+export { CardLink } from './CardLink';
 export { ListEmptyMessage } from './ListEmptyMessage';
 export { DetailsHeader } from './DetailsHeader';
 export { Loader } from './Loader';

@@ -1,17 +1,3 @@
-@use '@cloudscape-design/design-tokens/index' as awsui;
-
 .propertyFilter {
     max-width: 640px;
-}
-
-// Stretch the link over the card.
-.cardLink::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: awsui.$border-radius-container;
-}
-
-.cardLink:hover::after {
-    box-shadow: inset 0 0 0 1px awsui.$color-border-item-selected;
 }
