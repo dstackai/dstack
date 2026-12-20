@@ -5,6 +5,22 @@ const compactButtonStyle: ButtonProps.Style = {
   root: { ...mainButtonStyle.root, paddingInline: '14px var(--cta-padding-end)' },
 };
 
+export const ArrowIcon = () => (
+  <svg
+    className="cta-with-arrow__icon"
+    viewBox="0 0 12 12"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.5}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M2 6h8M6 2l4 4-4 4" />
+  </svg>
+);
+
 export function ViewDocsButton({ href, style = compactButtonStyle, fullWidth }: {
   href: string;
   style?: ButtonProps['style'];
@@ -19,19 +35,7 @@ export function ViewDocsButton({ href, style = compactButtonStyle, fullWidth }: 
       >
         <span className="cta-with-arrow__label">
           View docs
-          <svg
-            className="cta-with-arrow__icon"
-            viewBox="0 0 12 12"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M2 6h8M6 2l4 4-4 4" />
-          </svg>
+          <ArrowIcon />
         </span>
       </Button>
     </span>
