@@ -177,27 +177,44 @@ async def can_retrying_run_get_released_instances(
     )
     if not _have_idle_blocks(fleet_models, {}):
         return False
-    kept_blocks = await get_blocks_kept_for_runs_before(
-        session=session,
-        fleet_models=fleet_models,
-        run_model=run_model,
-        include_same_priority=True,
-    )
     fleet_id_to_instances = await _get_run_candidate_instances(
         session=session,
         waiting_run=waiting_run,
         fleet_models=fleet_models,
         key_to_candidate_fleet_ids={},
     )
-    for fleet_model in fleet_models:
-        replicas_jobs_offers = _get_replicas_jobs_offers_in_fleet(
+    fleets_replicas_jobs_offers = [
+        _get_replicas_jobs_offers_in_fleet(
             waiting_run=waiting_run,
             fleet_model=fleet_model,
             instances=fleet_id_to_instances.get(fleet_model.id, []),
         )
+        for fleet_model in fleet_models
+    ]
+    # The blocks kept for other runs matter only if the run can get idle blocks at all.
+    if not _can_get_idle_blocks_in_fleet(fleets_replicas_jobs_offers, {}):
+        return False
+    kept_blocks = await get_blocks_kept_for_runs_before(
+        session=session,
+        fleet_models=fleet_models,
+        run_model=run_model,
+        include_same_priority=True,
+    )
+    return _can_get_idle_blocks_in_fleet(fleets_replicas_jobs_offers, kept_blocks.blocks)
+
+
+def _can_get_idle_blocks_in_fleet(
+    fleets_replicas_jobs_offers: list[list["_JobsOffers"]],
+    kept_blocks: dict[uuid.UUID, int],
+) -> bool:
+    """
+    Returns `True` if one of the fleets has idle blocks for all the jobs
+    that are not among `kept_blocks`.
+    """
+    for replicas_jobs_offers in fleets_replicas_jobs_offers:
         if not replicas_jobs_offers:
             continue
-        fleet_kept_blocks = defaultdict(int, kept_blocks.blocks)
+        fleet_kept_blocks = defaultdict(int, kept_blocks)
         if all(
             _keep_blocks_for_jobs(fleet_kept_blocks, jobs_offers) == len(jobs_offers)
             for jobs_offers in replicas_jobs_offers
