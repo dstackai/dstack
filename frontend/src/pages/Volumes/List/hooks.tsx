@@ -20,6 +20,8 @@ import { getStatusIconType, getVolumeFinished } from 'libs/volumes';
 import { ROUTES } from 'routes';
 import { useLazyGetProjectsQuery } from 'services/project';
 
+import { NoProjectsMessage, useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
+
 export const useVolumesTableEmptyMessages = ({
     clearFilter,
     isDisabledClearFilter,
@@ -28,8 +30,13 @@ export const useVolumesTableEmptyMessages = ({
     isDisabledClearFilter?: boolean;
 }) => {
     const { t } = useTranslation();
+    const hasNoProjects = useHasNoProjects();
 
     const renderEmptyMessage = (): React.ReactNode => {
+        if (hasNoProjects) {
+            return <NoProjectsMessage message={t('volume.no_projects_message_text')} />;
+        }
+
         return (
             <ListEmptyMessage title={t('volume.empty_message_title')} message={t('volume.empty_message_text')}>
                 <Button disabled={isDisabledClearFilter} onClick={clearFilter}>

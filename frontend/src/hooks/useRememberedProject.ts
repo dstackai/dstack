@@ -72,7 +72,7 @@ export const useRememberedProject = ({ projectName, isFixed, selectProject, askF
 
             if (restoredProject) {
                 callbacks.current.selectProject(restoredProject);
-            } else {
+            } else if (projectsData.data.length) {
                 callbacks.current.askForProject();
             }
         };

@@ -21,6 +21,8 @@ import { ROUTES } from 'routes';
 import { useGetProjectGatewaysQuery } from 'services/gateway';
 import { useGetProjectImportPoliciesQuery } from 'services/import';
 
+import { NoProjectsMessage, useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
+
 import { ModelStatus } from '../components/ModelStatus';
 import { formatPrice, PRICES } from '../Details/Exports/helpers';
 import { getModelRegion, getModelStatus, getProjectModels } from '../helpers';
@@ -58,6 +60,7 @@ export const List: React.FC = () => {
 
     // The page shows the models of the filter's project, and nothing until it has one
     const projectName = filteringRequestParams.project_name;
+    const hasNoProjects = useHasNoProjects();
 
     // With `Active models` off, the list also has the models of the latest runs
     const {
@@ -109,6 +112,8 @@ export const List: React.FC = () => {
                 <Alert type="error">{t('common.server_error', { error: getServerError(error) })}</Alert>
             ) : projectName ? (
                 renderEmptyMessage()
+            ) : hasNoProjects ? (
+                <NoProjectsMessage message={t('models.no_projects_message_text')} />
             ) : (
                 <ListEmptyMessage
                     title={t('models.empty_message_title_select_project')}
