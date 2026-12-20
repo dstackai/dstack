@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, joinedload, load_only, raiseload
 
@@ -140,6 +140,7 @@ async def can_retrying_run_get_released_instances(
     Returns `True` if an instance of the run's candidate fleets was released after
     `released_after` and one of these fleets now has idle blocks for all the run's jobs
     that are not kept for the runs that go before it.
+    An instance that has not run a job counts as released when it was created.
     `run_model` must have its project and latest job submissions loaded.
     Returns `False` if the run does not retry on no capacity.
     """
@@ -163,7 +164,9 @@ async def can_retrying_run_get_released_instances(
         .where(
             *fleet_filters,
             InstanceModel.deleted == False,
-            InstanceModel.last_job_processed_at > released_after,
+            # The time an instance is idle since, as in `get_instance_idle_duration()`.
+            func.coalesce(InstanceModel.last_job_processed_at, InstanceModel.created_at)
+            > released_after,
         )
         .limit(1)
     )
