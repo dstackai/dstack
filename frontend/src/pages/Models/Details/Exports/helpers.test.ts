@@ -1,41 +1,38 @@
-import { GlobalUserRole } from 'types';
-
-import { canListModelExports, getModelExports } from './helpers';
+import { formatPrice, formatQuotas, getModelExports } from './helpers';
 
 import { IModelExtended } from '../../List/types';
 
 // exporter-proj runs the model
-const model: IModelExtended = { name: 'Qwen/Qwen3.8-Flash-Next', project_name: 'exporter-proj', endpoints: [] };
+const model: IModelExtended = {
+    name: 'Qwen/Qwen3.8-Flash-Next',
+    project_name: 'exporter-proj',
+    endpoint: { project_name: 'exporter-proj', base_url: null },
+};
 
-const makeExport = (name: string, projectNames: string[], modelNames: string[]): IExport => ({
+const getExportId = (projectName: string, exportName: string) => `${projectName}/${exportName}`;
+
+const makeExport = (name: string, projectNames: string[], modelNames: string[], isGlobal = false): IExport => ({
+    id: getExportId(model.project_name, name),
     name,
+    is_global: isGlobal,
     imports: projectNames.map((project_name) => ({ project_name })),
     exported_models: modelNames.map((modelName) => ({ name: modelName })),
 });
 
-const makeImports = (projectName: string, exportProjectName: string, exportName: string, modelNames: string[]) => ({
-    project_name: projectName,
-    imports: [
-        {
-            export: {
-                name: exportName,
-                project_name: exportProjectName,
-                exported_models: modelNames.map((name) => ({ name, base_url: null })),
-            },
-        },
-    ],
+const makePolicy = (inputPrice: number): IExportedModelPolicy => ({
+    prices: { input: inputPrice, cached_input: 300, output: 4500 },
+    quotas: { requests_per_minute: 600, tokens_per_minute: null, tokens_per_hour: null, tokens_per_day: null },
 });
 
-const makeUser = (globalRole: TUserRole) => ({ username: 'bob', global_role: globalRole }) as IUser;
-
-const makeProject = (projectName: string, userNames: string[]) =>
-    ({
-        project_name: projectName,
-        members: userNames.map((username) => ({ user: { username }, project_role: 'user' })),
-    }) as IProject;
+const makePolicyItem = (
+    exportProjectName: string,
+    exportName: string,
+    modelName: string,
+    policy: IExportedModelPolicy | null,
+): IExportedModelPolicyListItem => ({ export_id: getExportId(exportProjectName, exportName), model_name: modelName, policy });
 
 describe('Model exports', () => {
-    test("a member of the model's project gets every export of the model, with the projects that import it", () => {
+    test('a model has every export of it, with the projects that import it', () => {
         const exports = [
             makeExport('importer2-models', ['importer2-proj'], [model.name]),
             makeExport('importer-models', ['importer-proj', 'another-proj'], [model.name, 'other-model']),
@@ -43,7 +40,7 @@ describe('Model exports', () => {
             makeExport('new-models', [], [model.name]),
         ];
 
-        expect(getModelExports(model, exports, [])).toEqual([
+        expect(getModelExports(model, exports)).toEqual([
             {
                 export_name: 'importer-models',
                 projects: [
@@ -59,32 +56,51 @@ describe('Model exports', () => {
         ]);
     });
 
-    test("other users get the exports that their own projects import the model through, from the model's project", () => {
-        const projectsImports = [
-            makeImports('importer-proj', 'exporter-proj', 'importer-models', [model.name]),
-            // A model of the same name that another project exports
-            makeImports('importer2-proj', 'other-proj', 'other-models', [model.name]),
-            makeImports('importer3-proj', 'exporter-proj', 'other-models', ['other-model']),
-            makeImports('another-proj', 'exporter-proj', 'importer-models', [model.name]),
+    test("an export has the model's policy in it, and all projects if it is global", () => {
+        const exports = [
+            makeExport('importer-models', ['importer-proj'], [model.name, 'other-model']),
+            makeExport('public-models', ['importer-proj', 'importer2-proj'], [model.name], true),
+            makeExport('new-models', [], [model.name]),
+        ];
+        const exportPolicies = [
+            makePolicyItem('exporter-proj', 'importer-models', 'other-model', makePolicy(1000)),
+            makePolicyItem('exporter-proj', 'importer-models', model.name, makePolicy(1500)),
+            makePolicyItem('exporter-proj', 'public-models', model.name, makePolicy(2000)),
         ];
 
-        expect(getModelExports(model, undefined, projectsImports)).toEqual([
+        expect(getModelExports(model, exports, exportPolicies)).toEqual([
             {
                 export_name: 'importer-models',
-                projects: [
-                    { export_name: 'importer-models', project_name: 'another-proj' },
-                    { export_name: 'importer-models', project_name: 'importer-proj' },
-                ],
+                policy: makePolicy(1500),
+                projects: [{ export_name: 'importer-models', project_name: 'importer-proj' }],
+            },
+            { export_name: 'new-models', policy: null, projects: [] },
+            {
+                export_name: 'public-models',
+                policy: makePolicy(2000),
+                projects: [{ export_name: 'public-models', project_name: null }],
             },
         ]);
     });
 
-    test("the exports of the model's project are for its members and for global admins", () => {
-        const projects = [makeProject('exporter-proj', ['alice']), makeProject('importer-proj', ['bob'])];
+    test('prices show in full, and quotas as one line of the quotas that are set', () => {
+        expect([1500, 10000, 125].map(formatPrice)).toEqual(['$0.15', '$1.00', '$0.0125']);
 
-        expect(canListModelExports(model, projects, makeUser(GlobalUserRole.USER))).toBe(false);
-        expect(canListModelExports(model, projects, makeUser(GlobalUserRole.ADMIN))).toBe(true);
-        expect(canListModelExports(model, [makeProject('exporter-proj', ['bob'])], makeUser(GlobalUserRole.USER))).toBe(true);
-        expect(canListModelExports(model, projects, null)).toBe(false);
+        expect(
+            formatQuotas({
+                requests_per_minute: 600,
+                tokens_per_minute: 1000000,
+                tokens_per_hour: null,
+                tokens_per_day: 50000000,
+            }),
+        ).toBe('600 req/min · 1M tok/min · 50M tok/day');
+        expect(
+            formatQuotas({
+                requests_per_minute: null,
+                tokens_per_minute: 2500,
+                tokens_per_hour: 1250000,
+                tokens_per_day: null,
+            }),
+        ).toBe('2.5K tok/min · 1.25M tok/hour');
     });
 });

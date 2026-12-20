@@ -1,15 +1,17 @@
 import { useMemo } from 'react';
+import { product } from 'product';
 
 import { useAppSelector } from 'hooks';
+import { useGetProjectQuery } from 'services/project';
 
 import { selectUserData } from 'App/slice';
 
-import { mergeModels } from '../helpers';
-import { useProjectsImports, useRunModels } from '../hooks';
+import { getProjectModels } from '../helpers';
+import { useProjectImports, useRunModels } from '../hooks';
 import { hasModelMetering } from './helpers';
 
 /**
- * Loads the model that `projectName` runs as `modelName`: the project's own model or one that the user's projects import.
+ * Loads the model that `projectName` has as `modelName`: the project's own model or one that it imports.
  */
 export const useModel = (projectName: IProject['project_name'], modelName: IModel['name']) => {
     const userData = useAppSelector(selectUserData);
@@ -20,21 +22,20 @@ export const useModel = (projectName: IProject['project_name'], modelName: IMode
         (activeModels) => !!activeModels && !activeModels.some(({ name }) => name === modelName),
     );
 
-    // The model's endpoints come from the import lists of all the user's projects
-    const imports = useProjectsImports();
+    const { imports, isFetching: isFetchingImports } = useProjectImports({ project_name: projectName });
+    // The user's role in the project tells whether the user gets the Metering tab
+    const projectQuery = useGetProjectQuery({ name: projectName }, { skip: !product.hasBilling });
 
-    const isLoading = runModels.isFetching || imports.isFetching;
-    const error = isLoading ? undefined : (runModels.error ?? imports.error);
+    const isLoading = runModels.isFetching || isFetchingImports || projectQuery.isFetching;
+    const error = isLoading ? undefined : runModels.error;
 
     const model = useMemo(() => {
         if (isLoading || error) {
             return;
         }
 
-        return mergeModels(runModels.models, imports.projectsImports).find(
-            (model) => model.project_name === projectName && model.name === modelName,
-        );
-    }, [isLoading, error, runModels.models, imports.projectsImports, projectName, modelName]);
+        return getProjectModels(runModels.models, imports, projectName).find(({ name }) => name === modelName);
+    }, [isLoading, error, runModels.models, imports, projectName, modelName]);
 
     return {
         model,
@@ -42,9 +43,6 @@ export const useModel = (projectName: IProject['project_name'], modelName: IMode
         error,
         // Not while a request runs, and not when one has failed
         isNotFound: !isLoading && !error && !model,
-        hasMetering: !!model && hasModelMetering(model, imports.projects, userData),
-        // The user's projects and their import lists, for the Exports tab
-        projects: imports.projects,
-        projectsImports: imports.projectsImports,
+        hasMetering: !!model && !!projectQuery.currentData && hasModelMetering(model, [projectQuery.currentData], userData),
     } as const;
 };

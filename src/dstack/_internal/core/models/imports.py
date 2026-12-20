@@ -20,6 +20,10 @@ class ImportExportedModel(CoreModel):
     """`base_url` is the importer project's model endpoint on the gateway that serves the model.
     `None` while no service of the exporter project serves the model to importer projects.
     """
+    ready: bool = False
+    """Whether a replica of the service that serves the model is ready for requests."""
+    gateway_region: Optional[str] = None
+    """The region of the gateway that serves the model. `None` while `base_url` is `None`."""
 
 
 class ImportExport(CoreModel):

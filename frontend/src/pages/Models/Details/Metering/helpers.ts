@@ -3,6 +3,8 @@ import { add, format, parseISO, startOfMonth, sub } from 'date-fns';
 
 import type { DateRangePickerProps, PropertyFilterProps } from 'components';
 
+import { centsToFormattedString } from 'libs';
+
 import { IModelExtended } from '../../List/types';
 
 export type TMeteringPeriod = Extract<TMeteringGroupBy, 'day' | 'month'>;
@@ -87,6 +89,7 @@ type TMeteringRequest = {
 
 /**
  * The table's rows: the model's tokens by day or month and by project. A filter by user narrows them to that user's requests.
+ * The page of an imported model has the tokens of its project alone.
  */
 export const getMeteringRequestParams = ({
     model,
@@ -100,6 +103,7 @@ export const getMeteringRequestParams = ({
     model_project_name: model.project_name,
     model_name: model.name,
     ...filters,
+    ...(model.run ? {} : { project_name: model.endpoint.project_name }),
 });
 
 /**
@@ -111,14 +115,45 @@ export const getUserOptionsRequestParams = ({ filters, ...request }: TMeteringRe
     group_by: [request.period, 'user'],
 });
 
+// The server counts a cost in 1e-10 USD
+const COST_SCALE = 1e10;
+
 /**
  * The API returns every row of a request, so the sum of the rows is the total.
+ * The cost is the sum of the rows that have one, and empty if none does. It is summed in the server's unit,
+ * which keeps float errors out of the total.
  */
-export const getMeteringTotal = (rows: IMeteringRow[]): IMeteringRow => ({
-    input_tokens: _sumBy(rows, 'input_tokens'),
-    cached_input_tokens: _sumBy(rows, 'cached_input_tokens'),
-    output_tokens: _sumBy(rows, 'output_tokens'),
-});
+export const getMeteringTotal = (rows: IMeteringRow[]): IMeteringRow => {
+    const costs = rows.flatMap(({ cost }) => (cost == null ? [] : [cost]));
+
+    return {
+        input_tokens: _sumBy(rows, 'input_tokens'),
+        cached_input_tokens: _sumBy(rows, 'cached_input_tokens'),
+        output_tokens: _sumBy(rows, 'output_tokens'),
+        cost: costs.length ? _sumBy(costs, (cost) => Math.round(cost * COST_SCALE)) / COST_SCALE : null,
+    };
+};
+
+/**
+ * A cost in USD, rounded up to the cent, as the balance is: $38.10. A cost under a cent shows as <$0.01.
+ */
+export const formatCost = (cost?: number | null): string => {
+    if (cost == null) {
+        return '-';
+    }
+
+    // A cost has up to 10 decimals, so a longer tail is a float error and must not add a cent
+    const cents = Number((cost * 100).toFixed(8));
+
+    if (cents > 0 && cents < 1) {
+        return '<$0.01';
+    }
+
+    return centsToFormattedString(Math.ceil(cents), '$');
+};
+
+// Rows without a cost go below the ones that cost nothing
+export const compareMeteringCosts = (a: IMeteringRow, b: IMeteringRow) => (a.cost ?? -1) - (b.cost ?? -1);
 
 /**
  * Adds the projects and users of `rows` to the filter's `options`.

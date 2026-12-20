@@ -1,35 +1,34 @@
 import { useMemo } from 'react';
+import { product } from 'product';
 
-import { useAppSelector } from 'hooks';
-import { useGetProjectExportsQuery } from 'services/export';
+import { useGetProjectExportPoliciesQuery, useGetProjectExportsQuery } from 'services/export';
 
-import { selectUserData } from 'App/slice';
-
-import { canListModelExports, getModelExports } from './helpers';
+import { getModelExports } from './helpers';
 
 import { IModelExtended } from '../../List/types';
 
 /**
- * Loads the model's exports and the projects that import the model through them, as far as the user can see
- * them. The user's projects and their import lists come from the page, which has loaded them for the model.
+ * Loads the exports of a model that the project deploys, with the projects that import the model through them.
+ * Where the server has billing, also loads the model's prices and quotas in the exports.
  */
-export const useModelExports = (model: IModelExtended, projects: IProject[], projectsImports: TProjectImports[]) => {
-    const userData = useAppSelector(selectUserData);
+export const useModelExports = (model: IModelExtended) => {
+    const exportsQuery = useGetProjectExportsQuery({ project_name: model.project_name });
 
-    const canListExports = canListModelExports(model, projects, userData);
-
-    const { currentData, isFetching, error } = useGetProjectExportsQuery(
+    const exportPoliciesQuery = useGetProjectExportPoliciesQuery(
         { project_name: model.project_name },
-        { skip: !canListExports },
+        { skip: !product.hasBilling },
     );
+
+    const isFetching = exportsQuery.isFetching || exportPoliciesQuery.isFetching;
+    const error = exportsQuery.error ?? exportPoliciesQuery.error;
 
     const modelExports = useMemo(() => {
         if (isFetching || error) {
             return [];
         }
 
-        return getModelExports(model, canListExports ? currentData : undefined, projectsImports);
-    }, [isFetching, error, model, canListExports, currentData, projectsImports]);
+        return getModelExports(model, exportsQuery.currentData ?? [], exportPoliciesQuery.currentData);
+    }, [isFetching, error, model, exportsQuery.currentData, exportPoliciesQuery.currentData]);
 
     return { modelExports, isLoading: isFetching, error } as const;
 };

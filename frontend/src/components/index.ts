@@ -67,6 +67,7 @@ export type { ModalProps } from '@cloudscape-design/components/modal';
 export { default as AnchorNavigation } from '@cloudscape-design/components/anchor-navigation';
 export { default as ExpandableSection } from '@cloudscape-design/components/expandable-section';
 export { default as KeyValuePairs } from '@cloudscape-design/components/key-value-pairs';
+export { default as CopyToClipboard } from '@cloudscape-design/components/copy-to-clipboard';
 export { default as TreeView } from '@cloudscape-design/components/tree-view';
 export { I18nProvider } from '@cloudscape-design/components/i18n';
 export { default as Wizard } from '@cloudscape-design/components/wizard';
@@ -75,6 +76,7 @@ export type { SegmentedControlProps } from '@cloudscape-design/components/segmen
 
 // custom components
 export { NavigateLink } from './NavigateLink';
+export { CardLink } from './CardLink';
 export { ListEmptyMessage } from './ListEmptyMessage';
 export { DetailsHeader } from './DetailsHeader';
 export { Loader } from './Loader';

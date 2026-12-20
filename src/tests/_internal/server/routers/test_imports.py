@@ -5,7 +5,7 @@ from httpx2 import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from dstack._internal.core.models.runs import RunStatus
+from dstack._internal.core.models.runs import JobStatus, RunStatus
 from dstack._internal.core.models.services import OpenAIChatModel
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
 from dstack._internal.server.models import ExportModel, ImportModel
@@ -20,6 +20,7 @@ from dstack._internal.server.testing.common import (
     create_export,
     create_fleet,
     create_gateway,
+    create_job,
     create_project,
     create_repo,
     create_service_run,
@@ -411,7 +412,7 @@ class TestListImports:
             backend_id=backend.id,
             wildcard_domain="example.com",
         )
-        await create_service_run(
+        run = await create_service_run(
             session=session,
             project=exporter_project,
             repo=repo,
@@ -419,6 +420,7 @@ class TestListImports:
             gateway=gateway,
             model=OpenAIChatModel(name="running-model", format="openai"),
         )
+        await create_job(session=session, run=run, status=JobStatus.RUNNING, ready=True)
         await create_export(
             session=session,
             exporter_project=exporter_project,
@@ -451,15 +453,18 @@ class TestListImports:
             )
             for imp in response.json()["imports"]
         }
+        not_served = {"base_url": None, "ready": False, "gateway_region": None}
         assert exported_models == {
             "ExporterProject": [
-                {"name": "not-running-model", "base_url": None},
+                {"name": "not-running-model", **not_served},
                 {
                     "name": "running-model",
                     "base_url": "https://gateway.example.com/ImporterProject",
+                    "ready": True,
+                    "gateway_region": "us",
                 },
             ],
-            "OtherExporterProject": [{"name": "running-model", "base_url": None}],
+            "OtherExporterProject": [{"name": "running-model", **not_served}],
         }
 
     async def test_imported_model_url_follows_its_service(

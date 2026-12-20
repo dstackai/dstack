@@ -19,7 +19,16 @@ export const exportApi = createApi({
 
             transformResponse: (response: { exports: IExport[] }) => response.exports,
         }),
+
+        getProjectExportPolicies: builder.query<IExportedModelPolicyListItem[], { project_name: IProject['project_name'] }>({
+            query: ({ project_name }) => ({
+                url: API.PROJECTS.EXPORTS_POLICIES_LIST(project_name),
+                method: 'POST',
+            }),
+
+            transformResponse: (response: { policies: IExportedModelPolicyListItem[] }) => response.policies,
+        }),
     }),
 });
 
-export const { useGetProjectExportsQuery } = exportApi;
+export const { useGetProjectExportsQuery, useGetProjectExportPoliciesQuery } = exportApi;

@@ -9,8 +9,10 @@ import { getServerError } from 'libs';
 import { useGetMeteringQuery } from 'services/metering';
 
 import {
+    compareMeteringCosts,
     compareMeteringPeriods,
     DEFAULT_PERIOD,
+    formatCost,
     formatMeteringPeriod,
     getMeteringRequestParams,
     getMeteringTotal,
@@ -72,6 +74,12 @@ export const ModelMetering: React.FC<{ model: IModelExtended }> = ({ model }) =>
             cell: (item: IMeteringRow) => renderCell(item, item[tokens].toLocaleString()),
             sortingField: tokens,
         })),
+        {
+            id: 'cost',
+            header: t('models.metering.cost'),
+            cell: (item) => renderCell(item, formatCost(item.cost)),
+            sortingComparator: compareMeteringCosts,
+        },
     ];
 
     const { items, collectionProps } = useCollection<IMeteringRow>(rows, {
@@ -115,7 +123,8 @@ export const ModelMetering: React.FC<{ model: IModelExtended }> = ({ model }) =>
                                 enteredTextLabel: (value) => `Use: ${value}`,
                             }}
                             filteringOptions={[...filteringOptions, ...userFilteringOptions]}
-                            filteringProperties={filteringProperties}
+                            // The page of an imported model has the tokens of its project alone
+                            filteringProperties={filteringProperties.filter(({ key }) => model.run || key !== 'project_name')}
                             filteringStatusType={filteringStatusType}
                             onLoadItems={handleLoadItems}
                         />

@@ -26,6 +26,7 @@ from dstack._internal.server.models import (
     RunModel,
 )
 from dstack._internal.server.services.exported_models import (
+    get_ready_service_ids,
     get_services_serving_importer_projects,
 )
 from dstack._internal.server.services.exports import (
@@ -69,8 +70,13 @@ async def list_imports(session: AsyncSession, project: ProjectModel) -> ListImpo
         session,
         project_ids={imp.export.project.id for imp in import_models if imp.export.exported_models},
     )
+    ready_service_ids = await get_ready_service_ids(
+        session, run_ids={run_model.id for run_model in services.values()}
+    )
     imports = [
-        import_model_to_import(imp, _get_import_exported_models(imp.export, project, services))
+        import_model_to_import(
+            imp, _get_import_exported_models(imp.export, project, services, ready_service_ids)
+        )
         for imp in import_models
     ]
     warnings = []
@@ -145,25 +151,41 @@ def import_model_to_import(
 
 
 def _get_import_exported_models(
-    export: ExportModel, project: ProjectModel, services: dict[tuple[uuid.UUID, str], RunModel]
+    export: ExportModel,
+    project: ProjectModel,
+    services: dict[tuple[uuid.UUID, str], RunModel],
+    ready_service_ids: set[uuid.UUID],
 ) -> list[ImportExportedModel]:
     """
-    Returns the models of the export with their URLs for the importer `project`.
-    The URLs are built from `services`, the services that serve the models now,
-    so they follow the services.
+    Returns the models of the export with their URLs, readiness and gateway regions
+    for the importer `project`. They are built from `services`, the services that serve
+    the models now, so they follow the services. `ready_service_ids` are the IDs of those
+    of the services that have a replica ready for requests.
     """
     exported_models = []
     for exported_model in export.exported_models:
         base_url = None
+        ready = False
+        gateway_region = None
         run_model = services.get((export.project.id, exported_model.name))
         if run_model is not None:
             service_spec = validate_json_extra_ignore(
                 ServiceSpec, get_or_error(run_model.service_spec)
             )
+            configuration = get_gateway_configuration(get_or_error(run_model.gateway))
             base_url = get_gateway_endpoint_url(
                 service_url=service_spec.url,
-                configuration=get_gateway_configuration(get_or_error(run_model.gateway)),
+                configuration=configuration,
                 project_name=project.name,
             )
-        exported_models.append(ImportExportedModel(name=exported_model.name, base_url=base_url))
+            ready = run_model.id in ready_service_ids
+            gateway_region = configuration.region
+        exported_models.append(
+            ImportExportedModel(
+                name=exported_model.name,
+                base_url=base_url,
+                ready=ready,
+                gateway_region=gateway_region,
+            )
+        )
     return exported_models

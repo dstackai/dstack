@@ -20,7 +20,7 @@ describe('Model of a run', () => {
     test.each(['running', 'terminated'] as const)('the model of a %s run has the URL of the run', (status) => {
         const model = getExtendedModelFromRun(makeRun(status));
 
-        expect(model?.endpoints).toEqual([{ project_name: 'exporter-proj', base_url: BASE_URL }]);
+        expect(model?.endpoint).toEqual({ project_name: 'exporter-proj', base_url: BASE_URL });
     });
 });
 

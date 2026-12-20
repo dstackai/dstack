@@ -1,39 +1,25 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { StatusIndicator } from 'components';
+import { StatusIndicator, StatusIndicatorProps } from 'components';
 
-import { getStatusIconColor, getStatusIconType } from 'libs/run';
+import { getModelStatus } from '../../helpers';
 
-import { getImportedModelStatus } from '../../helpers';
+import { IModelExtended, TModelStatus } from '../../List/types';
 
-import { IModelExtended } from '../../List/types';
-
-type ModelStatusProps = {
-    model: IModelExtended;
+const STATUS_TYPES: Record<TModelStatus, StatusIndicatorProps.Type> = {
+    active: 'success',
+    provisioning: 'in-progress',
+    not_available: 'stopped',
 };
 
-export const ModelStatus: React.FC<ModelStatusProps> = ({ model }) => {
+export const ModelStatus: React.FC<{ model: IModelExtended }> = ({ model }) => {
     const { t } = useTranslation();
-
-    if (model.run) {
-        const { status, termination_reason, status_message } = model.run;
-
-        return (
-            <StatusIndicator
-                type={getStatusIconType(status, termination_reason)}
-                colorOverride={getStatusIconColor(status, termination_reason, status_message)}
-            >
-                {status_message}
-            </StatusIndicator>
-        );
-    }
-
-    const status = getImportedModelStatus(model);
+    const status = getModelStatus(model);
 
     return (
-        <StatusIndicator type={status === 'running' ? 'success' : 'stopped'}>
-            {t(`projects.run.statuses.${status}`)}
+        <StatusIndicator type={STATUS_TYPES[status]} colorOverride={status === 'provisioning' ? 'blue' : undefined}>
+            {t(`models.statuses.${status}`)}
         </StatusIndicator>
     );
 };

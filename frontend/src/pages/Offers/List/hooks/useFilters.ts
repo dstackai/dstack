@@ -4,17 +4,18 @@ import { useSearchParams } from 'react-router-dom';
 import type { MultiselectProps, PropertyFilterProps } from 'components';
 
 import useAppSelector from 'hooks/useAppSelector';
-import { useLocalStorageState } from 'hooks/useLocalStorageState';
+import { useRememberedProject } from 'hooks/useRememberedProject';
 import {
     EMPTY_QUERY,
     getTokenAwareNamePatternFilterRequestParams,
+    openPropertyFilterValues,
     requestParamsToArray,
     requestParamsToTokens,
     tokensToRequestParams,
     tokensToSearchParams,
 } from 'libs/filters';
 import { useLazyGetProjectFleetsQuery } from 'services/fleet';
-import { useGetProjectsQuery, useLazyGetProjectQuery, useLazyGetProjectsQuery } from 'services/project';
+import { useLazyGetProjectsQuery } from 'services/project';
 
 import { selectUserName } from 'App/slice';
 
@@ -200,16 +201,12 @@ export const useFilters = ({
     loadGpus,
 }: UseFiltersArgs) => {
     const [searchParams, setSearchParams] = useSearchParams();
-    const [rememberedProject, setRememberedProject] = useLocalStorageState<string | null>('project-filter-project_name', null);
     const [dynamicFilteringOptions, setDynamicFilteringOptions] = useState<PropertyFilterProps.FilteringOption[]>([]);
     const [filteringStatusType, setFilteringStatusType] = useState<PropertyFilterProps.StatusType | undefined>();
     const [getProjects] = useLazyGetProjectsQuery();
-    const [getProject] = useLazyGetProjectQuery();
     const [getProjectFleets] = useLazyGetProjectFleetsQuery();
     const userName = useAppSelector(selectUserName);
-    const { data: projectsData } = useGetProjectsQuery({ username: userName ?? '', limit: 2 }, { skip: !userName });
     const propertyFilterRef = useRef<PropertyFilterProps.Ref>(null);
-    const projectNameIsChecked = useRef(false);
     const prevSelectedProjectName = useRef<string | undefined>();
 
     // Without search params, the page URL belongs to another page, e.g. the Launch wizard.
@@ -462,12 +459,6 @@ export const useFilters = ({
         return typeof projectName === 'string' ? projectName : undefined;
     }, [filteringRequestParams]);
 
-    useEffect(() => {
-        if (!permanentFilters.project_name && selectedProjectName && selectedProjectName !== rememberedProject) {
-            setRememberedProject(selectedProjectName);
-        }
-    }, [selectedProjectName]);
-
     const handleLoadItems: PropertyFilterProps['onLoadItems'] = async ({ detail: { filteringProperty, filteringText } }) => {
         setDynamicFilteringOptions([]);
 
@@ -522,74 +513,27 @@ export const useFilters = ({
         setFilteringStatusType(undefined);
     };
 
-    // Cloudscape only exposes focus. Entering "Property = " opens its list of values.
     const openFilterValues = (key: RequestParamsKeys) => {
         const property = filteringPropertiesForShowing.find((item) => item.key === key);
-        if (!property || !propertyFilterRef.current) return;
-        propertyFilterRef.current.focus();
 
-        const input = document.activeElement;
-        const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-
-        if (!(input instanceof HTMLInputElement) || !setInputValue) {
-            return;
+        if (property) {
+            openPropertyFilterValues(propertyFilterRef.current, property.propertyLabel);
         }
-
-        setInputValue.call(input, `${property.propertyLabel} = `);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
     };
 
-    useEffect(() => {
-        if (projectNameIsChecked.current || !projectsData) {
-            return;
-        }
-
-        if (selectedProjectName) {
-            projectNameIsChecked.current = true;
-            return;
-        }
-
-        let cancelled = false;
-        const restoreProject = async () => {
-            let projectName = projectsData.data.length === 1 ? projectsData.data[0].project_name : undefined;
-            if (rememberedProject) {
-                try {
-                    const project = await getProject({ name: rememberedProject }, false).unwrap();
-                    projectName = project.project_name;
-                } catch (error) {
-                    if (
-                        !cancelled &&
-                        error &&
-                        typeof error === 'object' &&
-                        'status' in error &&
-                        [403, 404].includes(Number(error.status))
-                    ) {
-                        setRememberedProject(null);
-                    }
-                }
-            }
-            if (cancelled) return;
-            projectNameIsChecked.current = true;
-
-            // Otherwise, with several projects, the user picks one.
-            if (!projectName) {
-                openFilterValues(filterKeys.PROJECT_NAME);
-                return;
-            }
-
+    useRememberedProject({
+        projectName: selectedProjectName,
+        isFixed: !!permanentFilters.project_name,
+        selectProject: (projectName) =>
             onChangePropertyFilterHandle({
                 tokens: [
                     ...propertyFilterQuery.tokens,
                     { operator: '=', propertyKey: filterKeys.PROJECT_NAME, value: projectName },
                 ],
                 operation: 'and',
-            });
-        };
-        void restoreProject();
-        return () => {
-            cancelled = true;
-        };
-    }, [projectsData, selectedProjectName, rememberedProject, propertyFilterQuery]);
+            }),
+        askForProject: () => openFilterValues(filterKeys.PROJECT_NAME),
+    });
 
     useEffect(() => {
         const prevProjectName = prevSelectedProjectName.current;

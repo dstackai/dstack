@@ -34,7 +34,17 @@ export const importApi = createApi({
             // A page must not decide "Not Found" on an answer cached by an earlier visit
             keepUnusedDataFor: 0,
         }),
+
+        // The policy of each model that the project imports, in the export that applies to the project
+        getProjectImportPolicies: builder.query<IExportedModelPolicyListItem[], { project_name: IProject['project_name'] }>({
+            query: ({ project_name }) => ({
+                url: API.PROJECTS.IMPORTS_POLICIES_LIST(project_name),
+                method: 'POST',
+            }),
+
+            transformResponse: (response: { policies: IExportedModelPolicyListItem[] }) => response.policies,
+        }),
     }),
 });
 
-export const { useGetProjectsImportsQuery } = importApi;
+export const { useGetProjectsImportsQuery, useGetProjectImportPoliciesQuery } = importApi;
