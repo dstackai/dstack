@@ -1,10 +1,10 @@
-import { groupBy as _groupBy, uniqBy as _uniqBy } from 'lodash';
+import { groupBy as _groupBy, sortBy as _sortBy, uniqBy as _uniqBy } from 'lodash';
 
 import { isValidUrl } from 'libs';
 
 import { finishedJobs } from 'pages/Runs/constants';
 
-import { IModelEndpoint, IModelExtended } from './List/types';
+import { IModelEndpoint, IModelExtended, TModelStatus } from './List/types';
 
 export const getModelGateway = (baseUrl?: IModelEndpoint['base_url']) => {
     if (!baseUrl) {
@@ -27,10 +27,10 @@ export const mergeModels = (models: IModelExtended[], projectsImports: TProjectI
     const importedModels = projectsImports.flatMap(({ project_name, imports }) =>
         imports.flatMap(({ export: { project_name: exportProjectName, exported_models } }) =>
             exported_models.map(
-                ({ name, base_url }): IModelExtended => ({
+                ({ name, ...endpoint }): IModelExtended => ({
                     name,
                     project_name: exportProjectName,
-                    endpoints: [{ project_name, base_url }],
+                    endpoints: [{ project_name, ...endpoint }],
                 }),
             ),
         ),
@@ -52,15 +52,55 @@ export const mergeModels = (models: IModelExtended[], projectsImports: TProjectI
     });
 };
 
-/**
- * An importer can't see the exporter's run. Its import list gives the model a URL while a service serves it.
- */
-export const getImportedModelStatus = (model: IModelExtended): 'running' | 'stopped' =>
-    model.endpoints.some(({ base_url }) => base_url) ? 'running' : 'stopped';
+const MODEL_STATUSES: TModelStatus[] = ['active', 'provisioning', 'not_available'];
 
 /**
- * A model answers requests while a service serves it: a project's own model until its run is finished,
- * an imported one while its import list gives it a URL. A model that isn't served keeps the URL of its last run.
+ * A project's own model is active once a replica has passed its probes, and not available once its run is finished
+ * or terminating. An imported model has its status from the import list, where an older server gives it a URL alone.
  */
-export const isModelServed = (model: IModelExtended): boolean =>
-    model.run ? !finishedJobs.includes(model.run.status) : getImportedModelStatus(model) === 'running';
+export const getModelStatus = (model: IModelExtended): TModelStatus => {
+    if (model.run) {
+        if (model.run.status === 'terminating' || finishedJobs.includes(model.run.status)) {
+            return 'not_available';
+        }
+
+        return model.run.ready ? 'active' : 'provisioning';
+    }
+
+    const endpoint = model.endpoints.find(({ base_url }) => base_url);
+
+    return endpoint ? (endpoint.status ?? 'active') : 'not_available';
+};
+
+/**
+ * The models of one project, one for a name: the model that answers under the name at the project's endpoint.
+ * That is an active model before one that is provisioning, and the project's own model before an imported one.
+ */
+export const getProjectModels = (models: IModelExtended[], projectsImports: TProjectImports[]): IModelExtended[] =>
+    _uniqBy(
+        _sortBy(
+            mergeModels(models, projectsImports),
+            (model) => MODEL_STATUSES.indexOf(getModelStatus(model)),
+            (model) => !model.run,
+        ),
+        'name',
+    );
+
+/**
+ * The region of the gateway that serves the model. An imported model has it from the import list.
+ * A project's own model is on the gateway whose domain its URL is on.
+ */
+export const getModelRegion = (model: IModelExtended, gateways: IGateway[] = []) => {
+    const { base_url, gateway_region } = model.endpoints[0] ?? {};
+
+    if (gateway_region || !base_url || !isValidUrl(base_url)) {
+        return gateway_region;
+    }
+
+    return gateways.find(
+        ({ wildcard_domain }) =>
+            wildcard_domain &&
+            new URL(base_url).hostname ===
+                `gateway.${wildcard_domain.replace(/^\*\./, '').replace(/\$\{\{\s*run\.project_name\s*\}\}/, model.project_name)}`.toLowerCase(),
+    )?.configuration.region;
+};

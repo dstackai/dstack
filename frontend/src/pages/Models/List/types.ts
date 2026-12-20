@@ -1,29 +1,25 @@
-export interface IModelEndpoint {
+export type TModelStatus = 'active' | 'provisioning' | 'not_available';
+
+// A project's model endpoint. An imported model has its status and its gateway's region from the import list
+export interface IModelEndpoint extends Omit<IImportExportedModel, 'name'> {
     project_name: IProject['project_name'];
-    base_url: string | null;
 }
 
 export interface IModelRun {
     id: string;
     run_name: string;
     status: TJobStatus;
-    termination_reason?: string | null;
-    status_message: string;
-    submitted_at: string;
-    user: string;
-    resources: string | null;
-    price: number | null;
-    repository: string | null;
-    backend: TBackendType | null;
+    // A replica is running and has passed its probes
+    ready: boolean;
 }
 
 export interface IModelExtended {
     name: string;
     // The project that runs the model
     project_name: IProject['project_name'];
-    // The model endpoints of the user's projects that have the model
+    // The model endpoint of the project that the model is listed in
     endpoints: IModelEndpoint[];
-    // An imported model has no run in the user's projects
+    // An imported model has no run in the project
     run?: IModelRun;
 }
 

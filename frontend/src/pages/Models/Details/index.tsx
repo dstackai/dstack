@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { product } from 'product';
 
 import {
@@ -10,10 +10,12 @@ import {
     Code,
     Container,
     ContentLayout,
+    CopyToClipboard,
     DetailsHeader,
+    Header,
+    KeyValuePairs,
     Loader,
-    Modal,
-    SelectCSD,
+    NavigateLink,
     SpaceBetween,
     Tabs,
     TokenVisibilityButton,
@@ -22,14 +24,19 @@ import {
 import { useAppSelector, useBreadcrumbs } from 'hooks';
 import { copyToClipboard, getServerError, riseRouterException, TOKEN_MASK } from 'libs';
 import { ROUTES } from 'routes';
+import { useGetProjectGatewaysQuery } from 'services/gateway';
+import { useGetProjectsImportPoliciesQuery } from 'services/import';
 
 import { selectAuthToken } from 'App/slice';
 
+import { formatPrice, formatQuotas, PRICES } from './Exports/helpers';
+import { ModelStatus } from '../components/ModelStatus';
+import { getModelRegion } from '../helpers';
+import { ModelChat } from './Chat';
 import { ModelExports } from './Exports';
 import { getCurlModelCode, getModelUrl, getPythonModelCode } from './helpers';
 import { useModel } from './hooks';
 import { ModelMetering } from './Metering';
-import { ModelDetails } from './ModelDetails';
 
 import styles from './styles.module.scss';
 
@@ -37,6 +44,7 @@ enum ModelTab {
     Details = 'details',
     Exports = 'exports',
     Metering = 'metering',
+    Chat = 'chat',
 }
 
 enum CodeTab {
@@ -47,22 +55,26 @@ enum CodeTab {
 export const ModelDetailsPage: React.FC = () => {
     const { t } = useTranslation();
     const token = useAppSelector(selectAuthToken);
-    const [viewCodeVisible, setViewCodeVisible] = useState<boolean>(false);
     const [codeTab, setCodeTab] = useState<CodeTab>(CodeTab.Python);
     const [isTokenVisible, setIsTokenVisible] = useState<boolean>(false);
-    const [codeProjectName, setCodeProjectName] = useState<IProject['project_name']>();
     const params = useParams();
+    // The project that the page is for: it deploys the model or imports it
     const paramProjectName = params.projectName ?? '';
     const paramModelName = params['*'] ?? '';
     const [searchParams] = useSearchParams();
-    const isMeteringTab = searchParams.get('tab') === ROUTES.MODELS.DETAILS.METERING.TAB;
-    // Exports exist only where the server enables them
-    const isExportsTab = product.hasExports && searchParams.get('tab') === ROUTES.MODELS.DETAILS.EXPORTS.TAB;
 
-    const { model, isLoading, error, isNotFound, hasMetering, projects, projectsImports } = useModel(
-        paramProjectName,
-        paramModelName,
+    const { model, isLoading, error, isNotFound, hasMetering } = useModel(paramProjectName, paramModelName);
+    const { currentData: gateways } = useGetProjectGatewaysQuery({ projectName: paramProjectName });
+
+    // The prices and quotas that the project gets for a model it imports
+    const hasExportPolicy = product.hasBilling && !!model && !model.run;
+
+    const { currentData: importPolicies } = useGetProjectsImportPoliciesQuery(
+        { project_names: [paramProjectName] },
+        { skip: !hasExportPolicy },
     );
+
+    const exportPolicy = importPolicies?.[0]?.policies.find(({ model_name }) => model_name === paramModelName)?.policy;
 
     useBreadcrumbs([
         {
@@ -89,24 +101,21 @@ export const ModelDetailsPage: React.FC = () => {
         }
     }, [isNotFound]);
 
-    const closeViewCode = () => {
-        setViewCodeVisible(false);
-        setIsTokenVisible(false);
-    };
-
     const displayedToken = isTokenVisible ? token : TOKEN_MASK;
-
-    // The user's projects through which the model can be accessed now. The code is for the chosen one, else for the first
-    const codeProjectOptions = (model?.endpoints ?? [])
-        .filter(({ base_url }) => base_url)
-        .map(({ project_name }) => ({ label: project_name, value: project_name }));
-
-    const codeProjectOption = codeProjectOptions.find(({ value }) => value === codeProjectName) ?? codeProjectOptions[0];
-    const codeParams = { model, projectName: codeProjectOption?.value };
+    const region = model && getModelRegion(model, gateways);
+    const modelUrl = getModelUrl(model);
+    const codeParams = { model };
 
     const pythonCode = getPythonModelCode({ ...codeParams, token: displayedToken });
 
     const curlCode = getCurlModelCode({ ...codeParams, token: displayedToken });
+
+    const copyProps = {
+        variant: 'inline',
+        copyButtonAriaLabel: t('common.copy'),
+        copySuccessText: t('common.copied'),
+        copyErrorText: t('common.copy_failed'),
+    } as const;
 
     const onCopyCode = () => {
         switch (codeTab) {
@@ -123,15 +132,22 @@ export const ModelDetailsPage: React.FC = () => {
             id: ModelTab.Details,
             href: ROUTES.MODELS.DETAILS.FORMAT(paramProjectName, paramModelName),
         },
-        product.hasExports && {
-            label: t('models.exports.title'),
-            id: ModelTab.Exports,
-            href: ROUTES.MODELS.DETAILS.EXPORTS.FORMAT(paramProjectName, paramModelName),
-        },
+        // Exports exist only where the server enables them, and are of a model that the project deploys
+        product.hasExports &&
+            !!model?.run && {
+                label: t('models.exports.title'),
+                id: ModelTab.Exports,
+                href: ROUTES.MODELS.DETAILS.EXPORTS.FORMAT(paramProjectName, paramModelName),
+            },
         hasMetering && {
             label: t('models.metering.title'),
             id: ModelTab.Metering,
             href: ROUTES.MODELS.DETAILS.METERING.FORMAT(paramProjectName, paramModelName),
+        },
+        {
+            label: t('models.chat'),
+            id: ModelTab.Chat,
+            href: ROUTES.MODELS.DETAILS.CHAT.FORMAT(paramProjectName, paramModelName),
         },
     ].filter(Boolean) as {
         label: string;
@@ -139,28 +155,13 @@ export const ModelDetailsPage: React.FC = () => {
         href: string;
     }[];
 
-    const activeTabId = isMeteringTab ? ModelTab.Metering : isExportsTab ? ModelTab.Exports : ModelTab.Details;
+    // A user who doesn't get a tab gets the Details tab at its address
+    const activeTabId = tabs.find(({ id }) => id === searchParams.get('tab'))?.id ?? ModelTab.Details;
     const modelKey = `${paramProjectName}/${paramModelName}`;
-
-    // A user who doesn't get the Metering tab doesn't get its page either
-    if (model && isMeteringTab && !hasMetering) {
-        return <Navigate to={ROUTES.MODELS.DETAILS.FORMAT(paramProjectName, paramModelName)} replace />;
-    }
 
     return (
         <div className={styles.page}>
-            <ContentLayout
-                header={
-                    <DetailsHeader
-                        title={paramModelName}
-                        actionButtons={
-                            <Button disabled={!getModelUrl(model)} onClick={() => setViewCodeVisible(true)}>
-                                {t('models.endpoint')}
-                            </Button>
-                        }
-                    />
-                }
-            >
+            <ContentLayout header={<DetailsHeader title={paramModelName} />}>
                 {isLoading && (
                     <Container>
                         <Loader />
@@ -173,71 +174,137 @@ export const ModelDetailsPage: React.FC = () => {
                     <>
                         <Tabs withNavigation tabs={tabs} activeTabId={activeTabId} />
 
-                        {/* Remount tabs on model change so the chat and the filters of one model don't show for another */}
-                        {activeTabId === ModelTab.Details && <ModelDetails key={modelKey} model={model} />}
-                        {activeTabId === ModelTab.Exports && (
-                            <ModelExports key={modelKey} model={model} projects={projects} projectsImports={projectsImports} />
+                        {activeTabId === ModelTab.Details && (
+                            <>
+                                <Container header={<Header variant="h2">{t('common.general')}</Header>}>
+                                    <KeyValuePairs
+                                        columns={4}
+                                        items={[
+                                            ...(region ? [{ label: t('models.region'), value: region }] : []),
+                                            ...(model.run
+                                                ? [
+                                                      {
+                                                          label: t('models.run'),
+                                                          value: (
+                                                              <NavigateLink
+                                                                  href={ROUTES.PROJECT.DETAILS.RUNS.DETAILS.FORMAT(
+                                                                      model.project_name,
+                                                                      model.run.id,
+                                                                  )}
+                                                              >
+                                                                  {model.run.run_name}
+                                                              </NavigateLink>
+                                                          ),
+                                                      },
+                                                  ]
+                                                : []),
+                                            { label: t('models.status'), value: <ModelStatus model={model} /> },
+                                        ]}
+                                    />
+                                </Container>
+
+                                {hasExportPolicy && (
+                                    <Container header={<Header variant="h2">{t('models.export_policy')}</Header>}>
+                                        <KeyValuePairs
+                                            columns={4}
+                                            items={[
+                                                ...PRICES.map((price) => ({
+                                                    label: t(`models.exports.${price}_price`),
+                                                    value: importPolicies
+                                                        ? formatPrice(exportPolicy?.prices?.[price] ?? 0)
+                                                        : '-',
+                                                })),
+                                                {
+                                                    label: t('models.exports.quotas'),
+                                                    value: (exportPolicy?.quotas && formatQuotas(exportPolicy.quotas)) || '-',
+                                                },
+                                            ]}
+                                        />
+                                    </Container>
+                                )}
+
+                                {modelUrl && (
+                                    <Container header={<Header variant="h2">{t('models.endpoint')}</Header>}>
+                                        <SpaceBetween size="l">
+                                            <KeyValuePairs
+                                                columns={3}
+                                                items={[
+                                                    {
+                                                        label: t('models.base_url'),
+                                                        value: <CopyToClipboard {...copyProps} textToCopy={modelUrl} />,
+                                                    },
+                                                    {
+                                                        label: t('models.model'),
+                                                        value: <CopyToClipboard {...copyProps} textToCopy={model.name} />,
+                                                    },
+                                                    {
+                                                        label: t('models.api_key'),
+                                                        value: (
+                                                            <>
+                                                                <CopyToClipboard
+                                                                    {...copyProps}
+                                                                    textToCopy={token ?? ''}
+                                                                    textToDisplay={TOKEN_MASK}
+                                                                />
+
+                                                                <Box
+                                                                    variant="small"
+                                                                    color="text-body-secondary"
+                                                                    display="block"
+                                                                >
+                                                                    {t('models.api_key_description')}
+                                                                </Box>
+                                                            </>
+                                                        ),
+                                                    },
+                                                ]}
+                                            />
+
+                                            <SpaceBetween size="xs">
+                                                <Box variant="awsui-key-label">{t('models.code')}</Box>
+
+                                                <div className={styles.viewCodeControls}>
+                                                    <div className={styles.copyButton}>
+                                                        <SpaceBetween direction="horizontal" size="xs">
+                                                            <TokenVisibilityButton
+                                                                visible={isTokenVisible}
+                                                                onChange={setIsTokenVisible}
+                                                            />
+                                                            <Button iconName="copy" onClick={onCopyCode}></Button>
+                                                        </SpaceBetween>
+                                                    </div>
+
+                                                    <Tabs
+                                                        onChange={({ detail }) => setCodeTab(detail.activeTabId as CodeTab)}
+                                                        activeTabId={codeTab}
+                                                        tabs={[
+                                                            {
+                                                                label: 'python',
+                                                                id: CodeTab.Python,
+                                                                content: <Code>{pythonCode}</Code>,
+                                                            },
+                                                            {
+                                                                label: 'curl',
+                                                                id: CodeTab.Curl,
+                                                                content: <Code>{curlCode}</Code>,
+                                                            },
+                                                        ]}
+                                                    />
+                                                </div>
+                                            </SpaceBetween>
+                                        </SpaceBetween>
+                                    </Container>
+                                )}
+                            </>
                         )}
+
+                        {/* Remount tabs on model change so the chat and the filters of one model don't show for another */}
+                        {activeTabId === ModelTab.Exports && <ModelExports key={modelKey} model={model} />}
                         {activeTabId === ModelTab.Metering && <ModelMetering key={modelKey} model={model} />}
+                        {activeTabId === ModelTab.Chat && <ModelChat key={modelKey} model={model} />}
                     </>
                 )}
             </ContentLayout>
-
-            <Modal
-                visible={viewCodeVisible}
-                header={t('models.endpoint')}
-                size="large"
-                footer={
-                    <Box float="right">
-                        <Button variant="normal" onClick={closeViewCode}>
-                            {t('common.close')}
-                        </Button>
-                    </Box>
-                }
-                onDismiss={closeViewCode}
-            >
-                <SpaceBetween size="m" direction="vertical">
-                    <Box>{t('models.details.view_code_description')}</Box>
-
-                    <div className={styles.viewCodeControls}>
-                        <div className={styles.copyButton}>
-                            <SpaceBetween direction="horizontal" size="xs">
-                                <TokenVisibilityButton visible={isTokenVisible} onChange={setIsTokenVisible} />
-                                <Button iconName="copy" onClick={onCopyCode}></Button>
-                            </SpaceBetween>
-                        </div>
-
-                        <Tabs
-                            onChange={({ detail }) => setCodeTab(detail.activeTabId as CodeTab)}
-                            activeTabId={codeTab}
-                            actions={
-                                codeProjectOptions.length > 1 && (
-                                    <div className={styles.codeProject}>
-                                        <SelectCSD
-                                            inlineLabelText={t('models.project')}
-                                            selectedOption={codeProjectOption}
-                                            options={codeProjectOptions}
-                                            onChange={({ detail }) => setCodeProjectName(detail.selectedOption.value)}
-                                        />
-                                    </div>
-                                )
-                            }
-                            tabs={[
-                                {
-                                    label: 'python',
-                                    id: CodeTab.Python,
-                                    content: <Code>{pythonCode}</Code>,
-                                },
-                                {
-                                    label: 'curl',
-                                    id: CodeTab.Curl,
-                                    content: <Code>{curlCode}</Code>,
-                                },
-                            ]}
-                        />
-                    </div>
-                </SpaceBetween>
-            </Modal>
         </div>
     );
 };

@@ -29,7 +29,8 @@
         top: 80px;
     }
 
-    .codeProject {
-        min-width: 240px;
+    // The page hides the content of its own tabs, which have none
+    & [class^="awsui_tabs-content"] {
+        display: block;
     }
 }

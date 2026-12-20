@@ -13,7 +13,7 @@ from sqlalchemy.orm import aliased, joinedload, load_only, raiseload
 
 from dstack._internal.core.errors import ServerClientError
 from dstack._internal.core.models.common import EntityReference, validate_json_extra_ignore
-from dstack._internal.core.models.runs import RunStatus, ServiceSpec
+from dstack._internal.core.models.runs import JobStatus, RunStatus, ServiceSpec
 from dstack._internal.core.models.services import AnyModel
 from dstack._internal.server.models import (
     BackendModel,
@@ -21,6 +21,7 @@ from dstack._internal.server.models import (
     ExportModel,
     GatewayModel,
     ImportModel,
+    JobModel,
     ProjectModel,
     RunModel,
 )
@@ -293,6 +294,25 @@ async def get_services_serving_importer_projects(
         for run_model, model in services
         if can_serve_importer_projects(model, run_model.gateway)
     }
+
+
+async def get_ready_service_ids(
+    session: AsyncSession, run_ids: Iterable[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Returns the IDs of the services that have a replica ready for requests."""
+    run_ids = list(run_ids)
+    if not run_ids:
+        return set()
+    res = await session.execute(
+        select(JobModel.run_id)
+        .where(
+            JobModel.run_id.in_(run_ids),
+            JobModel.status == JobStatus.RUNNING,
+            JobModel.ready == True,
+        )
+        .distinct()
+    )
+    return set(res.scalars().all())
 
 
 def can_serve_importer_projects(model: AnyModel, gateway_model: Optional[GatewayModel]) -> bool:

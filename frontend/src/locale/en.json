@@ -26,11 +26,11 @@
         "send": "Send",
         "profile": "Profile",
         "copied": "Copied",
+        "copy_failed": "Failed to copy",
         "copy": "Copy",
         "info": "Info",
         "stop": "Stop",
         "abort": "Abort",
-        "close": "Close",
         "dismiss": "Dismiss",
         "clear": "Clear",
         "clearFilter": "Clear filter",
@@ -616,21 +616,33 @@
     },
 
     "models": {
-        "model_name": "Name",
         "status": "Status",
+        "statuses": {
+            "active": "Active",
+            "provisioning": "Provisioning",
+            "not_available": "Not available"
+        },
         "project": "Project",
-        "gateway": "Gateway",
+        "region": "Region",
         "run": "Run",
-        "resources": "Resources",
-        "price": "Price",
-        "submitted_at": "Submitted",
-        "user": "User",
-        "repository": "Repository",
-        "backend": "Backend",
+        "prices": {
+            "input": "Input",
+            "cached_input": "Cached input",
+            "output": "Output"
+        },
+        "export_policy": "Export policy",
         "endpoint": "Endpoint",
+        "base_url": "Base URL",
+        "model": "Model",
+        "api_key": "API key",
+        "api_key_description": "Your token. Each project member can use their own.",
+        "code": "Code",
+        "chat": "Chat",
         "active_only": "Active models",
         "empty_message_title": "No models",
         "empty_message_text": "No models to display.",
+        "empty_message_title_select_project": "Select a project",
+        "empty_message_text_select_project": "Use the filter above to select a project",
         "nomatch_message_title": "No matches",
         "nomatch_message_text": "We can't find a match.",
         "nomatch_message_button_label": "Clear filter",
@@ -641,8 +653,7 @@
             "chat_empty_title": "No messages yet",
             "chat_empty_message": "Please start a chat",
             "thinking": "Thinking",
-            "reply_cut": "The reply was cut at the limit of {{limit}} tokens.",
-            "view_code_description": "You can use the following code to start integrating your current prompt and settings into your application."
+            "reply_cut": "The reply was cut at the limit of {{limit}} tokens."
         },
 
         "exports": {
@@ -658,7 +669,7 @@
         },
 
         "metering": {
-            "title": "Metering",
+            "title": "Usage",
             "tokens": "Tokens",
             "day": "Day",
             "month": "Month",

@@ -89,6 +89,7 @@ type TMeteringRequest = {
 
 /**
  * The table's rows: the model's tokens by day or month and by project. A filter by user narrows them to that user's requests.
+ * The page of an imported model has the tokens of its project alone.
  */
 export const getMeteringRequestParams = ({
     model,
@@ -102,6 +103,7 @@ export const getMeteringRequestParams = ({
     model_project_name: model.project_name,
     model_name: model.name,
     ...filters,
+    ...(model.run ? {} : { project_name: model.endpoints[0]?.project_name }),
 });
 
 /**

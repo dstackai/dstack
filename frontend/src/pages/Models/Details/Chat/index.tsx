@@ -11,25 +11,21 @@ import {
     Button,
     ChatBubble,
     Code,
-    ColumnLayout,
     Container,
     ExpandableSection,
     FormTextarea,
     Header,
     ListEmptyMessage,
-    NavigateLink,
     SpaceBetween,
     StatusIndicator,
     UserAvatar,
 } from 'components';
 
 import { useAppSelector, useLocalStorageState, useNotifications } from 'hooks';
-import { ROUTES } from 'routes';
 
 import { selectAuthToken, selectUserName } from 'App/slice';
 
-import { ModelStatus } from '../../components/ModelStatus';
-import { isModelServed } from '../../helpers';
+import { getModelStatus } from '../../helpers';
 import { addChunkToMessage, getModelUrl, MAX_TOKENS } from '../helpers';
 
 import { IModelExtended } from '../../List/types';
@@ -73,7 +69,7 @@ const Thinking: React.FC<{ text: string; hasAnswer: boolean }> = ({ text, hasAns
     );
 };
 
-export const ModelDetails: React.FC<{ model: IModelExtended }> = ({ model }) => {
+export const ModelChat: React.FC<{ model: IModelExtended }> = ({ model }) => {
     const { t } = useTranslation();
     const token = useAppSelector(selectAuthToken);
     const userName = useAppSelector(selectUserName);
@@ -107,8 +103,8 @@ export const ModelDetails: React.FC<{ model: IModelExtended }> = ({ model }) => 
     const isAwaited = (message: Message, index: number) =>
         loading && index === messages.length - 1 && !message.content && !message.thinking;
 
-    // The chat needs a model that a service serves. A stopped model keeps its URL for the Endpoint dialog only
-    const modelUrl = isModelServed(model) ? getModelUrl(model) : '';
+    // The chat needs a model that a service serves. A stopped model keeps its URL for the Endpoint section only
+    const modelUrl = getModelStatus(model) !== 'not_available' ? getModelUrl(model) : '';
 
     const scrollChatToBottom = () => {
         if (!chatList.current) return;
@@ -270,57 +266,21 @@ export const ModelDetails: React.FC<{ model: IModelExtended }> = ({ model }) => 
     };
 
     return (
-        <div className={css.modelDetailsLayout}>
-            <div className={css.general}>
-                <Container header={<Header variant="h2">{t('common.general')}</Header>}>
-                    <ColumnLayout columns={4} variant="text-grid">
-                        <div>
-                            <Box variant="awsui-key-label">{t('models.model_name')}</Box>
-                            <div>{model.name}</div>
-                        </div>
-
-                        <div>
-                            <Box variant="awsui-key-label">{t('models.project')}</Box>
-
-                            <div>
-                                <NavigateLink href={ROUTES.PROJECT.DETAILS.FORMAT(model.project_name)}>
-                                    {model.project_name}
-                                </NavigateLink>
-                            </div>
-                        </div>
-
-                        {model.run && (
-                            <div>
-                                <Box variant="awsui-key-label">{t('models.run')}</Box>
-
-                                <div>
-                                    <NavigateLink
-                                        href={ROUTES.PROJECT.DETAILS.RUNS.DETAILS.FORMAT(model.project_name, model.run.id)}
-                                    >
-                                        {model.run.run_name}
-                                    </NavigateLink>
-                                </div>
-                            </div>
-                        )}
-
-                        <div>
-                            <Box variant="awsui-key-label">{t('models.status')}</Box>
-
-                            <div>
-                                <ModelStatus model={model} />
-                            </div>
-                        </div>
-                    </ColumnLayout>
-                </Container>
-            </div>
-
+        <Container
+            header={
+                <Header
+                    variant="h2"
+                    actions={
+                        <Button disabled={loading || !messages.length} onClick={clearChat}>
+                            {t('common.clear')}
+                        </Button>
+                    }
+                >
+                    {t('models.chat')}
+                </Header>
+            }
+        >
             <form className={css.modelForm} onSubmit={handleSubmit(onSubmit)}>
-                <div className={css.buttons}>
-                    <Button formAction="none" disabled={loading || !messages.length} onClick={clearChat}>
-                        {t('common.clear')}
-                    </Button>
-                </div>
-
                 <div className={css.chat} ref={chatList}>
                     {!messages.length && (
                         <ListEmptyMessage
@@ -377,6 +337,6 @@ export const ModelDetails: React.FC<{ model: IModelExtended }> = ({ model }) => 
                     </div>
                 </div>
             </form>
-        </div>
+        </Container>
     );
 };

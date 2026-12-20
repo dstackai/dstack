@@ -9,7 +9,7 @@ import { useCollection } from 'hooks';
 import { getServerError } from 'libs';
 import { ROUTES } from 'routes';
 
-import { formatPrice, formatQuotas, TModelExport, TModelExportProject } from './helpers';
+import { formatPrice, formatQuotas, PRICES, TModelExport, TModelExportProject } from './helpers';
 import { useModelExports } from './hooks';
 
 import { IModelExtended } from '../../List/types';
@@ -19,19 +19,9 @@ type TItem = TModelExport | TModelExportProject;
 
 const isExport = (item: TItem): item is TModelExport => 'projects' in item;
 
-// The prices of a model's policy in an export, each in a column
-const PRICES = ['input', 'cached_input', 'output'] as const;
-
-type Props = {
-    model: IModelExtended;
-    // The user's projects and their import lists
-    projects: IProject[];
-    projectsImports: TProjectImports[];
-};
-
-export const ModelExports: React.FC<Props> = ({ model, projects, projectsImports }) => {
+export const ModelExports: React.FC<{ model: IModelExtended }> = ({ model }) => {
     const { t } = useTranslation();
-    const { modelExports, isLoading, error } = useModelExports(model, projects, projectsImports);
+    const { modelExports, isLoading, error } = useModelExports(model);
 
     const [collapsedExports, setCollapsedExports] = useState<TModelExport['export_name'][]>([]);
 

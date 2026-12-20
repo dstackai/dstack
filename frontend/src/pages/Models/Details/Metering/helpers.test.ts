@@ -8,10 +8,14 @@ import {
     getUserOptionsRequestParams,
 } from './helpers';
 
-const model = {
+import { IModelExtended } from '../../List/types';
+
+// exporter-proj deploys the model
+const model: IModelExtended = {
     name: 'Qwen/Qwen3.8-Flash-Next',
     project_name: 'exporter-proj',
-    endpoints: [],
+    endpoints: [{ project_name: 'exporter-proj', base_url: null }],
+    run: { id: 'run-id', run_name: 'qwen', status: 'running', ready: true },
 };
 
 const now = new Date('2026-11-18T23:30:00Z');

@@ -1,4 +1,4 @@
-import { getImportedModelStatus, isModelServed, mergeModels } from './helpers';
+import { getModelStatus, getProjectModels, mergeModels } from './helpers';
 
 import { IModelExtended } from './List/types';
 
@@ -14,13 +14,7 @@ const makeModel = (projectName: string): IModelExtended => ({
         id: `${projectName}-run-id`,
         run_name: 'qwen-service',
         status: 'running',
-        status_message: 'Running',
-        submitted_at: '2026-12-03T09:02:00+00:00',
-        user: 'alice',
-        resources: null,
-        price: null,
-        repository: null,
-        backend: null,
+        ready: true,
     },
 });
 
@@ -83,28 +77,27 @@ describe('Models helpers', () => {
         expect(mergeModels([later, earlier], [])).toEqual([later]);
     });
 
-    test("a project's own model is served until its run is finished, and keeps its URL afterwards", () => {
-        const running = makeModel('exporter-proj');
-        const stopped: IModelExtended = { ...running, run: running.run && { ...running.run, status: 'terminated' } };
+    test('a model is active once it answers: its own run has passed its probes, or its import list says so', () => {
+        const own = makeModel('exporter-proj');
+        const withRun = (run: Partial<IModelExtended['run']>) => ({ ...own, run: own.run && { ...own.run, ...run } });
+        const [imported] = mergeModels([], [makeProjectImports('importer-proj')]);
+        const withEndpoint = (endpoint: object) => ({ ...imported, endpoints: [{ ...imported.endpoints[0], ...endpoint }] });
 
-        expect(isModelServed(running)).toBe(true);
-        expect(isModelServed(stopped)).toBe(false);
-        expect(stopped.endpoints[0].base_url).toBe(getUrl('exporter-proj'));
+        expect(getModelStatus(own)).toBe('active');
+        expect(getModelStatus(withRun({ ready: false }))).toBe('provisioning');
+        expect(getModelStatus(withRun({ status: 'terminated', ready: false }))).toBe('not_available');
+        // An older server gives an imported model a URL alone
+        expect(getModelStatus(imported)).toBe('active');
+        expect(getModelStatus(withEndpoint({ status: 'provisioning' }))).toBe('provisioning');
+        expect(getModelStatus(withEndpoint({ base_url: null }))).toBe('not_available');
     });
 
-    test('an imported model is served while its import list gives it a URL', () => {
-        const [running] = mergeModels([], [makeProjectImports('importer-proj')]);
-        const [stopped] = mergeModels([], [makeProjectImports('importer-proj', null)]);
+    test('a project has one model for a name: its own while it is served, else the one it imports', () => {
+        const own = makeModel('importer-proj');
+        const stopped: IModelExtended = { ...own, run: own.run && { ...own.run, status: 'terminated', ready: false } };
+        const imports = [makeProjectImports('importer-proj')];
 
-        expect(isModelServed(running)).toBe(true);
-        expect(isModelServed(stopped)).toBe(false);
-    });
-
-    test('an imported model is running with a URL and stopped without one', () => {
-        const [running] = mergeModels([], [makeProjectImports('importer-proj')]);
-        const [stopped] = mergeModels([], [makeProjectImports('importer-proj', null)]);
-
-        expect(getImportedModelStatus(running)).toBe('running');
-        expect(getImportedModelStatus(stopped)).toBe('stopped');
+        expect(getProjectModels([own], imports).map(({ project_name }) => project_name)).toEqual(['importer-proj']);
+        expect(getProjectModels([stopped], imports).map(({ project_name }) => project_name)).toEqual(['exporter-proj']);
     });
 });
