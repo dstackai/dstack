@@ -723,7 +723,9 @@ def _build_active_job_update_rows(
         update_row = _ActiveRunJobUpdateRow(**job_id_to_update_map.get(job_id, {}), id=job_id)
         if job_id in unlock_job_ids:
             set_unlock_update_map_fields(update_row)
-        set_processed_update_map_fields(update_row)
+        if job_id in job_id_to_update_map:
+            # A job that is only unlocked stays due for its own pipeline.
+            set_processed_update_map_fields(update_row)
         job_update_rows.append(update_row)
     return job_update_rows
 

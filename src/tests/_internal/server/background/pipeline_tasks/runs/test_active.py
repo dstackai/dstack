@@ -139,6 +139,35 @@ class TestRunActiveWorker:
         assert run.status == RunStatus.RUNNING
         assert run.lock_token is None
 
+    async def test_does_not_postpone_running_job_processing(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            status=RunStatus.RUNNING,
+        )
+        last_processed_at = get_current_datetime() - timedelta(minutes=1)
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            last_processed_at=last_processed_at,
+        )
+        lock_run(run)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(job)
+        assert job.last_processed_at == last_processed_at
+        assert job.lock_token is None
+
     async def test_terminates_run_when_all_jobs_done(
         self, test_db, session: AsyncSession, worker: RunWorker
     ) -> None:
