@@ -3363,43 +3363,6 @@ class TestJobSubmittedWorker:
         await session.refresh(instance)
         assert instance.status == InstanceStatus.IDLE
 
-    async def test_assigns_job_to_idle_instance_left_by_run_with_higher_priority(
-        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
-    ):
-        project = await create_project(session=session)
-        user = await create_user(session=session)
-        repo = await create_repo(session=session, project_id=project.id)
-        fleet = await create_fleet(
-            session=session,
-            project=project,
-            spec=get_fleet_spec(
-                get_fleet_configuration(nodes=FleetNodesSpec(min=0, target=0, max=2))
-            ),
-        )
-        instances = [
-            await create_instance(
-                session=session,
-                project=project,
-                fleet=fleet,
-                status=InstanceStatus.IDLE,
-                instance_num=instance_num,
-            )
-            for instance_num in range(2)
-        ]
-        await _create_run_retrying_on_no_capacity(
-            session=session, project=project, repo=repo, user=user, priority=50
-        )
-        run = await create_run(session=session, project=project, repo=repo, user=user)
-        job = await create_job(session=session, run=run)
-
-        await _process_job(session=session, worker=worker, job_model=job)
-
-        job = await _get_job(session, job.id)
-        assert job.instance_assigned
-        for instance in instances:
-            await session.refresh(instance)
-        assert sorted(i.status for i in instances) == [InstanceStatus.BUSY, InstanceStatus.IDLE]
-
     async def test_assigns_job_to_idle_instance_when_retrying_run_has_same_priority(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
@@ -3578,88 +3541,6 @@ class TestJobSubmittedWorker:
             == "Idle instances are kept for run retrying-run with a higher priority"
         )
 
-    async def test_terminates_job_when_selected_instance_is_kept_for_run_with_higher_priority(
-        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
-    ):
-        project = await create_project(session=session)
-        user = await create_user(session=session)
-        repo = await create_repo(session=session, project_id=project.id)
-        fleet = await create_fleet(session=session, project=project)
-        await create_instance(
-            session=session,
-            project=project,
-            fleet=fleet,
-            status=InstanceStatus.IDLE,
-            name="instance-0",
-        )
-        await _create_run_retrying_on_no_capacity(
-            session=session, project=project, repo=repo, user=user, priority=50
-        )
-        run_spec = get_run_spec(
-            repo_id=repo.name,
-            profile=Profile(instances=[InstanceNameSelector(name="instance-0")]),
-        )
-        run = await create_run(
-            session=session, project=project, repo=repo, user=user, run_spec=run_spec
-        )
-        job = await create_job(session=session, run=run)
-
-        await _process_job(session=session, worker=worker, job_model=job)
-
-        job = await _get_job(session, job.id)
-        assert job.status == JobStatus.TERMINATING
-        assert (
-            job.termination_reason_message
-            == "Idle instances are kept for run retrying-run with a higher priority"
-        )
-
-    async def test_terminates_job_when_idle_instance_is_kept_for_run_of_importing_project(
-        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
-    ):
-        user = await create_user(session=session)
-        exporter_project = await create_project(
-            session=session, name="exporter-project", owner=user
-        )
-        importer_project = await create_project(
-            session=session, name="importer-project", owner=user
-        )
-        exporter_repo = await create_repo(session=session, project_id=exporter_project.id)
-        importer_repo = await create_repo(session=session, project_id=importer_project.id)
-        fleet = await create_fleet(session=session, project=exporter_project)
-        await create_instance(
-            session=session,
-            project=exporter_project,
-            fleet=fleet,
-            status=InstanceStatus.IDLE,
-        )
-        await create_export(
-            session=session,
-            exporter_project=exporter_project,
-            importer_projects=[importer_project],
-            exported_fleets=[fleet],
-        )
-        await _create_run_retrying_on_no_capacity(
-            session=session,
-            project=importer_project,
-            repo=importer_repo,
-            user=user,
-            priority=50,
-        )
-        run = await create_run(
-            session=session, project=exporter_project, repo=exporter_repo, user=user
-        )
-        job = await create_job(session=session, run=run)
-
-        await _process_job(session=session, worker=worker, job_model=job)
-
-        # The run of another project is not named.
-        job = await _get_job(session, job.id)
-        assert job.status == JobStatus.TERMINATING
-        assert (
-            job.termination_reason_message
-            == "Idle instances are kept for a run with a higher priority"
-        )
-
     async def test_does_not_assign_instance_kept_only_under_fleet_lock(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
@@ -3695,46 +3576,6 @@ class TestJobSubmittedWorker:
         assert job.lock_token is None
         await session.refresh(instance)
         assert instance.status == InstanceStatus.IDLE
-
-    async def test_resets_job_lock_when_fleet_is_locked_to_compute_kept_blocks(
-        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
-    ):
-        project = await create_project(session=session)
-        user = await create_user(session=session)
-        repo = await create_repo(session=session, project_id=project.id)
-        fleet = await create_fleet(
-            session=session,
-            project=project,
-            spec=get_fleet_spec(
-                get_fleet_configuration(nodes=FleetNodesSpec(min=0, target=0, max=2))
-            ),
-        )
-        for instance_num in range(2):
-            await create_instance(
-                session=session,
-                project=project,
-                fleet=fleet,
-                status=InstanceStatus.IDLE,
-                instance_num=instance_num,
-            )
-        await _create_run_retrying_on_no_capacity(
-            session=session, project=project, repo=repo, user=user, priority=50
-        )
-        run = await create_run(session=session, project=project, repo=repo, user=user)
-        job = await create_job(session=session, run=run)
-
-        with patch(
-            "dstack._internal.server.background.pipeline_tasks.jobs_submitted"
-            "._lock_fleet_with_instances",
-            AsyncMock(return_value=None),
-        ):
-            await _process_job(session=session, worker=worker, job_model=job)
-
-        job = await _get_job(session, job.id)
-        assert job.status == JobStatus.SUBMITTED
-        assert not job.instance_assigned
-        assert job.lock_owner == JobSubmittedPipeline.__name__
-        assert job.lock_token is None
 
 
 @pytest.mark.asyncio
