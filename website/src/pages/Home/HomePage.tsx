@@ -5,7 +5,6 @@ import { useLayoutContext } from '../../App';
 import { heroButtonStyle } from '../../cloudscape-theme';
 import { HeroSquircle } from '../../components/HeroSquircle';
 import { highlightTerms } from '../../components/highlightTerms';
-import { ArrowIcon } from '../../components/ViewDocsButton';
 import { DOCS_URL } from '../../routes';
 import { ExploreSection } from './ExploreSection';
 import { GetStartedSection } from './GetStartedSection';
@@ -58,10 +57,7 @@ export function HomePage() {
               }}
               style={heroButtonStyle}
             >
-              <span className="cta-with-arrow__label">
-                Get started
-                <ArrowIcon />
-              </span>
+              Get started
             </Button>
             <Button fullWidth href={DOCS_URL} style={heroButtonStyle}>
               View docs
