@@ -69,6 +69,7 @@ export const GatewaysTable: React.FC<IProps> = ({ gateways, projectName, addItem
                             {/* Disallow adding/editing gateways while custom backends are not supported */}
                             {deleteItem && (
                                 <ButtonWithConfirmation
+                                    variant="danger-normal"
                                     disabled={isDisabledDeleteSelected}
                                     formAction="none"
                                     onClick={deleteSelectedGateways}

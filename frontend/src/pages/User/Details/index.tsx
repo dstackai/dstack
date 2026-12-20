@@ -97,6 +97,7 @@ export const UserDetails: React.FC = () => {
             </ContentLayout>
 
             <ConfirmationDialog
+                danger
                 visible={showDeleteConfirm}
                 content={<Box variant="span">{t('confirm_dialog.message')}</Box>}
                 onDiscard={toggleDeleteConfirm}

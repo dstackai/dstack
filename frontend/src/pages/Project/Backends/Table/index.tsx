@@ -96,6 +96,7 @@ export const BackendsTable: React.FC<IProps> = ({
                         <SpaceBetween size="xs" direction="horizontal">
                             {deleteBackends && (
                                 <ButtonWithConfirmation
+                                    variant="danger-normal"
                                     disabled={isDisabledDeleteSelected}
                                     formAction="none"
                                     onClick={deleteSelectedBackends}

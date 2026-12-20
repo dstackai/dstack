@@ -131,7 +131,13 @@ export const ProjectMembers: React.FC<IProps> = ({ members, loading, onChange, r
         // Add management actions only if not readonly
         if (!readonly) {
             actions.push(
-                <Button key="delete" formAction="none" onClick={deleteSelectedMembers} disabled={!selectedItems.length}>
+                <Button
+                    key="delete"
+                    variant="danger-normal"
+                    formAction="none"
+                    onClick={deleteSelectedMembers}
+                    disabled={!selectedItems.length}
+                >
                     {t('common.delete')}
                 </Button>,
             );

@@ -77,7 +77,7 @@ export const InstanceDetailsPage: React.FC = () => {
                     <DetailsHeader
                         title={data?.name}
                         actionButtons={
-                            <Button onClick={deleteClickHandle} disabled={isDisabledDeleteButton}>
+                            <Button variant="danger-normal" onClick={deleteClickHandle} disabled={isDisabledDeleteButton}>
                                 {t('common.delete')}
                             </Button>
                         }

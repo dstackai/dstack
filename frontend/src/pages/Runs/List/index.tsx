@@ -166,11 +166,21 @@ export const RunList: React.FC = () => {
                                     {t('runs.launch_button')}
                                 </Button>
 
-                                <Button formAction="none" onClick={abortClickHandle} disabled={isDisabledAbortButton}>
+                                <Button
+                                    variant="danger-normal"
+                                    formAction="none"
+                                    onClick={abortClickHandle}
+                                    disabled={isDisabledAbortButton}
+                                >
                                     {t('common.abort')}
                                 </Button>
 
-                                <Button formAction="none" onClick={stopClickHandle} disabled={isDisabledStopButton}>
+                                <Button
+                                    variant="danger-normal"
+                                    formAction="none"
+                                    onClick={stopClickHandle}
+                                    disabled={isDisabledStopButton}
+                                >
                                     {t('common.stop')}
                                 </Button>
 
