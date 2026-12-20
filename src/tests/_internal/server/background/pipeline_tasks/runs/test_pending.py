@@ -178,7 +178,8 @@ class TestRunPendingWorker:
         instance = await create_instance(
             session=session, project=project, fleet=fleet, status=InstanceStatus.IDLE
         )
-        instance.last_job_processed_at = get_current_datetime()
+        # The instance is released while the run's last attempt is being processed.
+        instance.last_job_processed_at = get_current_datetime() - timedelta(seconds=5)
         run = await create_run(
             session=session,
             project=project,
@@ -192,7 +193,8 @@ class TestRunPendingWorker:
             run=run,
             status=JobStatus.FAILED,
             termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
-            last_processed_at=get_current_datetime() - timedelta(seconds=10),
+            submitted_at=get_current_datetime() - timedelta(seconds=10),
+            last_processed_at=get_current_datetime(),
         )
         lock_run(run)
         await session.commit()

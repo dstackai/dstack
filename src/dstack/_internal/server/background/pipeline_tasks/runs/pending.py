@@ -201,10 +201,11 @@ async def _can_get_released_instances(run_model: RunModel) -> bool:
     """
     if not run_model.jobs:
         return False
-    last_processed_at = max(job.last_processed_at for job in run_model.jobs)
+    # An instance released while the last attempt was being processed counts too.
+    last_submitted_at = max(job.submitted_at for job in run_model.jobs)
     async with get_session_ctx() as session:
         return await can_retrying_run_get_released_instances(
             session=session,
             run_model=run_model,
-            released_after=last_processed_at,
+            released_after=last_submitted_at,
         )
