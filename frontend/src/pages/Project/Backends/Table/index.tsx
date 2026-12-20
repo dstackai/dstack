@@ -5,7 +5,7 @@ import { product } from 'product';
 import { ButtonWithConfirmation, Header, InfoLink, ListEmptyMessage, SpaceBetween, Table } from 'components';
 
 import { useCollection, useHelpPanel } from 'hooks';
-import { useGetBackendTypesQuery } from 'services/backend';
+import { useGetBackendBaseTypesQuery, useGetBackendTypesQuery } from 'services/backend';
 
 import { BACKENDS_HELP_SELF_HOSTED, BACKENDS_HELP_SKY } from './constants';
 import { useColumnsDefinitions } from './hooks';
@@ -24,6 +24,9 @@ export const BackendsTable: React.FC<IProps> = ({
     const [openHelpPanel] = useHelpPanel();
     const [isNotConfiguredExpanded, setIsNotConfiguredExpanded] = useState<boolean>();
     const { data: types } = useGetBackendTypesQuery(undefined, { skip: !onClickAddBackend });
+    const { data: marketplaceTypes } = useGetBackendBaseTypesQuery(undefined, {
+        skip: !onClickAddBackend || !product.hasBilling,
+    });
 
     const tableItems = useMemo<IBackendsTableItem[]>(() => {
         const configured = (backends ?? []).map((backend) => ({ name: backend.name, backend }));
@@ -57,6 +60,7 @@ export const BackendsTable: React.FC<IProps> = ({
     };
 
     const { columns } = useColumnsDefinitions({
+        marketplaceTypes,
         onAddClick: onClickAddBackend,
         ...(editBackend ? { onEditClick: (backend) => editBackend(backend) } : {}),
     });

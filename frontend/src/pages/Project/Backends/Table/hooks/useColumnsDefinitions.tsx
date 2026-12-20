@@ -11,12 +11,14 @@ import styles from '../styles.module.scss';
 
 type hookArgs = {
     loading?: boolean;
+    /** The backend types that the marketplace offers. */
+    marketplaceTypes?: string[];
     onAddClick?: (type: string) => void;
     onDeleteClick?: (backend: IProjectBackend) => void;
     onEditClick?: (backend: IProjectBackend) => void;
 };
 
-export const useColumnsDefinitions = ({ loading, onAddClick, onDeleteClick, onEditClick }: hookArgs) => {
+export const useColumnsDefinitions = ({ loading, marketplaceTypes, onAddClick, onDeleteClick, onEditClick }: hookArgs) => {
     const { t } = useTranslation();
 
     const columns = useMemo(() => {
@@ -45,9 +47,23 @@ export const useColumnsDefinitions = ({ loading, onAddClick, onDeleteClick, onEd
                       {
                           id: 'billing',
                           header: t('billing.title'),
-                          cell: ({ backend }: IBackendsTableItem) =>
-                              backend &&
-                              t(backend.creds_type === 'dstack' ? 'backend.table.marketplace' : 'backend.table.byoc'),
+                          cell: ({ name, backend, children }: IBackendsTableItem) => {
+                              if (children) return null;
+
+                              if (backend) {
+                                  return t(
+                                      backend.creds_type === 'dstack' ? 'backend.table.marketplace' : 'backend.table.byoc',
+                                  );
+                              }
+
+                              // A not configured type shows the billing options it can be added with.
+                              return (
+                                  <Box color="text-status-inactive">
+                                      {marketplaceTypes?.includes(name) && `${t('backend.table.marketplace')}, `}
+                                      {t('backend.table.byoc')}
+                                  </Box>
+                              );
+                          },
                       },
                   ]
                 : []),
@@ -97,7 +113,7 @@ export const useColumnsDefinitions = ({ loading, onAddClick, onDeleteClick, onEd
                     ),
             },
         ];
-    }, [loading, onAddClick, onEditClick, onDeleteClick]);
+    }, [loading, marketplaceTypes, onAddClick, onEditClick, onDeleteClick]);
 
     return { columns } as const;
 };
