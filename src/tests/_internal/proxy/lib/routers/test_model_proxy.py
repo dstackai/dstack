@@ -452,6 +452,8 @@ class TestChatCompletionsPassthrough:
         assert resp.content == error
         assert resp.headers["Retry-After"] == "7"
         assert meter.added == []
+        # The request was forwarded, so it counts, though the model has not answered it.
+        assert meter.requests == 1
 
     async def test_json_response_to_stream_request_is_not_a_stream(self, mock_service) -> None:
         # A service that ignores `stream`

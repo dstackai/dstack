@@ -24,6 +24,7 @@ async def test_collect_metering(tmp_path: Path):
                 caller,
                 service,
                 None,
+                "test-model",
                 input_tokens=input_tokens,
                 cached_input_tokens=0,
                 output_tokens=1,
@@ -47,9 +48,11 @@ async def test_collect_metering(tmp_path: Path):
                         "user_id": str(caller.user_id),
                         "run_id": str(uuid.UUID(service.id)),
                         "export_id": None,
+                        "model_name": "test-model",
                         "input_tokens": 3,
                         "cached_input_tokens": 0,
                         "output_tokens": 1,
+                        "requests": 0,
                     }
                 ],
             }

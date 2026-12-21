@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Optional
 
 from pydantic import TypeAdapter
@@ -18,6 +19,7 @@ from dstack._internal.proxy.gateway.schemas.metering import (
 from dstack._internal.proxy.gateway.schemas.registry import (
     ImportListItem,
     ImportListResponse,
+    ImportMetering,
     ImportQuotas,
     RegisterImportRequest,
     ReplicaProxyJumpKeyUpdate,
@@ -265,16 +267,26 @@ class GatewayClient:
         quotas: list[ImportQuotas],
         owners_with_balance: Optional[list[uuid.UUID]],
         timeout: float,
+        metering: Optional[list[ImportMetering]] = None,
+        hour: Optional[datetime] = None,
+        last_batch_no: Optional[int] = None,
     ) -> None:
         """
         Replaces the quotas of imported models on the gateway replica and, unless
         `owners_with_balance` is `None`, its list of the users whose balance is above zero.
+        `metering` is what the gateway, all its replicas together, has metered in the UTC day
+        of `hour`, including this replica's batches up to `last_batch_no`. With it,
+        the replica counts the other replicas' requests against the quotas too.
         A gateway that is not updated yet responds with 404.
         """
         resp = await self._client.post(
             self._url("/api/registry/imports/quotas/set"),
             json=SetImportQuotasRequest(
-                quotas=quotas, owners_with_balance=owners_with_balance
+                quotas=quotas,
+                owners_with_balance=owners_with_balance,
+                metering=metering,
+                hour=hour,
+                last_batch_no=last_batch_no,
             ).model_dump(mode="json"),
             timeout=timeout,
         )

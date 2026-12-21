@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
@@ -119,6 +120,21 @@ class ImportQuotas(BaseModel):
     tokens_per_day: _ImportQuota = None
 
 
+class ImportMetering(BaseModel):
+    """
+    What the gateway, all its replicas together, has metered today for the requests
+    of an importer project to an imported model. Tokens are input plus output tokens.
+    """
+
+    project_id: uuid.UUID
+    export_id: uuid.UUID
+    name: str
+    """The model's name in the exporter project."""
+    tokens_this_hour: int
+    tokens_today: int
+    requests_today: int
+
+
 class SetImportQuotasRequest(BaseModel):
     quotas: list[ImportQuotas]
     """Replace the quotas that the gateway replica has. An import that is not listed
@@ -126,6 +142,13 @@ class SetImportQuotasRequest(BaseModel):
     owners_with_balance: Optional[list[uuid.UUID]] = None
     """IDs of the users whose balance is above zero. Replaces the list that the replica has.
     `None` if the list is not sent: the replica keeps the one it has."""
+    metering: Optional[list[ImportMetering]] = None
+    """The gateway's metering of the UTC day of `hour`. `None` if it is not sent:
+    the replica then counts only its own requests. Comes with `hour` and `last_batch_no`."""
+    hour: Optional[datetime] = None
+    """UTC, start of the hour that `tokens_this_hour` in `metering` is for."""
+    last_batch_no: Optional[int] = None
+    """The number of the replica's last metering batch that `metering` includes."""
 
 
 class ReplicaProxyJumpKeyUpdate(BaseModel):

@@ -17,16 +17,27 @@ class MeteredTokens:
 
 
 class ProxyTestMeter(BaseProxyMeter):
-    """Keeps every `add` call in `added`, in order."""
+    """Keeps every `add` call in `added`, in order, and counts the `add_request` calls."""
 
     def __init__(self) -> None:
         self.added: list[MeteredTokens] = []
+        self.requests = 0
+
+    def add_request(
+        self,
+        caller: ProxyCaller,
+        service: Service,
+        export_id: Optional[str],
+        model_name: str,
+    ) -> None:
+        self.requests += 1
 
     def add(
         self,
         caller: ProxyCaller,
         service: Service,
         export_id: Optional[str],
+        model_name: str,
         input_tokens: int,
         cached_input_tokens: int,
         output_tokens: int,

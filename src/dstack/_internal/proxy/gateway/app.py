@@ -43,6 +43,7 @@ logger = get_logger(__name__)
 
 STATE_FILE = DSTACK_DIR_ON_GATEWAY / "state-v2.json"
 METERING_DIR = DSTACK_DIR_ON_GATEWAY / "metering"
+IMPORT_QUOTAS_FILE = DSTACK_DIR_ON_GATEWAY / "import-quotas.json"
 LEGACY_STATE_FILE = DSTACK_DIR_ON_GATEWAY / "state.json"
 LEGACY_KEYS_DIR = Path("~/.ssh/projects").expanduser().resolve()
 
@@ -56,8 +57,14 @@ async def lifespan(app: FastAPI):
     otel.apply_settings((await repo.get_config()).otel_settings)
     await run_async(nginx.write_global_conf)
     await apply_all(repo, nginx, service_conn_pool)
+    meter = injector.get_meter()
+    quotas = injector.get_quotas()
+    if quotas.last_batch_no is not None:
+        # The batches that the last sync, which the quotas have read from disk, does not include.
+        for batch in await meter.get_batches(after=quotas.last_batch_no):
+            quotas.add_batch(batch)
     stop_metering = asyncio.Event()
-    metering_task = asyncio.create_task(_flush_meter(injector.get_meter(), stop_metering))
+    metering_task = asyncio.create_task(_flush_meter(meter, quotas, stop_metering))
 
     yield
 
@@ -67,8 +74,13 @@ async def lifespan(app: FastAPI):
     await service_conn_pool.remove_all()
 
 
-async def _flush_meter(meter: GatewayProxyMeter, stop: asyncio.Event) -> None:
-    """Flushes the meter every `FLUSH_INTERVAL` and once more after `stop` is set."""
+async def _flush_meter(
+    meter: GatewayProxyMeter, quotas: GatewayProxyQuotas, stop: asyncio.Event
+) -> None:
+    """
+    Flushes the meter every `FLUSH_INTERVAL` and once more after `stop` is set.
+    The quotas get each batch, to know which of the replica's counts a sync includes.
+    """
     stopping = False
     while not stopping:
         try:
@@ -77,9 +89,12 @@ async def _flush_meter(meter: GatewayProxyMeter, stop: asyncio.Event) -> None:
         except asyncio.TimeoutError:
             pass
         try:
-            await meter.flush()
+            batch = await meter.flush()
         except Exception:
             logger.exception("Failed to write a metering batch")
+            continue
+        if batch is not None:
+            quotas.add_batch(batch)
 
 
 def make_app(
@@ -103,7 +118,7 @@ def make_app(
         nginx=nginx or Nginx(),
         stats_collector=StatsCollector(ACCESS_LOG_PATH),
         meter=meter or GatewayProxyMeter(METERING_DIR),
-        quotas=quotas or GatewayProxyQuotas(),
+        quotas=quotas or GatewayProxyQuotas(IMPORT_QUOTAS_FILE),
     )
 
     # TODO: add CORS only to openai routers once fastapi supports it.

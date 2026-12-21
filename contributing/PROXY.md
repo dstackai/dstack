@@ -60,7 +60,7 @@ sequenceDiagram
 
 ### Token metering
 
-`dstack-proxy` meters the tokens of requests to models with the `openai` format: input, cached input, and output tokens per hour, project, user, service, and export. It reads them from `usage` in the model's responses. For streaming requests, it asks the model for `usage` on every chunk (`stream_options.include_usage` and `stream_options.continuous_usage_stats`), so a stream stopped by the client is metered up to its last chunk, and removes the `usage` that the client did not ask for.
+`dstack-proxy` meters the requests to models with the `openai` format and their tokens: the requests that it forwards and their input, cached input, and output tokens per hour, project, user, service, export, and model name. It reads the tokens from `usage` in the model's responses. For streaming requests, it asks the model for `usage` on every chunk (`stream_options.include_usage` and `stream_options.continuous_usage_stats`), so a stream stopped by the client is metered up to its last chunk, and removes the `usage` that the client did not ask for.
 
 Metering is only supported on gateways. The gateway app writes the counts every 5 seconds to batch files in `~/dstack/metering/` and returns them from `POST /api/metering/collect`, deleting the batches that the caller has saved. Batches that nobody collects are deleted after 7 days. The open-source `dstack` server does not collect them. A server extension can collect them in a hook registered with `register_process_running_gateway_replica_hook`. `GatewayReplicaPipeline` calls the hook each time it processes a replica that is running or being provisioned, if the replica responds.
 
@@ -68,7 +68,9 @@ Metering is only supported on gateways. The gateway app writes the counts every 
 
 Before forwarding a request to an imported model, the gateway app checks it against what the server has set with `POST /api/registry/imports/quotas/set`: the quotas of each import on requests and tokens, and the project owners who have a balance. It counts requests and tokens per importer project and responds with 429 and `Retry-After` over a quota. For an import with prices, it responds with 402 if the project's owner is not among the owners with a balance, and with 400 to a streaming request with `n` above 1, since its tokens cannot be metered reliably.
 
-The gateway app keeps the quotas, the owners, and the counts in memory. The open-source `dstack` server does not set quotas. A server extension can set them in a hook registered with `register_process_running_gateway_replica_hook`. For a replica that is being provisioned, the hook is called before the replica's services and imports are registered, so a new replica has the quotas before it serves imported models.
+A gateway can run several replicas, and each replica counts only the requests that it serves. So the server can send, with the quotas, what the whole gateway has metered today for each importer project and imported model: the tokens of the hour and of the day, the requests of the day, and the number of the replica's last metering batch that these totals include. The replica then checks the hour and day quotas against the totals plus its own tokens in later batches, and takes out of the per-minute buckets what the totals rose by since the previous sync, less its own batches in between, which is what the other replicas have served.
+
+The gateway app keeps the counts in memory, and the last sync also in `~/dstack/import-quotas.json`, so a restarted app has the quotas, the owners, and the gateway's totals at once. The open-source `dstack` server does not set quotas. A server extension can set them in a hook registered with `register_process_running_gateway_replica_hook`. For a replica that is being provisioned, the hook is called before the replica's services and imports are registered, so a new replica has the quotas before it serves imported models.
 
 ### Stats collector
 

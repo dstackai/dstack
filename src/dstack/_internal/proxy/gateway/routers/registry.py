@@ -27,6 +27,7 @@ from dstack._internal.proxy.gateway.services.nginx import Nginx
 from dstack._internal.proxy.gateway.services.quotas import GatewayProxyQuotas
 from dstack._internal.proxy.lib.deps import get_service_connection_pool
 from dstack._internal.proxy.lib.services.service_connection import ServiceConnectionPool
+from dstack._internal.utils.common import run_async
 
 router = APIRouter()
 
@@ -194,7 +195,8 @@ async def set_import_quotas(
     body: SetImportQuotasRequest,
     quotas: Annotated[GatewayProxyQuotas, Depends(get_gateway_proxy_quotas)],
 ) -> OkResponse:
-    quotas.set(body.quotas, body.owners_with_balance)
+    quotas.set(body.quotas, body.owners_with_balance, body.metering, body.hour, body.last_batch_no)
+    await run_async(quotas.save)
     return OkResponse()
 
 

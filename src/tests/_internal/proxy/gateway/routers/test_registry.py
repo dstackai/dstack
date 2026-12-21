@@ -962,7 +962,7 @@ class TestSetImportQuotas:
     async def test_replaces_quotas_and_keeps_owners_with_balance_if_not_sent(
         self, tmp_path: Path
     ) -> None:
-        quotas = GatewayProxyQuotas()
+        quotas = GatewayProxyQuotas(tmp_path / "import-quotas.json")
         client = make_client(tmp_path, quotas=quotas)
         export_id = uuid.uuid4()
         caller = ProxyCaller(project_id=uuid.uuid4(), user_id=uuid.uuid4(), owner_id=uuid.uuid4())
@@ -990,6 +990,8 @@ class TestSetImportQuotas:
         assert resp.json() == {"status": "ok"}
         assert [get_status(caller, "model-1") for _ in range(2)] == [200, 429]
         assert get_status(caller_without_balance, "model-2") == 402
+        # The sync is kept on disk for a restart.
+        assert GatewayProxyQuotas(tmp_path / "import-quotas.json")._quotas == quotas._quotas
 
         # Quotas that are not sent anymore do not apply, and the owners that were sent stay.
         resp = await client.post("/api/registry/imports/quotas/set", json={"quotas": [model_1]})
