@@ -44,7 +44,10 @@ export const useTutorials = () => {
         hideStartUp,
     } = useAppSelector(selectTutorialPanel);
 
-    const { data: userBillingData } = useGetUserBillingInfoQuery({ username: useName ?? '' }, { skip: !useName });
+    const { data: userBillingData } = useGetUserBillingInfoQuery(
+        { username: useName ?? '' },
+        { skip: !useName || !product.hasBilling },
+    );
     const { data: projectData } = useGetProjectsQuery({ username: useName ?? '', limit: 1 }, { skip: !useName });
     const { data: runsData } = useGetRunsQuery({
         limit: 1,
