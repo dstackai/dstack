@@ -740,7 +740,6 @@ async def _process_terminating_job(
         # along with everything it has buffered.
         return result
 
-    jrd = get_job_runtime_data(job_model)
     jpd = get_job_provisioning_data(job_model)
     if jpd is not None and jpd.hostname is not None and jpd.ssh_port is not None:
         logger.debug("%s: stopping container", fmt(job_model))
@@ -770,6 +769,28 @@ async def _process_terminating_job(
     if detach_result.set_volumes_detached_at:
         result.job_update_map["volumes_detached_at"] = NOW_PLACEHOLDER
 
+    # If volumes could not be detached (e.g. the backend is not available), the job is processed
+    # here again after it was unassigned. Its blocks must not be released twice.
+    if job_model.instance_id is not None:
+        _unassign_job_from_instance(
+            job_model=job_model,
+            instance_model=instance_model,
+            result=result,
+        )
+
+    await _unset_registered(result=result, job_model=job_model)
+    if detach_result.all_detached:
+        result.job_update_map["status"] = _get_job_termination_status(job_model)
+    return result
+
+
+def _unassign_job_from_instance(
+    job_model: JobModel,
+    instance_model: InstanceModel,
+    result: _ProcessResult,
+) -> None:
+    jrd = get_job_runtime_data(job_model)
+    jpd = get_job_provisioning_data(job_model)
     instance_update_map = get_or_error(result.instance_update_map)
     job_blocks, _ = get_job_blocks(jrd)
     busy_blocks = instance_model.busy_blocks - job_blocks
@@ -789,11 +810,6 @@ async def _process_terminating_job(
         "Job unassigned from instance."
         f" Instance blocks: {busy_blocks}/{instance_model.total_blocks} busy"
     )
-
-    await _unset_registered(result=result, job_model=job_model)
-    if detach_result.all_detached:
-        result.job_update_map["status"] = _get_job_termination_status(job_model)
-    return result
 
 
 def _is_aborted(job_model: JobModel) -> bool:
