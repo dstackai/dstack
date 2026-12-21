@@ -47,7 +47,7 @@ from dstack._internal.core.models.services import AnyModel
 from dstack._internal.core.models.unix import UnixUser
 from dstack._internal.core.models.volumes import MountPoint
 from dstack._internal.utils import common as common_utils
-from dstack._internal.utils.common import format_pretty_duration
+from dstack._internal.utils.common import format_pretty_duration, format_price
 
 
 class AppSpec(CoreModel):
@@ -237,7 +237,7 @@ class Requirements(CoreModel):
             if self.spot is not None:
                 res += f", {'spot' if self.spot else 'on-demand'}"
             if self.max_price is not None:
-                res += f" under ${self.max_price:3f}".rstrip("0").rstrip(".") + " per hour"
+                res += f" under {format_price(self.max_price)} per hour"
         return res
 
 
