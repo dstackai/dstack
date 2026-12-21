@@ -2021,6 +2021,51 @@ class TestAddProjectMembers:
         assert len(members) == 0
 
 
+class TestRemoveProjectMembers:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_removes_member_from_project_without_admins(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        project = await create_project(session=session)
+        global_admin = await create_user(session=session, global_role=GlobalRole.ADMIN)
+        user1 = await create_user(session=session, name="user1", global_role=GlobalRole.USER)
+        await add_project_member(
+            session=session, project=project, user=user1, project_role=ProjectRole.USER
+        )
+
+        response = await client.post(
+            f"/api/projects/{project.name}/remove_members",
+            headers=get_auth_headers(global_admin.token),
+            json={"usernames": ["user1"]},
+        )
+
+        assert response.status_code == 200, response.json()
+        res = await session.execute(select(MemberModel))
+        assert res.scalars().all() == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_refuses_to_remove_last_admin(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        project = await create_project(session=session)
+        global_admin = await create_user(session=session, global_role=GlobalRole.ADMIN)
+        admin1 = await create_user(session=session, name="admin1", global_role=GlobalRole.USER)
+        await add_project_member(
+            session=session, project=project, user=admin1, project_role=ProjectRole.ADMIN
+        )
+
+        response = await client.post(
+            f"/api/projects/{project.name}/remove_members",
+            headers=get_auth_headers(global_admin.token),
+            json={"usernames": ["admin1"]},
+        )
+
+        assert response.status_code == 400
+        assert "Cannot remove all project admins" in str(response.json())
+
+
 class TestUpdateProjectVisibility:
     @pytest.mark.asyncio
     async def test_returns_40x_if_not_authenticated(self, client: AsyncClient):

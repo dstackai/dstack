@@ -978,7 +978,7 @@ async def remove_project_members(
         total_admins = sum(
             1 for member in project.members if member.project_role == ProjectRole.ADMIN
         )
-        if admin_removals >= total_admins:
+        if admin_removals > 0 and admin_removals >= total_admins:
             raise ServerClientError("Cannot remove all project admins")
 
     for member in members_to_remove:
