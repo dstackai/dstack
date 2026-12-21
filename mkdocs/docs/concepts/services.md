@@ -362,6 +362,30 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
     A rolling deployment cannot change whether an existing group is a worker. Note that setting `worker` on any group, including a new one, makes the groups that don't set it non-workers.
 
+??? info "Dynamo workers"
+    With the Dynamo router, set `worker: true` on the groups that run workers. A worker replica is then ready only once every router replica routes requests to it, so a [rolling deployment](#rolling-deployment) stops an old worker only after the router routes requests to its replacement. This requires Dynamo 1.7.0 or later. With earlier versions, a worker replica is ready once every router replica discovers it.
+
+    ```yaml
+    groups:
+      - name: etcd
+        # ...
+
+      - name: frontend
+        router:
+          type: dynamo
+        # ...
+
+      - name: worker
+        worker: true
+        # ...
+    ```
+
+    To match router workers to replicas, `dstack` reads the worker ID from the metrics of the Dynamo system server, so it sets `DYN_SYSTEM_PORT` to the service `port` in worker groups.
+
+    If a new worker's model configuration differs from that of the current workers, for example, in `--max-model-len`, the router routes requests to it only once all current workers are gone. `dstack` considers such a worker ready right away, so that the rolling deployment can replace the current workers, and reports it with an event. Until the last current worker stops, only the current workers serve requests. Once it stops, requests fail until the router notices that it's gone and switches to the new workers, which can take up to 30 seconds.
+
+    A rolling deployment can set `worker` on an existing group, but cannot unset it.
+
 [`groups`](../reference/dstack.yml/service.md#groups) and top-level [`replicas`](../reference/dstack.yml/service.md#replicas) are mutually exclusive. If `groups` is set, top-level `resources` is ignored. Set `resources` in each group.
 
 > Properties such as `regions`, `port`, `env` and some other cannot be configured per replica group. This support is coming soon.
@@ -1608,7 +1632,7 @@ Update the run? [y/n]:
 
 </div>
 
-If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. For a worker behind an [SMG router](#router), `dstack` also waits until every router replica routes requests to the new replica. This process is repeated for each replica, one at a time.
+If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. For a [worker](#router) behind an SMG or Dynamo router, `dstack` also waits until every router replica routes requests to the new replica. This process is repeated for each replica, one at a time.
 
 You can track the progress of rolling deployment in both `dstack apply` and `dstack ps`.
 Older replicas have lower `deployment` numbers; newer ones have higher.

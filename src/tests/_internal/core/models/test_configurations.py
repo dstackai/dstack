@@ -1136,7 +1136,12 @@ class TestServiceWorkerReplicaGroups:
             pytest.param(
                 [_router(), _group("a", worker=True), _group("b")], ["a"], id="some-marked"
             ),
-            pytest.param([_router("dynamo"), _group("a")], ["a"], id="dynamo"),
+            pytest.param([_router("dynamo"), _group("a")], [], id="dynamo-none-marked"),
+            pytest.param(
+                [_router("dynamo"), _group("etcd"), _group("a", worker=True)],
+                ["a"],
+                id="dynamo-some-marked",
+            ),
         ],
     )
     def test_worker_replica_groups(
@@ -1165,11 +1170,6 @@ class TestServiceWorkerReplicaGroups:
                 [_router(worker=True), _group("a")],
                 "Replica group 'router' specifies `router`, so it cannot set `worker`",
                 id="router-group",
-            ),
-            pytest.param(
-                [_router("dynamo"), _group("a", worker=True)],
-                "`worker` is not supported with the `dynamo` router",
-                id="dynamo",
             ),
             pytest.param(
                 [_router(), _group("a", worker=False)],
