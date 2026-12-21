@@ -24,6 +24,8 @@ from dstack._internal.utils.gpu import detect_gpu_vendors_by_gpu_name
 
 ConfigurationT = TypeVar("ConfigurationT", ServiceConfiguration, PresetConfiguration)
 
+_GPUS_PER_NODE_VARIABLE = "DSTACK_GPUS_PER_NODE"
+
 
 def build_preset(
     *,
@@ -42,6 +44,7 @@ def build_preset(
     configuration = _without_excluded_fields(configuration)
     configuration.env = Env()
     set_service_gpu_vendor_from_verification(service, verification_replica_groups)
+    set_service_gpu_count_to_range(service)
     return VerifiedPreset(
         name=name,
         base=base_model,
@@ -103,6 +106,22 @@ def set_service_gpu_vendor_from_verification(
         if resources.gpu.vendor is not None and resources.gpu.vendor != verification_vendor:
             raise ValueError("preset service GPU vendor does not match verification")
         resources.gpu.vendor = verification_vendor
+
+
+def set_service_gpu_count_to_range(service: ServiceConfiguration) -> None:
+    """Converts the exact GPU count to the range `1..`, so the preset stays
+    reproducible on a setup with a different number of GPUs. Only a group whose
+    commands use `$DSTACK_GPUS_PER_NODE` is converted: other commands hold
+    literal GPU counts. A router group is kept as is."""
+    for group in service.replica_groups:
+        if group.router is not None:
+            continue
+        if not any(_GPUS_PER_NODE_VARIABLE in command for command in group.commands):
+            continue
+        resources = group.resources
+        if resources.gpu is None or not _requires_gpu(resources):
+            continue
+        resources.gpu.count = Range[int](min=1, max=None)
 
 
 def _without_excluded_fields(configuration: ConfigurationT) -> ConfigurationT:

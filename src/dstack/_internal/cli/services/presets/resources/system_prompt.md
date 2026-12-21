@@ -547,6 +547,22 @@ Make sure the service reports cached tokens in `usage`
 `--enable-cache-report` to SGLang or `--enable-prompt-tokens-details` to vLLM,
 because `dstack` gateways meter them.
 
+If tensor parallelism is the only form of parallelism in the `commands` of
+the service or of a replica group, and it is set to the node's GPU count, it
+is a requirement that you pass `$DSTACK_GPUS_PER_NODE` instead of a literal
+number. For example, on a node with 2 GPUs, write
+`--tp $DSTACK_GPUS_PER_NODE` instead of `--tp 2`. On a node with 1 GPU, the
+command may have no tensor parallelism flag, because the engine's default
+tensor parallelism size is 1. In that case, add the engine's tensor
+parallelism flag with `$DSTACK_GPUS_PER_NODE` as its value. If those
+`commands` use any other form of parallelism, such as data parallelism, expert
+parallelism, or a mix of them with tensor parallelism, do not use
+`$DSTACK_GPUS_PER_NODE` in those `commands`: keep all literal numbers.
+
+It is a requirement that you set `shm_size` in `resources`. The size must be
+enough for the serving engine on 8 GPUs. Use this node's GPU model for the
+`shm_size` calculation.
+
 Record every attempt in its own directory `service/<k>/`, where `<k>` is
 the attempt number: attempts are numbered from 1 in the order they are
 submitted. Immediately after submitting the service, create `service/<k>/`
