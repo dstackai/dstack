@@ -46,6 +46,13 @@ class LogsCommand(APIBaseCommand):
         run = self.api.runs.get(args.run_name)
         if run is None:
             raise CLIError(f"Run {args.run_name} not found")
+        if not any(
+            job.job_spec.replica_num == args.replica and job.job_spec.job_num == args.job
+            for job in run._run.jobs
+        ):
+            raise CLIError(
+                f"Run {args.run_name} has no job matching replica={args.replica} job={args.job}"
+            )
 
         start_time = get_start_time(args.since)
         logs = run.logs(
