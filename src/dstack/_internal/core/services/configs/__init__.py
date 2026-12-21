@@ -1,5 +1,6 @@
 import json
 import os.path
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -99,9 +100,12 @@ def update_default_project(project_name: str, url: str, token: str, yes: bool, n
             (
                 default_project is None
                 or yes
-                or confirm_ask(
-                    f"Update the [code]{project_name}[/] project in [code]{config_dir}[/]?",
-                    default=False,
+                or (
+                    _is_stdin_interactive()
+                    and confirm_ask(
+                        f"Update the [code]{project_name}[/] project in [code]{config_dir}[/]?",
+                        default=False,
+                    )
                 )
             )
             if not no
@@ -115,3 +119,7 @@ def update_default_project(project_name: str, url: str, token: str, yes: bool, n
             logger.info(
                 f"Configured the {project_name} project in {config_dir}", {"show_path": False}
             )
+
+
+def _is_stdin_interactive() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty()
