@@ -42,6 +42,7 @@ from dstack._internal.utils.common import (
     batched,
     format_duration_multiunit,
     format_pretty_duration,
+    format_price,
     pretty_date,
 )
 from dstack.api import Run
@@ -77,7 +78,7 @@ def print_run_plan(
 
     req = job_plan.job_spec.requirements
     pretty_req = req.pretty_format(resources_only=True)
-    max_price = f"${req.max_price:3f}".rstrip("0").rstrip(".") if req.max_price else "off"
+    max_price = format_price(req.max_price) if req.max_price else "off"
     max_duration = (
         format_pretty_duration(job_plan.job_spec.max_duration)
         if job_plan.job_spec.max_duration

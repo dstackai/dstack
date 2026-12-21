@@ -8,6 +8,7 @@ from dstack._internal.utils.common import (
     batched,
     concat_url_path,
     format_duration_multiunit,
+    format_price,
     get_lowest_unused_nums,
     has_duplicates,
     local_time,
@@ -108,6 +109,20 @@ class TestPrettyDate:
         now = datetime.now(tz=timezone.utc)
         future_time = now + timedelta(hours=1)
         assert pretty_date(future_time) == ""
+
+
+class TestFormatPrice:
+    @pytest.mark.parametrize(
+        ("price", "expected"),
+        [
+            (16.94678, "$16.947"),
+            (0.4, "$0.4"),
+            (2.0, "$2"),
+            (10.0, "$10"),
+        ],
+    )
+    def test_formats_price(self, price: float, expected: str) -> None:
+        assert format_price(price) == expected
 
 
 class TestFormatDurationMultiunit:
