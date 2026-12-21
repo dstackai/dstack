@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Quick guide to signing up for dstack Sky and setting up the CLI
+description: Quick guide to signing up for dstack Sky, creating a project, and setting up the CLI
 ---
 
 # Quickstart
@@ -11,23 +11,54 @@ Sign in to [`dstack` Sky](https://sky.dstack.ai) with your GitHub account.
 
 ## Create a project { #project }
 
-Create a [project](/docs/concepts/projects/) and choose its billing:
+Create a [project](/docs/concepts/projects/) on the `Projects` page and choose its billing:
 
-* `Marketplace` &mdash; Use compute without your own cloud account and pay through your `dstack` Sky balance
-* `BYOC` &mdash; Use your own cloud account and pay the cloud provider
+* `Marketplace` &mdash; On-demand and spot GPUs from a variety of providers, paid through your `dstack` Sky balance
+* `BYOC` &mdash; Your own cloud accounts, configured as [backends](/docs/concepts/backends/) and paid to the cloud provider
 
-## Billing { #billing }
+<img src="https://dstack.ai/static-assets/static-assets/images/dstack-sky-project-wizard-settings.png" width="750px" />
 
-To use `Marketplace` backends, top up your balance on the `Billing` page. Until then, `dstack apply` shows no marketplace offers.
-To keep the balance from running out, enable automatic top-up on the same page.
+### Create a fleet
 
-> To learn how to work with `dstack`, see the open-source [documentation](/docs/).
+Before you can submit runs, the project needs a [fleet](/docs/concepts/fleets/).
+Keep `Default fleet` enabled in the wizard's `Fleets` step to create one with the project.
+With `Min number of instances` set to `0`, the fleet provisions instances only when runs need them.
+
+<img src="https://dstack.ai/static-assets/static-assets/images/dstack-sky-project-wizard-fleets.png" width="750px" />
+
+Once the project is created, you can create other fleets as needed, on the `Fleets` page or with `dstack apply`.
+For your own servers, use [SSH fleets](/docs/concepts/fleets/#ssh-fleets).
+
+> Unlike open-source `dstack`, `dstack` Sky requires each run to specify its fleets, via `fleets` in the configuration, e.g. `fleets: [default]`, or via `--fleet`, and limits a run to two fleets.
+
+## Backends { #backends }
+
+The project's backends are listed on its `Settings` page, with `Marketplace` or `BYOC` in the `Billing` column.
+
+<img src="https://dstack.ai/static-assets/static-assets/images/dstack-sky-project-backends.png" width="500px" />
+
+To use `Marketplace` backends, top up your balance on the `Billing` page.
+If the balance runs out, `dstack` Sky stops the instances on `Marketplace` backends.
+To avoid that, enable automatic top-up on the same page: when the balance falls below the threshold you set, your payment method is charged.
+
+### BYOC { #byoc }
+
+To use your own cloud account or Kubernetes cluster, add it as a `BYOC` backend on the project's `Settings` page, or switch an existing backend's `Billing` to `BYOC`, and specify its `Backend config`:
+
+<img src="https://dstack.ai/static-assets/static-assets/images/dstack-sky-project-backend-config.png" width="500px" />
+
+The `Backend config` holds a single backend.
+To use an example from [Backends](/docs/concepts/backends/), copy the item under `backends`, without the `projects` and `backends` keys around it.
+
+`default` credentials aren't supported. Specify `creds` explicitly.
+
+When you switch a backend to `BYOC`, its running instances are billed through your `dstack` Sky balance until they're terminated.
+Switching back to `Marketplace` deletes the stored credentials.
 
 ## Install the CLI { #cli }
 
-Once the project is created, you can access it via the `dstack` CLI.
-
-> The CLI can be used on Linux, macOS, and Windows. It requires Git and OpenSSH.
+Once the project is created, you can access it via the open-source `dstack` CLI.
+The CLI can be used on Linux, macOS, and Windows. It requires Git and OpenSSH.
 
 === "uv"
 
@@ -93,7 +124,12 @@ $ npx skills add dstackai/dstack
 
 We're actively improving Skills and would love your feedback in [GitHub issues](https://github.com/dstackai/dstack/issues).
 
+## Get started with `dstack` { #get-started }
+
+> To learn how to use `dstack`, explore the open-source [documentation](/docs/) and see the quickstart, concepts, guides, and examples.
+
 !!! info "What's next?"
-    1. Explore quickstart, concepts, guides, and examples in the open-source [documentation](/docs/)
+    1. Explore the open-source [documentation](/docs/) and see the quickstart, concepts, guides, and examples
     2. See [Backends](/docs/concepts/backends/) to configure your own cloud accounts
-    3. Join [Discord](https://discord.gg/u8SmfwPpMd)
+    3. Install agent [skills](#skills)
+    4. Join [Discord](https://discord.gg/u8SmfwPpMd)
