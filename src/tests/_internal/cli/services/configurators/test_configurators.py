@@ -59,6 +59,12 @@ class TestLoadApplyConfiguration:
         with pytest.raises(ConfigurationError, match="Failed to parse configuration from"):
             load_apply_configuration(str(configuration_path))
 
+    def test_raises_if_configuration_is_not_utf8(self, cwd: Path):
+        configuration_path = cwd / "task.dstack.yml"
+        configuration_path.write_bytes("type: task\nname: caf\u00e9\n".encode("latin-1"))
+        with pytest.raises(ConfigurationError, match="Failed to parse configuration from"):
+            load_apply_configuration(str(configuration_path))
+
 
 def _write_configuration(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
