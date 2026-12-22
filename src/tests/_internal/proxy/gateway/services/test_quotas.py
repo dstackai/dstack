@@ -5,7 +5,8 @@ from typing import Optional
 import pytest
 import time_machine
 
-from dstack._internal.proxy.gateway.schemas.registry import ImportQuotas
+from dstack._internal.proxy.gateway.schemas.metering import MeteringBatch, MeteringRecord
+from dstack._internal.proxy.gateway.schemas.registry import ImportMetering, ImportQuotas
 from dstack._internal.proxy.gateway.services.quotas import GatewayProxyQuotas
 from dstack._internal.proxy.lib.auth import ProxyCaller
 from dstack._internal.proxy.lib.errors import ProxyError
@@ -49,6 +50,42 @@ def get_refusal(
 
 def add_tokens(quotas: GatewayProxyQuotas, tokens: int) -> None:
     quotas.add_tokens(CALLER, EXPORT_ID.hex, MODEL_NAME, tokens)
+
+
+def make_metering(
+    tokens_this_hour: int = 0, tokens_today: int = 0, requests_today: int = 0
+) -> ImportMetering:
+    """Returns what the gateway has metered for the caller's project and the model."""
+    return ImportMetering(
+        project_id=CALLER.project_id,
+        export_id=EXPORT_ID,
+        name=MODEL_NAME,
+        tokens_this_hour=tokens_this_hour,
+        tokens_today=tokens_today,
+        requests_today=requests_today,
+    )
+
+
+def make_batch(batch_no: int, hour: datetime, tokens: int = 0, requests: int = 0) -> MeteringBatch:
+    """Returns a batch of the replica with the caller's requests to the model."""
+    return MeteringBatch(
+        batch_no=batch_no,
+        created_at=hour,
+        records=[
+            MeteringRecord(
+                hour=hour,
+                project_id=CALLER.project_id,
+                user_id=CALLER.user_id,
+                run_id=uuid.uuid4(),
+                export_id=EXPORT_ID,
+                model_name=MODEL_NAME,
+                input_tokens=tokens,
+                cached_input_tokens=0,
+                output_tokens=0,
+                requests=requests,
+            )
+        ],
+    )
 
 
 class TestGatewayProxyQuotas:
@@ -196,3 +233,95 @@ class TestGatewayProxyQuotas:
             "Streaming requests with n above 1 are not supported for this model."
             " Use n=1 or a non-streaming request."
         )
+
+    def test_counts_tokens_of_the_whole_gateway_per_hour_and_day(self):
+        quotas = GatewayProxyQuotas()
+        import_quotas = [make_quotas(tokens_per_hour=100, tokens_per_day=545)]
+        hour = datetime(2026, 11, 20, 13, tzinfo=timezone.utc)
+        with time_machine.travel(hour.replace(minute=59), tick=False) as t:
+            # Until the server sends the gateway's metering, the replica counts alone.
+            quotas.set(import_quotas, None)
+            check(quotas)
+            add_tokens(quotas, 20)
+            # The gateway has served 60 tokens this hour, the replica's 20 among them.
+            quotas.set(
+                import_quotas,
+                None,
+                [make_metering(tokens_this_hour=60, tokens_today=500)],
+                hour,
+                0,
+            )
+            check(quotas)
+            add_tokens(quotas, 30)
+            quotas.add_batch(make_batch(1, hour, tokens=30))
+            # The gateway's metering has the replica's batch now, and 5 tokens of another replica.
+            # The batch is not counted twice: the hour is at 95 tokens, not at 125.
+            quotas.set(
+                import_quotas,
+                None,
+                [make_metering(tokens_this_hour=95, tokens_today=535)],
+                hour,
+                1,
+            )
+            check(quotas)
+            add_tokens(quotas, 5)
+            assert get_refusal(quotas).detail == (
+                "The project's hourly token quota for this model is used up."
+                " It resets at 14:00 UTC."
+            )
+
+            # The last sync is of the hour that has passed, so it adds nothing to the new hour.
+            # It still counts for the day: 535 tokens, and 5 that the replica has counted since.
+            t.shift(60)
+            check(quotas)
+            add_tokens(quotas, 5)
+            assert get_refusal(quotas).detail == (
+                "The project's daily token quota for this model is used up."
+                " It resets at 00:00 UTC."
+            )
+
+            # And it adds nothing to the new day.
+            t.shift(10 * 3600)
+            check(quotas)
+
+    def test_takes_what_the_other_replicas_served_out_of_the_buckets(self):
+        quotas = GatewayProxyQuotas()
+        import_quotas = [make_quotas(requests_per_minute=60, tokens_per_minute=600)]
+        hour = datetime(2026, 11, 20, 10, tzinfo=timezone.utc)
+        with time_machine.travel(hour, tick=False):
+            # The first sync has no earlier total to compare with, so it takes nothing out.
+            quotas.set(
+                import_quotas,
+                None,
+                [make_metering(tokens_today=1000, requests_today=100)],
+                hour,
+                0,
+            )
+            for _ in range(10):
+                check(quotas)
+            add_tokens(quotas, 100)
+            quotas.add_batch(make_batch(1, hour, tokens=100, requests=10))
+
+            # Since the first sync, the gateway has served 40 requests and 300 tokens,
+            # of which 10 requests and 100 tokens are the replica's own, in its batch 1.
+            # The others' 30 requests come out of the 50 that the bucket holds.
+            quotas.set(
+                import_quotas,
+                None,
+                [make_metering(tokens_today=1300, requests_today=140)],
+                hour,
+                1,
+            )
+            for _ in range(20):
+                check(quotas)
+            assert get_refusal(quotas).headers == {"Retry-After": "1"}
+
+            # However much comes late, the bucket goes down to minus a minute's worth at most.
+            quotas.set(
+                import_quotas,
+                None,
+                [make_metering(tokens_today=1300, requests_today=9000)],
+                hour,
+                1,
+            )
+            assert get_refusal(quotas).headers == {"Retry-After": "61"}

@@ -66,6 +66,7 @@ async def forward_chat_completions(
         quotas.check_request(
             caller, export_id, body.model, stream=bool(body.stream), n=body.n or 1
         )
+    meter.add_request(caller, service, export_id, body.model)
     stream_options = body.stream_options or ChatCompletionsStreamOptions()
     if body.stream:
         # Ask for token counts on every chunk, so that a stream the client stops is metered too.
@@ -225,6 +226,7 @@ class _RequestMeter:
             self._caller,
             self._service,
             self._export_id,
+            self._model_name,
             input_tokens=input_tokens,
             cached_input_tokens=cached_input_tokens,
             output_tokens=output_tokens,

@@ -13,11 +13,18 @@ from dstack._internal.proxy.lib.testing.common import make_service
 
 CALLER = ProxyCaller(project_id=uuid.uuid4(), user_id=uuid.uuid4(), owner_id=uuid.uuid4())
 SERVICE = make_service("test-proj", "test-run")
+MODEL_NAME = "test-model"
 
 
 def add(meter: GatewayProxyMeter, input_tokens: int = 1) -> None:
     meter.add(
-        CALLER, SERVICE, None, input_tokens=input_tokens, cached_input_tokens=0, output_tokens=0
+        CALLER,
+        SERVICE,
+        None,
+        MODEL_NAME,
+        input_tokens=input_tokens,
+        cached_input_tokens=0,
+        output_tokens=0,
     )
 
 
@@ -29,21 +36,47 @@ class TestGatewayProxyMeter:
             project_id=CALLER.project_id, user_id=uuid.uuid4(), owner_id=CALLER.owner_id
         )
         with time_machine.travel(datetime(2026, 11, 20, 10, 59, tzinfo=timezone.utc), tick=False):
+            # A request counts when it is forwarded, its tokens as the model reports them.
+            meter.add_request(CALLER, SERVICE, None, MODEL_NAME)
             meter.add(
-                CALLER, SERVICE, None, input_tokens=800, cached_input_tokens=700, output_tokens=5
+                CALLER,
+                SERVICE,
+                None,
+                MODEL_NAME,
+                input_tokens=800,
+                cached_input_tokens=700,
+                output_tokens=5,
             )
             meter.add(
-                CALLER, SERVICE, None, input_tokens=0, cached_input_tokens=0, output_tokens=10
+                CALLER,
+                SERVICE,
+                None,
+                MODEL_NAME,
+                input_tokens=0,
+                cached_input_tokens=0,
+                output_tokens=10,
             )
             meter.add(
-                other_caller, SERVICE, None, input_tokens=3, cached_input_tokens=0, output_tokens=1
+                other_caller,
+                SERVICE,
+                None,
+                MODEL_NAME,
+                input_tokens=3,
+                cached_input_tokens=0,
+                output_tokens=1,
             )
         with time_machine.travel(
             datetime(2026, 11, 20, 11, 0, 5, tzinfo=timezone.utc), tick=False
         ):
             # The rest of a request that runs past the turn of the hour
             meter.add(
-                CALLER, SERVICE, None, input_tokens=0, cached_input_tokens=0, output_tokens=7
+                CALLER,
+                SERVICE,
+                None,
+                MODEL_NAME,
+                input_tokens=0,
+                cached_input_tokens=0,
+                output_tokens=7,
             )
             await meter.flush()
 
@@ -57,9 +90,11 @@ class TestGatewayProxyMeter:
                     "user_id": str(CALLER.user_id),
                     "run_id": str(uuid.UUID(SERVICE.id)),
                     "export_id": None,
+                    "model_name": MODEL_NAME,
                     "input_tokens": 800,
                     "cached_input_tokens": 700,
                     "output_tokens": 15,
+                    "requests": 1,
                 },
                 {
                     "hour": "2026-11-20T10:00:00Z",
@@ -67,9 +102,11 @@ class TestGatewayProxyMeter:
                     "user_id": str(other_caller.user_id),
                     "run_id": str(uuid.UUID(SERVICE.id)),
                     "export_id": None,
+                    "model_name": MODEL_NAME,
                     "input_tokens": 3,
                     "cached_input_tokens": 0,
                     "output_tokens": 1,
+                    "requests": 0,
                 },
                 {
                     "hour": "2026-11-20T11:00:00Z",
@@ -77,9 +114,11 @@ class TestGatewayProxyMeter:
                     "user_id": str(CALLER.user_id),
                     "run_id": str(uuid.UUID(SERVICE.id)),
                     "export_id": None,
+                    "model_name": MODEL_NAME,
                     "input_tokens": 0,
                     "cached_input_tokens": 0,
                     "output_tokens": 7,
+                    "requests": 0,
                 },
             ],
         }
@@ -95,6 +134,7 @@ class TestGatewayProxyMeter:
                 CALLER,
                 SERVICE,
                 export_id.hex,
+                MODEL_NAME,
                 input_tokens=input_tokens,
                 cached_input_tokens=0,
                 output_tokens=0,
