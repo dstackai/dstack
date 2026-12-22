@@ -469,6 +469,9 @@ async def select_instances_by_selectors(
         )
     )
     if lock_instances:
+        # Instances may already be loaded in the session. Refresh them, so that the caller does not
+        # overwrite concurrent changes (e.g. `busy_blocks`) based on values read before locking.
+        stmt = stmt.execution_options(populate_existing=True)
         stmt = stmt.where(InstanceModel.lock_expires_at.is_(None))
         stmt = stmt.order_by(InstanceModel.id).with_for_update(
             skip_locked=True, key_share=True, of=InstanceModel

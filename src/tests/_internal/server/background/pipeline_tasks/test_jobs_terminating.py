@@ -1321,6 +1321,75 @@ class TestJobTerminatingWorker:
         assert job.instance is None
         assert instance.busy_blocks == 1
 
+    async def test_releases_blocks_once_if_backend_not_available(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        project = await create_project(session)
+        user = await create_user(session)
+        repo = await create_repo(session=session, project_id=project.id)
+        volume = await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            backend=BackendType.AWS,
+            volume_provisioning_data=get_volume_provisioning_data(),
+        )
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+            total_blocks=8,
+            busy_blocks=2,
+            volumes=[volume],
+        )
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        job = await create_job(
+            session=session,
+            run=run,
+            instance_assigned=True,
+            instance=instance,
+            job_provisioning_data=get_job_provisioning_data(dockerized=False),
+            job_runtime_data=get_job_runtime_data(
+                offer=get_instance_offer_with_availability(blocks=2, total_blocks=8),
+                volume_names=[volume.name],
+            ),
+            status=JobStatus.TERMINATING,
+            termination_reason=JobTerminationReason.TERMINATED_BY_USER,
+        )
+
+        async def process(backend: Optional[Mock]):
+            _lock_job(job)
+            await session.commit()
+            with patch(
+                "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+                mock_lease(backend),
+            ):
+                await worker.process(_job_to_pipeline_item(job))
+            await session.refresh(job)
+            await session.refresh(instance)
+
+        for _ in range(2):
+            await process(backend=None)
+            assert job.status == JobStatus.TERMINATING
+            assert job.instance_id is None
+            assert instance.busy_blocks == 0
+
+        # The volume is still detached once the backend is available again
+        backend_mock = Mock()
+        backend_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+        backend_mock.compute.return_value.is_volume_detached.return_value = True
+        await process(backend=backend_mock)
+        backend_mock.compute.return_value.detach_volume.assert_called_once()
+        assert job.status == JobStatus.TERMINATED
+        assert instance.busy_blocks == 0
+        unassign_events = [
+            e
+            for e in await list_events(session)
+            if e.message.startswith("Job unassigned from instance")
+        ]
+        assert len(unassign_events) == 1
+
     async def test_detaches_job_volumes_on_shared_instance(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker
     ):

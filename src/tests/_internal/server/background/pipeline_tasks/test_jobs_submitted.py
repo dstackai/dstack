@@ -1385,6 +1385,73 @@ class TestJobSubmittedWorker:
         assert selected.status == InstanceStatus.BUSY
         assert selected.busy_blocks == 2
 
+    async def test_counts_blocks_of_concurrent_specific_instance_assignments(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        if session.get_bind().dialect.name != "sqlite":
+            pytest.skip("Only SQLite re-reads instances after taking in-memory locks")
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project, name="my-fleet")
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.IDLE,
+            name="shared-worker",
+            total_blocks=2,
+            busy_blocks=0,
+        )
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            configuration=ServiceConfiguration(
+                port=8080,
+                commands=["echo"],
+                replicas=Range[int](min=2, max=2),
+                resources=ResourcesSpec(
+                    cpu=CPUSpec.parse("1"),
+                    memory=Range[Memory](min=Memory.parse("1GB"), max=None),
+                    gpu=None,
+                ),
+            ),
+            profile=Profile(instances=[InstanceNameSelector(name="shared-worker")]),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            fleet=fleet,
+            run_spec=run_spec,
+        )
+        first_job = await create_job(session=session, run=run, replica_num=0)
+        second_job = await create_job(session=session, run=run, replica_num=1)
+        second_job_processed = False
+
+        async def sqlite_commit_mock(s: AsyncSession):
+            # Assign the second job after the first job's worker has read the instance
+            # but before it has locked it.
+            nonlocal second_job_processed
+            await s.commit()
+            if not second_job_processed:
+                second_job_processed = True
+                await _process_job(session=session, worker=worker, job_model=second_job)
+
+        with patch(
+            "dstack._internal.server.background.pipeline_tasks.jobs_submitted.sqlite_commit",
+            sqlite_commit_mock,
+        ):
+            await _process_job(session=session, worker=worker, job_model=first_job)
+
+        first_job = await _get_job(session, first_job.id)
+        second_job = await _get_job(session, second_job.id)
+        await session.refresh(instance)
+        assert second_job_processed
+        assert first_job.instance is not None and first_job.instance.id == instance.id
+        assert second_job.instance is not None and second_job.instance.id == instance.id
+        assert instance.busy_blocks == 2
+
     async def test_specific_instance_assignment_stays_in_run_fleet(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
