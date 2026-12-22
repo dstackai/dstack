@@ -138,14 +138,13 @@ async def test_restarted_app_counts_from_the_last_sync_and_its_later_batches(
                 output_tokens=0,
             )
             await meter.flush()
-        # The last sync before the restart: 60 tokens this hour, the replica's batch 1 included.
+        # The last metering before the restart: 60 tokens this hour, the replica's batch 1 included.
+        import_quotas = [
+            ImportQuotas(export_id=export_id, name="test-model", priced=False, tokens_per_hour=100)
+        ]
         quotas = GatewayProxyQuotas(tmp_path / "import-quotas.json")
         quotas.set(
-            [
-                ImportQuotas(
-                    export_id=export_id, name="test-model", priced=False, tokens_per_hour=100
-                )
-            ],
+            import_quotas,
             None,
             [
                 ImportMetering(
@@ -160,6 +159,8 @@ async def test_restarted_app_counts_from_the_last_sync_and_its_later_batches(
             hour,
             1,
         )
+        # A sync without the metering, as when the server fails to read it, keeps it.
+        quotas.set(import_quotas, None)
         quotas.save()
 
         quotas = GatewayProxyQuotas(tmp_path / "import-quotas.json")

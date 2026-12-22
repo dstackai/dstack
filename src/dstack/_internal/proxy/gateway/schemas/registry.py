@@ -144,7 +144,8 @@ class SetImportQuotasRequest(BaseModel):
     `None` if the list is not sent: the replica keeps the one it has."""
     metering: Optional[list[ImportMetering]] = None
     """The gateway's metering of the UTC day of `hour`. `None` if it is not sent:
-    the replica then counts only its own requests. Comes with `hour` and `last_batch_no`."""
+    the replica keeps the one it has, and counts only its own requests if it has none.
+    Comes with `hour` and `last_batch_no`."""
     hour: Optional[datetime] = None
     """UTC, start of the hour that `tokens_this_hour` in `metering` is for."""
     last_batch_no: Optional[int] = None

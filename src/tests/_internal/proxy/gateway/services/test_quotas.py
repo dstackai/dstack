@@ -236,7 +236,7 @@ class TestGatewayProxyQuotas:
 
     def test_counts_tokens_of_the_whole_gateway_per_hour_and_day(self):
         quotas = GatewayProxyQuotas()
-        import_quotas = [make_quotas(tokens_per_hour=100, tokens_per_day=545)]
+        import_quotas = [make_quotas(tokens_per_hour=100, tokens_per_day=550)]
         hour = datetime(2026, 11, 20, 13, tzinfo=timezone.utc)
         with time_machine.travel(hour.replace(minute=59), tick=False) as t:
             # Until the server sends the gateway's metering, the replica counts alone.
@@ -270,18 +270,24 @@ class TestGatewayProxyQuotas:
                 " It resets at 14:00 UTC."
             )
 
-            # The last sync is of the hour that has passed, so it adds nothing to the new hour.
-            # It still counts for the day: 535 tokens, and 5 that the replica has counted since.
+            # The last sync is of the hour that has passed, so it adds nothing to the new hour:
+            # with its 95 tokens, the 5 of the new hour would reach the hourly quota.
             t.shift(60)
             check(quotas)
+            add_tokens(quotas, 5)
+            check(quotas)
+            # It still counts for the day: 535 tokens, and 15 that the replica has counted since.
             add_tokens(quotas, 5)
             assert get_refusal(quotas).detail == (
                 "The project's daily token quota for this model is used up."
                 " It resets at 00:00 UTC."
             )
 
-            # And it adds nothing to the new day.
+            # And it adds nothing to the new day: with its 535 tokens,
+            # the 15 of the new day would reach the daily quota.
             t.shift(10 * 3600)
+            check(quotas)
+            add_tokens(quotas, 15)
             check(quotas)
 
     def test_takes_what_the_other_replicas_served_out_of_the_buckets(self):
