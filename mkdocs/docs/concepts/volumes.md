@@ -16,7 +16,7 @@ Useful as a cache for cloud fleets or for persistent storage with SSH fleets.
 
 ## Network volumes
 
-> Network volumes are currently supported for the `aws`, `gcp`, `runpod`, `kubernetes`, `daytona`, and `lium` backends.
+> Network volumes are currently supported for the `aws`, `gcp`, `runpod`, `kubernetes`, `daytona`, `verda`, and `lium` backends.
 
 ### Apply a configuration
 
@@ -152,6 +152,34 @@ If you register an existing volume in AWS or GCP, you must ensure the volume alr
     </div>
 
 For all volume configuration options, refer to the [reference](../reference/dstack.yml/volume.md).
+
+#### Verda shared filesystems { #verda-sfs }
+
+Enable SFS on the [Verda backend](backends.md#verda). Create an NVMe shared filesystem
+with `dstack apply -f models.dstack.yml`.
+
+```yaml
+type: volume
+backend: verda
+name: models
+region: FIN-03
+size: 500GB
+```
+
+To register an existing SFS, replace `size` with `volume_id`. Removing a registered
+volume from dstack preserves the filesystem. Deleting a dstack-created volume deletes
+its filesystem and data. A boot disk cannot be registered as an SFS.
+
+Use `volumes: ["models:/models"]` in a run. Multiple VMs in the same location can
+share the filesystem, as can concurrent tasks on a single VM. Each task mounts it
+separately. Access for that VM is released when its last user finishes.
+
+Set the server environment variable `DSTACK_SERVER_VERDA_SFS_STOP_TIMEOUT` to
+control how many seconds dstack waits for the shim's task stop request. It defaults
+to 30 seconds. On the last mount, Linux closes the NFSv4 client, which took about
+10 seconds in a real Verda test and exceeded the usual 9-second HTTP timeout.
+This setting gives the shim time to report cleanup before dstack revokes access
+through the Verda API.
 
 ### Attach a volume { #attach-network-volume }
 
@@ -291,7 +319,7 @@ If you've registered an existing volume, it will be de-registered with `dstack` 
     Daytona and Lium volumes can be mounted in any region of their respective backend.
 
 ??? info "Can I attach network volumes to multiple runs or instances?"
-    The `runpod` and `daytona` backends support mounting the same volume in multiple runs at the same time.
+    The `runpod`, `verda` and `daytona` backends support mounting the same volume in multiple runs at the same time.
     For `kubernetes`, the storage class and access modes must support sharing, such as `ReadWriteMany`.
 
 ## Instance volumes

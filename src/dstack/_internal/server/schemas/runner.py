@@ -2,7 +2,7 @@ from base64 import b64decode
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 
 from dstack._internal.core.models.common import CoreModel, NetworkMode
 from dstack._internal.core.models.repos.remote import RemoteRepoCreds
@@ -131,6 +131,7 @@ class SubmitBody(CoreModel):
 
 
 class HealthcheckResponse(CoreModel):
+    verda_sfs: bool = False
     service: str
     version: str
 
@@ -193,6 +194,7 @@ class MetricsResponse(CoreModel):
 
 
 class ShimVolumeInfo(CoreModel):
+    nfs_source: Optional[str] = Field(default=None, exclude_if=lambda value: value is None)
     backend: str
     name: str
     volume_id: str

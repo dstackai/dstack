@@ -940,6 +940,45 @@ projects:
 
 </div>
 
+#### Prepared boot volumes and shared filesystems
+
+Both features are opt-in. Add either or both to the Verda backend entry alongside `creds`.
+
+```yaml
+boot_volumes:
+  gpu-cache:
+    volume_id: 12345678-1234-1234-1234-123456789abc
+    region: FIN-03
+    ssh_fingerprint: SHA256:REPLACE_WITH_PROJECT_PUBLIC_KEY_FINGERPRINT
+shared_filesystem:
+  enabled: true
+```
+
+Prepare a detached OS disk in the target location with the project's SSH public key,
+Docker, compatible GPU drivers and a dstack-shim service that starts on boot. Use
+`ssh-keygen -lf project.pub` to obtain the fingerprint. Remove builder credentials and
+machine-specific identities before making the donor available. Clones receive no new
+startup script or SSH keys. For SFS, install the NFS client and use a shim built with
+Verda SFS support on both standard and prepared images.
+
+Select a donor by name on a task, service, dev environment or backend fleet.
+
+```yaml
+backend_options:
+  - type: verda
+    boot_volume: gpu-cache
+```
+
+A boot volume requires Verda. Each new VM boots from its own disposable clone.
+The fleet's choice applies when the run omits it. Conflicting choices exclude that fleet.
+Without a choice, runs use standard VMs. Replacing the donor ID excludes previous
+clones from reuse. A failed clone never triggers a standard boot.
+
+On a fleet, set `allowed_shared_filesystems` under the same Verda entry to a list of
+permitted dstack volume names. Omit it to allow all project volumes, or use `[]` to
+deny all Verda SFS mounts. The run chooses the [mount paths](volumes.md#verda-sfs).
+Enabling SFS allows project members to register filesystems accessible to the backend credentials.
+
 ### AMD Developer Cloud
 Log into your [AMD Developer Cloud](https://amd.digitalocean.com/login) account. Click `API` in the sidebar and click the button `Generate New Token`. 
 
