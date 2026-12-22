@@ -115,6 +115,9 @@ describe('Offers helpers', () => {
         expect(gpu.count).toEqual({ min: 2, max: 2 });
         expect(gpu.memory_mib).toBe(81920);
         expect(gpu.price).toEqual({ min: 2, max: 2 });
+
+        offer.availability_zone_prices = { 'us-west-2a': 2, 'us-west-2b': 3.5 };
+        expect(toOfferCard(offer).price).toEqual({ min: 2, max: 3.5 });
     });
 
     test.each([

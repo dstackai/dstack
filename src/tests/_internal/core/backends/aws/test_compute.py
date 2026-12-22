@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
-from typing import Iterator
-from unittest.mock import Mock
+from typing import Iterator, cast
+from unittest.mock import Mock, patch
 
 import boto3
 import pytest
@@ -10,9 +10,15 @@ from botocore.stub import Stubber
 from dstack._internal.core.backends.aws.compute import AWSCompute
 from dstack._internal.core.backends.aws.models import AWSAccessKeyCreds, AWSConfig
 from dstack._internal.core.backends.aws.resources import allocate_and_associate_eip
-from dstack._internal.core.errors import ComputeError
+from dstack._internal.core.errors import ComputeError, NoCapacityError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
+from dstack._internal.core.models.instances import InstanceOffer
+from dstack._internal.core.models.runs import JobProvisioningData
+from dstack._internal.server.testing.common import (
+    get_instance_configuration,
+    get_instance_offer_with_availability,
+)
 
 REGION = "us-east-1"
 PROVIDER_REF = "abc123def456"
@@ -277,3 +283,168 @@ class TestAllocateAndAssociateEip:
             provider_ref=PROVIDER_REF,
             backend_tags=None,
         ) == ("203.0.113.10", "eipalloc-1")
+
+
+def _get_catalog_offer(price: float, spot: bool, backend_data: dict) -> InstanceOffer:
+    offer = get_instance_offer_with_availability(
+        backend=BackendType.AWS, region=REGION, price=price, spot=spot
+    )
+    return InstanceOffer(
+        backend=offer.backend,
+        instance=offer.instance,
+        region=offer.region,
+        price=offer.price,
+        backend_data=backend_data,
+    )
+
+
+class TestGetAllOffersWithAvailability:
+    def _get_offers(self, compute: AWSCompute, catalog_offers: list[InstanceOffer]):
+        with (
+            patch(
+                "dstack._internal.core.backends.aws.compute.get_catalog_offers",
+                return_value=catalog_offers,
+            ),
+            patch.object(compute, "_get_regions_to_quotas", return_value={REGION: {}}),
+            patch.object(
+                compute,
+                "_get_regions_to_zones",
+                # The account has no access to use1-az2.
+                return_value={REGION: {"use1-az1": "us-east-1a", "use1-az4": "us-east-1b"}},
+            ),
+        ):
+            return compute.get_all_offers_with_availability(unallocated_resources=False)
+
+    def test_spot_offer_has_price_of_each_zone_of_the_account(self, compute: AWSCompute):
+        zone_prices = {"use1-az1": 3.0, "use1-az2": 1.0, "use1-az4": 2.0}
+        offers = self._get_offers(
+            compute,
+            [
+                _get_catalog_offer(
+                    price=1.0, spot=True, backend_data={"zone_prices": zone_prices}
+                ),
+                _get_catalog_offer(price=1.5, spot=False, backend_data={}),
+            ],
+        )
+
+        assert [o.price for o in offers] == [1.5, 2.0]
+        on_demand_offer, spot_offer = offers
+        assert spot_offer.availability_zones == ["us-east-1a", "us-east-1b"]
+        assert spot_offer.availability_zone_prices == {"us-east-1a": 3.0, "us-east-1b": 2.0}
+        assert spot_offer.backend_data == {}
+        assert on_demand_offer.availability_zones == ["us-east-1a", "us-east-1b"]
+        assert on_demand_offer.availability_zone_prices is None
+
+    def test_spot_offer_has_catalog_price_if_catalog_has_no_zone_prices(self, compute: AWSCompute):
+        offers = self._get_offers(
+            compute, [_get_catalog_offer(price=1.0, spot=True, backend_data={})]
+        )
+
+        assert len(offers) == 1
+        assert offers[0].price == 1.0
+        assert offers[0].availability_zones == ["us-east-1a", "us-east-1b"]
+        assert offers[0].availability_zone_prices is None
+
+    def test_excludes_spot_offer_with_no_zone_of_the_account(self, compute: AWSCompute):
+        offers = self._get_offers(
+            compute,
+            [
+                _get_catalog_offer(
+                    price=1.0, spot=True, backend_data={"zone_prices": {"use1-az2": 1.0}}
+                )
+            ],
+        )
+
+        assert offers == []
+
+
+class TestCreateInstance:
+    VPC_SUBNETS = {"subnet-b": "us-east-1b", "subnet-c": "us-east-1c"}
+
+    def _create_instance(
+        self, compute: AWSCompute, zones: list[str], price: float, zone_prices: bool
+    ) -> tuple[Mock, JobProvisioningData]:
+        offer = get_instance_offer_with_availability(
+            backend=BackendType.AWS, region=REGION, availability_zones=zones, price=price
+        )
+        if zone_prices:
+            offer.availability_zone_prices = dict.fromkeys(zones, price)
+
+        def get_vpc_id_subnets_ids(availability_zones=None, **kwargs):
+            subnets_ids = [
+                subnet_id
+                for subnet_id, zone in self.VPC_SUBNETS.items()
+                if availability_zones is None or zone in availability_zones
+            ]
+            if len(subnets_ids) == 0:
+                raise ComputeError("Failed to find public subnets")
+            return "vpc-1", subnets_ids
+
+        with (
+            patch.object(compute, "_get_maximum_efa_interfaces", return_value=0),
+            patch(
+                "dstack._internal.core.backends.aws.compute.get_vpc_id_subnets_ids_or_error",
+                side_effect=get_vpc_id_subnets_ids,
+            ) as get_vpc_id_subnets_ids_mock,
+            patch.object(
+                compute,
+                "_get_subnets_availability_zones",
+                side_effect=lambda subnets_ids, **kwargs: {
+                    subnet_id: self.VPC_SUBNETS[subnet_id] for subnet_id in subnets_ids
+                },
+            ),
+            patch.object(compute, "_get_image_id_and_username", return_value=("ami-1", "ubuntu")),
+            patch.object(compute, "_create_security_group", return_value="sg-1"),
+        ):
+            jpd = compute.create_instance(offer, get_instance_configuration(), None)
+        return get_vpc_id_subnets_ids_mock, jpd
+
+    def test_provisions_offer_with_zone_prices_in_its_zones_at_its_price(
+        self, compute: AWSCompute
+    ):
+        create_instances_mock = cast(Mock, compute.session).resource.return_value.create_instances
+        create_instances_mock.return_value = [
+            Mock(instance_id="i-1", capacity_reservation_id=None)
+        ]
+
+        get_vpc_id_subnets_ids_mock, jpd = self._create_instance(
+            compute, zones=["us-east-1a", "us-east-1c"], price=2.0, zone_prices=True
+        )
+
+        # Subnets are looked up for all zones, so that it is done once for all prices
+        assert get_vpc_id_subnets_ids_mock.call_args.kwargs["availability_zones"] is None
+        create_instances_mock.assert_called_once()
+        network_interface = create_instances_mock.call_args.kwargs["NetworkInterfaces"][0]
+        assert network_interface["SubnetId"] == "subnet-c"
+        assert jpd.availability_zone == "us-east-1c"
+        assert jpd.price == 2.0
+
+    def test_no_capacity_if_vpc_has_no_subnets_in_zones_of_offer_with_zone_prices(
+        self, compute: AWSCompute
+    ):
+        with pytest.raises(NoCapacityError):
+            self._create_instance(compute, zones=["us-east-1a"], price=1.0, zone_prices=True)
+
+        cast(Mock, compute.session).resource.return_value.create_instances.assert_not_called()
+
+    def test_looks_up_subnets_in_zones_of_offer_without_zone_prices(self, compute: AWSCompute):
+        create_instances_mock = cast(Mock, compute.session).resource.return_value.create_instances
+        create_instances_mock.return_value = [
+            Mock(instance_id="i-1", capacity_reservation_id=None)
+        ]
+
+        get_vpc_id_subnets_ids_mock, jpd = self._create_instance(
+            compute, zones=["us-east-1a", "us-east-1c"], price=2.0, zone_prices=False
+        )
+
+        assert get_vpc_id_subnets_ids_mock.call_args.kwargs["availability_zones"] == [
+            "us-east-1a",
+            "us-east-1c",
+        ]
+        assert jpd.availability_zone == "us-east-1c"
+
+    def test_error_if_vpc_has_no_subnets_in_zones_of_offer_without_zone_prices(
+        self, compute: AWSCompute
+    ):
+        with pytest.raises(ComputeError):
+            self._create_instance(compute, zones=["us-east-1a"], price=1.0, zone_prices=False)

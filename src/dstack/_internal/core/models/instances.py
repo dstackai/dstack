@@ -214,6 +214,12 @@ class InstanceOffer(CoreModel):
 class InstanceOfferWithAvailability(InstanceOffer):
     availability: InstanceAvailability
     availability_zones: Optional[List[str]] = None
+    availability_zone_prices: Optional[Dict[str, float]] = None
+    """
+    The price in each of `availability_zones`, if the price depends on the zone, e.g. AWS spot.
+    `price` is then the lowest of them. The instance costs the price of the zone it is
+    provisioned in: the server tries the offer one price at a time, cheapest first.
+    """
     instance_runtime: InstanceRuntime = InstanceRuntime.SHIM
     blocks: int = 1
     total_blocks: int = 1

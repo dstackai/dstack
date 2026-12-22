@@ -77,6 +77,7 @@ from dstack._internal.server.testing.common import (
     get_fleet_configuration,
     get_fleet_spec,
     get_instance_offer_with_availability,
+    get_instance_offer_with_zone_prices,
     get_job_provisioning_data,
     get_job_runtime_data,
     get_run_spec,
@@ -2815,6 +2816,63 @@ class TestGetRunPlan:
         assert job_plan["total_offers"] == 1
         assert len(job_plan["offers"]) == 1
         assert job_plan["offers"][0]["price"] == 1.0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_offer_with_zone_prices_within_fleet_max_price(
+        self,
+        test_db,
+        session: AsyncSession,
+        client: AsyncClient,
+    ) -> None:
+        user = await create_user(session=session, global_role=GlobalRole.USER)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session,
+            project=project,
+            user=user,
+            project_role=ProjectRole.USER,
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        await create_fleet(
+            session=session,
+            project=project,
+            spec=get_fleet_spec(profile=Profile(backends=[BackendType.AWS], max_price=2.06)),
+        )
+        run_spec = get_run_spec(repo_id=repo.name)
+        body = {"run_spec": run_spec.model_dump()}
+
+        backend_mock_aws = Mock()
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backends",
+            mock_lease([backend_mock_aws]),
+        ):
+            backend_mock_aws.TYPE = BackendType.AWS
+            backend_mock_aws.compute.return_value.get_offers.return_value = [
+                get_instance_offer_with_zone_prices(
+                    {"us-west-2a": 1.17, "us-west-2b": 2.0563, "us-west-2c": 2.0615},
+                    backend=BackendType.AWS,
+                    region="us-west-2",
+                    spot=True,
+                )
+            ]
+
+            response = await client.post(
+                f"/api/project/{project.name}/runs/get_plan",
+                headers=get_auth_headers(user.token),
+                json=body,
+            )
+
+        assert response.status_code == 200, response.json()
+        job_plan = response.json()["job_plans"][0]
+        assert job_plan["total_offers"] == 1
+        assert len(job_plan["offers"]) == 1
+        assert job_plan["offers"][0]["price"] == 1.17
+        assert job_plan["offers"][0]["availability_zone_prices"] == {
+            "us-west-2a": 1.17,
+            "us-west-2b": 2.0563,
+        }
+        assert job_plan["max_price"] == 2.0563
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)

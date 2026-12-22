@@ -46,7 +46,10 @@ from dstack._internal.server.services.instances import (
     get_instance_requirements,
 )
 from dstack._internal.server.services.logging import fmt
-from dstack._internal.server.services.offers import get_instance_offer_with_restricted_az
+from dstack._internal.server.services.offers import (
+    OffersToTry,
+    get_instance_offer_with_restricted_az,
+)
 from dstack._internal.server.services.placement import (
     can_use_placement_groups,
     get_fleet_placement_group_models,
@@ -128,16 +131,19 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
             include_only_create_instance_supported_backends=True,
         )
 
-        offers_iter = iter(offers)
-        offers_tried = 0
         # Limit number of offers tried to prevent long-running processing in case all offers fail.
-        while offers_tried < server_settings.MAX_OFFERS_TRIED:
-            backend_with_instance_offer = next(offers_iter, None)
-            if backend_with_instance_offer is None:
-                break
-            backend, instance_offer = backend_with_instance_offer
-
+        # An offer with zone prices is tried one price at a time, in the master's zone.
+        offers_to_try = OffersToTry(
+            offers,
+            max_offers=server_settings.MAX_OFFERS_TRIED,
+            restrict_zones=lambda offer: get_instance_offer_with_restricted_az(
+                instance_offer=offer,
+                master_job_provisioning_data=master_job_provisioning_data,
+            ),
+        )
+        for backend, instance_offer in offers_to_try:
             if instance_offer.backend not in BACKENDS_WITH_CREATE_INSTANCE_SUPPORT:
+                offers_to_try.skip()
                 continue
             compute = backend.compute()
             assert isinstance(compute, ComputeWithCreateInstanceSupport)
@@ -169,6 +175,7 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
                     compute=compute,
                 )
                 if placement_group_model is None:
+                    offers_to_try.skip()
                     continue
                 if created_placement_group_model:
                     placement_group_models.append(placement_group_model)
@@ -181,7 +188,6 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
                 instance_offer.region,
                 instance_offer.price,
             )
-            offers_tried += 1
             try:
                 job_provisioning_data = await run_async(
                     compute.create_instance,
@@ -190,7 +196,7 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
                     placement_group_model_to_placement_group_optional(placement_group_model),
                 )
             except SkipOffer as exc:
-                offers_tried -= 1
+                offers_to_try.skip()
                 logger.info(
                     "%s launch in %s/%s skipped: %s",
                     instance_offer.instance.name,

@@ -121,7 +121,9 @@ from dstack._internal.server.services.jobs import (
 from dstack._internal.server.services.locking import get_locker
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.offers import (
+    OffersToTry,
     get_instance_offer_with_restricted_az,
+    get_instance_offer_with_volumes_az,
     get_offers_by_requirements,
 )
 from dstack._internal.server.services.orphan_cleanup import issue_provider_ref
@@ -2487,17 +2489,18 @@ async def _provision_new_capacity(
             ),
         )
         extra_authorized_keys = get_extra_authorized_keys(run.run_spec)
-        offers_iter = iter(offers)
-        offers_tried = 0
-        offers_taken = 0
+        # Limit number of offers tried to prevent long-running processing in case all offers fail.
+        # An offer with zone prices is tried one price at a time, in the zones the job can use.
+        offers_to_try = OffersToTry(
+            offers,
+            max_offers=settings.MAX_OFFERS_TRIED,
+            restrict_zones=lambda offer: _restrict_offer_zones(
+                offer, master_job_provisioning_data, volumes
+            ),
+        )
         skip_reasons: list[str] = []
         offer_errors: list[_OfferAttemptError] = []
-        while offers_tried < settings.MAX_OFFERS_TRIED:
-            backend_with_offer = next(offers_iter, None)
-            if backend_with_offer is None:
-                break
-            offers_taken += 1
-            backend, offer = backend_with_offer
+        for backend, offer in offers_to_try:
             logger.debug(
                 "%s: trying %s in %s/%s for $%0.4f per hour",
                 fmt(job_model),
@@ -2538,12 +2541,12 @@ async def _provision_new_capacity(
                 )
                 if placement_group_model is None:
                     skip_reasons.append("no compatible placement group")
+                    offers_to_try.skip()
                     continue
                 if placement_group_model.id not in known_placement_group_ids:
                     new_placement_group_models.append(placement_group_model)
                     placement_group_models.append(placement_group_model)
                     known_placement_group_ids.add(placement_group_model.id)
-            offers_tried += 1
             try:
                 # Use run_jobs only for a real batch (2+ jobs). A 1-job batch must
                 # stay on run_job: Slurm gets node_count=1 there, and RunPod's
@@ -2571,7 +2574,7 @@ async def _provision_new_capacity(
                         effective_profile=profile,
                         placement_group_cleanup=_build_placement_group_cleanup(
                             fleet_model=fleet_model,
-                            offers_tried=offers_tried,
+                            offers_tried=offers_to_try.offers_tried,
                             selected_placement_group_id=(
                                 None if placement_group_model is None else placement_group_model.id
                             ),
@@ -2605,7 +2608,7 @@ async def _provision_new_capacity(
                     effective_profile=profile,
                     placement_group_cleanup=_build_placement_group_cleanup(
                         fleet_model=fleet_model,
-                        offers_tried=offers_tried,
+                        offers_tried=offers_to_try.offers_tried,
                         selected_placement_group_id=(
                             None if placement_group_model is None else placement_group_model.id
                         ),
@@ -2613,7 +2616,7 @@ async def _provision_new_capacity(
                     ),
                 )
             except SkipOffer as e:
-                offers_tried -= 1
+                offers_to_try.skip()
                 skip_reasons.append(str(e) or "offer skipped")
                 logger.info(
                     "%s: %s launch in %s/%s skipped: %s",
@@ -2650,16 +2653,16 @@ async def _provision_new_capacity(
                 fleet_name=fleet_model.name,
                 attempts=_NewCapacityAttempts(
                     total=len(offers),
-                    tried=offers_tried,
+                    tried=offers_to_try.offers_tried,
                     skip_reasons=skip_reasons,
                     errors=offer_errors,
                     # Offers are left only if the attempt limit, not the offer list, ended the loop.
-                    limit_reached=offers_taken < len(offers),
+                    limit_reached=offers_to_try.limit_reached,
                 ),
             ),
             placement_group_cleanup=_build_placement_group_cleanup(
                 fleet_model=fleet_model,
-                offers_tried=offers_tried,
+                offers_tried=offers_to_try.offers_tried,
                 selected_placement_group_id=None,
                 new_placement_group_models=new_placement_group_models,
             ),
@@ -2784,6 +2787,19 @@ def _get_effective_profile_and_requirements(
         return None
     # TODO: Respect fleet provisioning properties such as tags.
     return effective_profile, requirements
+
+
+def _restrict_offer_zones(
+    offer: InstanceOfferWithAvailability,
+    master_job_provisioning_data: Optional[JobProvisioningData],
+    volumes: list[list[Volume]],
+) -> InstanceOfferWithAvailability:
+    if master_job_provisioning_data is not None:
+        offer = get_instance_offer_with_restricted_az(
+            instance_offer=offer,
+            master_job_provisioning_data=master_job_provisioning_data,
+        )
+    return get_instance_offer_with_volumes_az(offer, _get_offer_volumes(volumes, offer))
 
 
 def _get_offer_volumes(

@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from dstack._internal.core.errors import NoCapacityError, ProvisioningError
+from dstack._internal.core.errors import NoCapacityError, ProvisioningError, SkipOffer
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.fleets import FleetNodesSpec, InstanceGroupPlacement
 from dstack._internal.core.models.instances import (
@@ -33,6 +33,7 @@ from dstack._internal.server.testing.common import (
     get_fleet_spec,
     get_instance_configuration,
     get_instance_offer_with_availability,
+    get_instance_offer_with_zone_prices,
     get_job_provisioning_data,
     get_placement_group_provisioning_data,
     mock_lease,
@@ -204,6 +205,117 @@ class TestCloudProvisioning:
         await session.refresh(instance)
         assert instance.status == InstanceStatus.TERMINATED
         assert instance.termination_reason == InstanceTerminationReason.NO_OFFERS
+
+    @pytest.mark.parametrize(
+        ["max_offers_tried", "expected_prices"],
+        [
+            pytest.param(25, [1.0, 2.0, 4.0], id="all-offers"),
+            # An offer counts once, and all its zones are tried.
+            pytest.param(1, [1.0, 4.0], id="attempt-limit"),
+        ],
+    )
+    async def test_tries_zones_in_price_order_and_sets_zone_price(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: InstanceWorker,
+        max_offers_tried: int,
+        expected_prices: list[float],
+    ):
+        project = await create_project(session=session)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.PENDING,
+        )
+        aws_mock = Mock()
+        aws_mock.TYPE = BackendType.AWS
+        aws_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+        aws_mock.compute.return_value.get_offers.return_value = [
+            get_instance_offer_with_zone_prices(
+                {"us-west-2a": 1.0, "us-west-2b": 4.0}, backend=BackendType.AWS, region="us-west-2"
+            ),
+            get_instance_offer_with_zone_prices(
+                {"us-east-1a": 2.0}, backend=BackendType.AWS, region="us-east-1"
+            ),
+        ]
+
+        def create_instance_mock(instance_offer, *args, **kwargs):
+            if instance_offer.price < 4.0:
+                raise NoCapacityError()
+            return get_job_provisioning_data(
+                backend=instance_offer.backend,
+                region=instance_offer.region,
+                price=instance_offer.price,
+            )
+
+        aws_mock.compute.return_value.create_instance.side_effect = create_instance_mock
+        with (
+            patch(
+                "dstack._internal.server.services.backends.cache.lease_project_backends",
+                mock_lease([aws_mock]),
+            ),
+            patch(
+                "dstack._internal.server.settings.MAX_OFFERS_TRIED",
+                max_offers_tried,
+            ),
+        ):
+            await process_instance(session, worker, instance)
+
+        await session.refresh(instance)
+        create_instance_calls = aws_mock.compute.return_value.create_instance.call_args_list
+        assert [c.args[0].price for c in create_instance_calls] == expected_prices
+        assert instance.status == InstanceStatus.PROVISIONING
+        assert instance.price == 4.0
+
+    async def test_skipped_offer_does_not_count_and_its_other_zones_are_not_tried(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: InstanceWorker,
+    ):
+        project = await create_project(session=session)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.PENDING,
+        )
+        aws_mock = Mock()
+        aws_mock.TYPE = BackendType.AWS
+        aws_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+        aws_mock.compute.return_value.get_offers.return_value = [
+            get_instance_offer_with_zone_prices(
+                {"us-west-2a": 1.0, "us-west-2b": 4.0}, backend=BackendType.AWS, region="us-west-2"
+            ),
+            get_instance_offer_with_zone_prices(
+                {"us-east-1a": 2.0}, backend=BackendType.AWS, region="us-east-1"
+            ),
+        ]
+
+        def create_instance_mock(instance_offer, *args, **kwargs):
+            if instance_offer.region == "us-west-2":
+                raise SkipOffer("region is skipped")
+            return get_job_provisioning_data(
+                backend=instance_offer.backend,
+                region=instance_offer.region,
+                price=instance_offer.price,
+            )
+
+        aws_mock.compute.return_value.create_instance.side_effect = create_instance_mock
+        with (
+            patch(
+                "dstack._internal.server.services.backends.cache.lease_project_backends",
+                mock_lease([aws_mock]),
+            ),
+            patch("dstack._internal.server.settings.MAX_OFFERS_TRIED", 1),
+        ):
+            await process_instance(session, worker, instance)
+
+        await session.refresh(instance)
+        create_instance_calls = aws_mock.compute.return_value.create_instance.call_args_list
+        assert [c.args[0].price for c in create_instance_calls] == [1.0, 2.0]
+        assert instance.status == InstanceStatus.PROVISIONING
+        assert instance.price == 2.0
 
     async def test_fails_if_no_offers(
         self,
@@ -569,6 +681,76 @@ class TestCloudProvisioning:
         assert gcp_mock.compute.return_value.get_offers.call_count == 0
         assert gcp_mock.compute.return_value.create_instance.call_count == 0
         assert aws_mock.compute.return_value.create_instance.call_count == 1
+
+    async def test_tries_offer_with_zone_prices_in_master_zone_at_its_price(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: InstanceWorker,
+    ):
+        project = await create_project(session=session)
+        fleet = await create_fleet(
+            session,
+            project,
+            spec=get_fleet_spec(
+                conf=get_fleet_configuration(
+                    placement=InstanceGroupPlacement.CLUSTER,
+                    nodes=FleetNodesSpec(min=2, target=2, max=2),
+                )
+            ),
+        )
+        master_instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.IDLE,
+            job_provisioning_data=get_job_provisioning_data(
+                backend=BackendType.AWS,
+                region="us-east-1",
+                availability_zone="us-east-1b",
+            ),
+            instance_num=0,
+        )
+        sibling_instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.PENDING,
+            offer=None,
+            job_provisioning_data=None,
+            instance_num=1,
+        )
+        await _set_current_master_instance(session, fleet, master_instance)
+
+        aws_mock = Mock()
+        aws_mock.TYPE = BackendType.AWS
+        aws_mock.compute.return_value = Mock(spec=ComputeMockSpec)
+        aws_mock.compute.return_value.get_offers.return_value = [
+            get_instance_offer_with_zone_prices(
+                {"us-east-1a": 1.0, "us-east-1b": 2.0}, backend=BackendType.AWS, region="us-east-1"
+            )
+        ]
+        aws_mock.compute.return_value.create_instance.side_effect = (
+            lambda instance_offer, *args, **kwargs: get_job_provisioning_data(
+                backend=BackendType.AWS,
+                region="us-east-1",
+                availability_zone="us-east-1b",
+                price=instance_offer.price,
+            )
+        )
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backends",
+            mock_lease([aws_mock]),
+        ):
+            await process_instance(session, worker, sibling_instance)
+
+        await session.refresh(sibling_instance)
+        create_instance_calls = aws_mock.compute.return_value.create_instance.call_args_list
+        assert [
+            (c.args[0].availability_zones, c.args[0].price) for c in create_instance_calls
+        ] == [(["us-east-1b"], 2.0)]
+        assert sibling_instance.status == InstanceStatus.PROVISIONING
+        assert sibling_instance.price == 2.0
 
     async def test_non_master_does_not_create_new_placement_group_without_master_pg(
         self,

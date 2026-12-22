@@ -200,12 +200,29 @@ class AWSCompute(
             quota = _has_quota(regions_to_quotas[offer.region], offer.instance.name)
             if quota is not None and not quota:
                 availability = InstanceAvailability.NO_QUOTA
-            availability_offers.append(
-                offer.with_availability(
-                    availability=availability,
-                    availability_zones=regions_to_zones[offer.region],
+            zones = regions_to_zones[offer.region]
+            zone_prices = _get_zone_prices(offer, zones)
+            if zone_prices is None:
+                availability_offers.append(
+                    offer.with_availability(
+                        availability=availability,
+                        availability_zones=list(zones.values()),
+                    )
                 )
-            )
+            elif len(zone_prices) > 0:
+                # The spot price is set per zone: the offer costs `price` in its cheapest zone.
+                availability_offers.append(
+                    offer.with_availability(
+                        availability=availability,
+                        availability_zones=list(zone_prices),
+                        availability_zone_prices=zone_prices,
+                        price=min(zone_prices.values()),
+                        backend_data={},
+                    )
+                )
+        # The catalog is sorted by price, and the lowest price among the account's zones
+        # may differ from the catalog's.
+        availability_offers.sort(key=lambda o: o.price)
         return availability_offers
 
     def get_offer_disk_size_range(
@@ -344,18 +361,26 @@ class AWSCompute(
         is_capacity_block = False
         reservation_tenancy = None
         try:
+            # An offer with zone prices is tried one price at a time, each time in the zones
+            # of that price. Subnets are then looked up once for all zones, and the zones
+            # the VPC has no subnets in are not tried.
+            has_zone_prices = instance_offer.availability_zone_prices is not None
             vpc_id, subnets_ids = self._get_vpc_id_subnets_ids_or_error(
                 ec2_client=ec2_client,
                 config=self.config,
                 region=instance_offer.region,
                 allocate_public_ip=allocate_public_ip,
-                availability_zones=zones,
+                availability_zones=None if has_zone_prices else zones,
             )
             subnet_id_to_az_map = self._get_subnets_availability_zones(
                 ec2_client=ec2_client,
                 region=instance_offer.region,
                 subnets_ids=subnets_ids,
             )
+            if has_zone_prices and zones is not None:
+                subnet_id_to_az_map = {k: v for k, v in subnet_id_to_az_map.items() if v in zones}
+                if len(subnet_id_to_az_map) == 0:
+                    raise NoCapacityError()
             if instance_config.reservation:
                 reservation = aws_resources.get_reservation(
                     ec2_client=ec2_client,
@@ -1149,7 +1174,7 @@ class AWSCompute(
         self,
         session: boto3.Session,
         regions: List[str],
-    ) -> Dict[str, List[str]]:
+    ) -> Dict[str, Dict[str, str]]:
         return _get_regions_to_zones(session=session, regions=regions)
 
     def _get_vpc_id_subnets_ids_or_error_cache_key(
@@ -1444,13 +1469,28 @@ def _has_quota(quotas: Dict[str, int], instance_name: str) -> Optional[bool]:
     return quota > 0
 
 
-def _get_regions_to_zones(session: boto3.Session, regions: List[str]) -> Dict[str, List[str]]:
+def _get_zone_prices(offer: InstanceOffer, zones: Dict[str, str]) -> Optional[Dict[str, float]]:
+    """
+    Returns the offer's spot price in each of the account's zones, by zone name,
+    or `None` if the catalog has no prices per zone for the offer.
+    The catalog has them by zone ID, since zone names differ between accounts.
+    """
+    zone_id_prices = offer.backend_data.get("zone_prices")
+    if not offer.instance.resources.spot or zone_id_prices is None:
+        return None
+    return {zones[zone_id]: price for zone_id, price in zone_id_prices.items() if zone_id in zones}
+
+
+def _get_regions_to_zones(session: boto3.Session, regions: List[str]) -> Dict[str, Dict[str, str]]:
+    """
+    Returns zone names by zone ID for each region.
+    """
     regions_to_zones = {}
     with ThreadPoolExecutor(max_workers=12) as executor:
         future_to_region = {}
         for region in regions:
             future = executor.submit(
-                aws_resources.get_availability_zones,
+                aws_resources.get_availability_zones_by_id,
                 session.client("ec2", region_name=region),
                 region,
             )

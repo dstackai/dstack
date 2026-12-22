@@ -113,6 +113,7 @@ declare interface IInstanceOffer {
     region: string;
     instance: NonNullable<IInstance['instance_type']>;
     price: number;
+    availability_zone_prices?: Record<string, number> | null;
     availability: TAvailability;
 }
 

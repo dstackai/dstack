@@ -18,10 +18,15 @@ def print_offers_table(
     table.add_column("BACKEND", style="grey58", ratio=2)
     table.add_column("RESOURCES", ratio=4)
     table.add_column("INSTANCE TYPE", style="grey58", no_wrap=True, ratio=2)
-    table.add_column("PRICE", style="grey58", ratio=1)
+    prices = [format_offer_price(offer) for offer in offers]
+    if any(".." in price for price in prices):
+        # A price range doesn't fit the column's share of a narrow terminal
+        table.add_column("PRICE", style="grey58", no_wrap=True)
+    else:
+        table.add_column("PRICE", style="grey58", ratio=1)
     table.add_column()
 
-    for i, offer in enumerate(offers, start=1):
+    for i, (offer, price) in enumerate(zip(offers, prices), start=1):
         r = offer.instance.resources
 
         instance = offer.instance.name
@@ -32,7 +37,7 @@ def print_offers_table(
             format_backend(offer.backend, offer.region),
             r.pretty_format(include_spot=True),
             instance,
-            f"${offer.price:.4f}".rstrip("0").rstrip("."),
+            price,
             format_instance_availability(offer.availability),
             style=None if i == 1 or not mute_tail_rows else "secondary",
         )
@@ -47,3 +52,16 @@ def print_offers_table(
                 f"[secondary] Shown {len(offers)} of {total_offers} offers, "
                 f"{formatted_max_price} max[/]"
             )
+
+
+def format_offer_price(offer: InstanceOfferWithAvailability, decimals: int = 4) -> str:
+    """
+    Returns the offer's price, e.g. `$1.17`, or the range of its prices if the price depends
+    on the availability zone, e.g. `$1.17..2.1143`.
+    """
+    prices = [offer.price]
+    if offer.availability_zone_prices:
+        zone_prices = offer.availability_zone_prices.values()
+        if min(zone_prices) != max(zone_prices):
+            prices = [min(zone_prices), max(zone_prices)]
+    return "$" + "..".join(f"{price:.{decimals}f}".rstrip("0").rstrip(".") for price in prices)

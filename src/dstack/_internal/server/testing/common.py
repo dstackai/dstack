@@ -1134,6 +1134,19 @@ def get_instance_offer_with_availability(
     )
 
 
+def get_instance_offer_with_zone_prices(
+    zone_prices: Dict[str, float], **kwargs
+) -> InstanceOfferWithAvailability:
+    """
+    Returns an offer whose price depends on the availability zone, e.g. AWS spot.
+    """
+    offer = get_instance_offer_with_availability(
+        availability_zones=list(zone_prices), price=min(zone_prices.values()), **kwargs
+    )
+    offer.availability_zone_prices = dict(zone_prices)
+    return offer
+
+
 def get_remote_connection_info(
     host: str = "10.0.0.10",
     port: int = 22,
