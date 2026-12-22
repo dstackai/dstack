@@ -383,7 +383,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
     To match router workers to replicas, `dstack` reads the worker ID from the metrics of the Dynamo system server, so it sets `DYN_SYSTEM_PORT` to the service `port` in worker groups. Dynamo rejects system ports above 32767, so the service `port` must be 32767 or lower.
 
-    If a new worker's model configuration differs from that of the current workers, for example, in `--max-model-len`, the router routes requests to it only once all current workers are gone. `dstack` considers such a worker ready right away, so that the rolling deployment can replace the current workers, and reports it with an event. Until the last current worker stops, only the current workers serve requests. Once it stops, requests fail until the router notices that it's gone and switches to the new workers, which can take up to 30 seconds.
+    If a new worker's model configuration differs from that of the current workers, for example, in `--max-model-len`, the router routes requests to it only once all current workers are gone. `dstack` considers such a worker ready right away, so that the rolling deployment can replace the current workers, and reports it with an event. Until the last current worker stops, only the current workers serve requests. Once it stops, requests fail until the router notices that it's gone and switches to the new workers, which can take about 30 seconds. Each worker group, such as prefill or decode workers, switches separately, so with several groups requests can fail for longer, until the last group switches.
 
     A rolling deployment can set `worker` on an existing group, but cannot unset it.
 
