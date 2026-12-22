@@ -5,6 +5,7 @@ import { useLayoutContext } from '../../App';
 import { heroButtonStyle } from '../../cloudscape-theme';
 import { HeroSquircle } from '../../components/HeroSquircle';
 import { highlightTerms } from '../../components/highlightTerms';
+import { DOCS_URL } from '../../routes';
 import { ExploreSection } from './ExploreSection';
 import { GetStartedSection } from './GetStartedSection';
 import { TrustedBySection } from './TrustedBySection';
@@ -58,15 +59,8 @@ export function HomePage() {
             >
               Get started
             </Button>
-            <Button
-              fullWidth
-              href="https://calendly.com/dstackai/discovery-call"
-              target="_blank"
-              iconName="external"
-              iconAlign="right"
-              style={heroButtonStyle}
-            >
-              Book a demo
+            <Button fullWidth href={DOCS_URL} style={heroButtonStyle}>
+              View docs
             </Button>
           </div>
         </div>

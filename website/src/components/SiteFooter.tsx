@@ -38,16 +38,10 @@ const socialLinks: { label: string; href: string; path: string }[] = [
 const footerColumns: FooterColumn[] = [
   {
     heading: 'Documentation',
-    // TODO: Add the dstack Factory and dstack Sky docs once they're published.
-    links: [{ label: 'dstack', href: DOCS_URL }],
-  },
-  {
-    heading: 'Examples',
     links: [
-      { label: 'Training', href: docsUrl('examples/training/trl/') },
-      { label: 'Clusters', href: docsUrl('examples/clusters/aws/') },
-      { label: 'Inference', href: docsUrl('examples/inference/sglang/') },
-      { label: 'Accelerators', href: docsUrl('examples/accelerators/amd/') },
+      { label: 'dstack', href: DOCS_URL },
+      { label: 'dstack Factory', href: docsUrl('factory/') },
+      { label: 'dstack Sky', href: docsUrl('sky/') },
     ],
   },
   {
