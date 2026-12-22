@@ -29,6 +29,7 @@ It streamlines development, training, and inference, and is compatible with any 
 - [2026/08] [dstack 0.21.2: Node groups](https://github.com/dstackai/dstack/releases/tag/0.21.2)
 - [2026/08] [dstack 0.21.0: Pydantic v2, Gateway replicas](https://github.com/dstackai/dstack/releases/tag/0.21.0)
 - [2026/07] [dstack 0.20.29: Presets — agent-driven inference optimization](https://dstack.ai/docs/concepts/presets/)
+- [2026/07] [dstack 0.20.28: OpenTelemetry integration](https://github.com/dstackai/dstack/releases/tag/0.20.28)
 - [2026/07] [dstack 0.20.27: Slurm backend](https://github.com/dstackai/dstack/releases/tag/0.20.27)
 - [2026/05] [dstack 0.20.21: Kubernetes multiple clusters](https://github.com/dstackai/dstack/releases/tag/0.20.21)
 - [2026/05] [dstack 0.20.20: NVIDIA Dynamo integration](https://github.com/dstackai/dstack/releases/tag/0.20.20)
