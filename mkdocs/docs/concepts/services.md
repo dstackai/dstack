@@ -266,7 +266,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
       - name: frontend
         replicas: 1
         # The vLLM image provides vLLM's GLM tool call and reasoning parsers
-        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           - |
@@ -284,7 +284,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
       - name: worker
         replicas: 2
-        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           # vLLM binds the KV events endpoint only if it's a wildcard address, otherwise it connects
@@ -293,6 +293,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
               --model $MODEL_ID \
               --max-model-len 65536 \
               --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
+        worker: true
         resources:
           gpu: H200
           disk: 200GB..
@@ -508,7 +509,7 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
       - name: frontend
         replicas: 1
         # The vLLM image provides vLLM's GLM tool call and reasoning parsers
-        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           - |
@@ -527,7 +528,7 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
       # Only prefill workers publish KV events, as Dynamo's decode routing ignores prefix overlap
       - name: prefill-worker
         replicas: 4
-        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
@@ -539,13 +540,14 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
               --disaggregation-mode prefill \
               --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}' \
               --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
+        worker: true
         resources:
           gpu: H200
           disk: 200GB..
 
       - name: decode-worker
         replicas: 8
-        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
@@ -555,6 +557,7 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
               --max-model-len 65536 \
               --disaggregation-mode decode \
               --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
+        worker: true
         resources:
           gpu: H200
           disk: 200GB..
