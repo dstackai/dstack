@@ -146,7 +146,8 @@ class GatewayProxyQuotas(BaseProxyQuotas):
         Replaces the quotas. An import that is not in `quotas` has no quotas and is not priced.
         A changed quota applies to what is counted so far, also if a sync in between
         left the import out, e.g. while its service was stopped.
-        Replaces the owners with a balance unless `owners_with_balance` is `None`.
+        Replaces the owners with a balance unless `owners_with_balance` is `None`,
+        and the gateway's metering unless `metering` is `None`.
 
         `metering` is the gateway's metering of the UTC day of `hour`, which includes
         the replica's batches up to `last_batch_no`. What it rose by since the previous sync,
@@ -173,10 +174,11 @@ class GatewayProxyQuotas(BaseProxyQuotas):
             owners_with_balance=(
                 None if self._owners_with_balance is None else list(self._owners_with_balance)
             ),
-            metering=metering,
-            hour=hour,
-            last_batch_no=last_batch_no,
         )
+        if self._metering is not None:
+            self._last_sync.metering = list(self._metering.totals.values())
+            self._last_sync.hour = self._metering.hour
+            self._last_sync.last_batch_no = self._metering.last_batch_no
 
     def save(self) -> None:
         """Writes the last sync to the file atomically."""
