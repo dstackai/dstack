@@ -594,7 +594,9 @@ class TestCheckCanUpdateRunSpecWorker:
 
 class TestValidateRunSpecReadinessGateEnv:
     @staticmethod
-    def _run_spec(*, router_type: str, env: dict[str, str], worker: bool = True) -> RunSpec:
+    def _run_spec(
+        *, router_type: str, env: dict[str, str], worker: bool = True, port: int = 8000
+    ) -> RunSpec:
         worker_group: dict[str, Any] = {"name": "worker", "commands": ["worker"], "count": 1}
         if worker:
             worker_group["worker"] = True
@@ -602,7 +604,7 @@ class TestValidateRunSpecReadinessGateEnv:
             ServiceConfiguration.model_validate(
                 {
                     "type": "service",
-                    "port": 8000,
+                    "port": port,
                     "image": "debian",
                     "env": env,
                     "replicas": [
@@ -619,22 +621,35 @@ class TestValidateRunSpecReadinessGateEnv:
         )
 
     @pytest.mark.parametrize(
-        ("router_type", "env", "worker"),
+        ("router_type", "env", "worker", "port"),
         [
-            pytest.param("dynamo", {}, True, id="dynamo-unset"),
-            pytest.param("dynamo", {"DYN_SYSTEM_PORT": "8000"}, True, id="dynamo-service-port"),
-            pytest.param("dynamo", {"DYN_SYSTEM_PORT": "9000"}, False, id="dynamo-no-workers"),
-            pytest.param("smg", {"DYN_SYSTEM_PORT": "9000"}, True, id="smg"),
+            pytest.param("dynamo", {}, True, 8000, id="dynamo-unset"),
+            pytest.param(
+                "dynamo", {"DYN_SYSTEM_PORT": "8000"}, True, 8000, id="dynamo-service-port"
+            ),
+            pytest.param("dynamo", {}, True, 32767, id="dynamo-max-port"),
+            pytest.param(
+                "dynamo", {"DYN_SYSTEM_PORT": "9000"}, False, 40000, id="dynamo-no-workers"
+            ),
+            pytest.param("smg", {"DYN_SYSTEM_PORT": "9000"}, True, 40000, id="smg"),
         ],
     )
-    def test_accepts(self, router_type: str, env: dict[str, str], worker: bool):
-        _validate(self._run_spec(router_type=router_type, env=env, worker=worker))
+    def test_accepts(self, router_type: str, env: dict[str, str], worker: bool, port: int):
+        _validate(self._run_spec(router_type=router_type, env=env, worker=worker, port=port))
 
     def test_rejects_dynamo_system_port_other_than_service_port(self):
         run_spec = self._run_spec(router_type="dynamo", env={"DYN_SYSTEM_PORT": "9000"})
         with pytest.raises(
             ServerClientError,
             match="Replica group 'worker' is a worker, so `DYN_SYSTEM_PORT` must be unset or 8000",
+        ):
+            _validate(run_spec)
+
+    def test_rejects_dynamo_worker_port_above_max_system_port(self):
+        run_spec = self._run_spec(router_type="dynamo", env={}, port=32768)
+        with pytest.raises(
+            ServerClientError,
+            match="Replica group 'worker' is a worker, so `port` must be 32767 or lower",
         ):
             _validate(run_spec)
 

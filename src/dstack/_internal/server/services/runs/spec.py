@@ -21,7 +21,11 @@ from dstack._internal.core.services.diff import ModelDiff, diff_models
 from dstack._internal.server import settings
 from dstack._internal.server.models import UserModel
 from dstack._internal.server.services.docker import is_valid_docker_volume_target
-from dstack._internal.server.services.readiness_gates import get_readiness_gate_env
+from dstack._internal.server.services.readiness_gates import (
+    DYNAMO_MAX_SYSTEM_PORT,
+    DYNAMO_SYSTEM_PORT_ENV,
+    get_readiness_gate_env,
+)
 from dstack._internal.server.services.resources import (
     set_default_gpu_spec,
     set_default_gpu_spec_vendor,
@@ -289,6 +293,12 @@ def _validate_readiness_gate_env(configuration: ServiceConfiguration) -> None:
     for group in configuration.replica_groups:
         assert group.name is not None, "Replica group name is set by validation"
         for key, value in get_readiness_gate_env(configuration, group.name).items():
+            if key == DYNAMO_SYSTEM_PORT_ENV and int(value) > DYNAMO_MAX_SYSTEM_PORT:
+                raise ServerClientError(
+                    f"Replica group '{group.name}' is a worker, so `port` must be"
+                    f" {DYNAMO_MAX_SYSTEM_PORT} or lower: dstack sets `{key}` to it, and Dynamo"
+                    " rejects higher values"
+                )
             if key in configuration.env and configuration.env[key] != value:
                 raise ServerClientError(
                     f"Replica group '{group.name}' is a worker, so `{key}` must be unset or"

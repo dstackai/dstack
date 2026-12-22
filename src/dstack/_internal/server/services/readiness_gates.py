@@ -18,6 +18,9 @@ server's `/metrics` carry the worker's instance ID, which the Dynamo frontend's 
 refer to. Dynamo workers get the service port, since the replica tunnel only forwards that port.
 """
 
+DYNAMO_MAX_SYSTEM_PORT = 32767
+"""Dynamo reads `DYN_SYSTEM_PORT` as a 16-bit signed integer and fails to start if it's higher."""
+
 
 def get_readiness_gate_types(run_spec: RunSpec, job_spec: JobSpec) -> list[str]:
     """Returns the types of the gates that the job gets once it starts running."""
