@@ -1,7 +1,7 @@
 """Check that Dynamo frontends route requests to workers (async, SSH-tunneled)."""
 
 import enum
-from typing import Annotated, Optional
+from typing import Annotated, Any, Optional
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -238,17 +238,7 @@ async def _get_frontend_routabilities(
             worker_states = await _get_frontend_worker_states(client, log_prefix=log_prefix)
             if worker_states is not None:
                 return _get_routabilities(worker_states, worker_ids=worker_ids)
-            # A frontend reports no worker states before Dynamo 1.7.0, but also before it has
-            # discovered any worker. The worker states are requested again after listing the
-            # discovered workers, since the frontend could discover workers in between.
-            # Workers register their model card before their endpoints, so a frontend that
-            # lists a worker but reports no worker states doesn't report them at all.
-            discovered_worker_ids = await _get_frontend_discovered_worker_ids(
-                client, log_prefix=log_prefix
-            )
-            worker_states = await _get_frontend_worker_states(client, log_prefix=log_prefix)
-            if worker_states is not None:
-                return _get_routabilities(worker_states, worker_ids=worker_ids)
+            health = await _get_frontend_health(client, log_prefix=log_prefix)
     except _RequestFailedError:
         return None
     except SSHError as e:
@@ -257,6 +247,13 @@ async def _get_frontend_routabilities(
     except Exception:
         logger.exception("%s: unexpected error when getting worker states", log_prefix)
         return None
+    # A frontend reports no worker states before Dynamo 1.7.0, but also before it has discovered
+    # the model card of any worker. A ready frontend includes `stage` in `/health` since 1.7.0.
+    # Whether it lists the worker there doesn't tell the two apart: some workers register their
+    # model card after their endpoints.
+    if health is None or "stage" in health:
+        return dict.fromkeys(worker_ids, _Routability.NOT_ROUTABLE)
+    discovered_worker_ids = {instance["instance_id"] for instance in health.get("instances", [])}
     if worker_ids & discovered_worker_ids:
         logger.debug("%s: GET /metrics: no worker states", log_prefix)
     return {
@@ -339,40 +336,44 @@ def _get_routability(states: set[tuple[str, str]]) -> _Routability:
 
 
 # https://github.com/ai-dynamo/dynamo/blob/v1.7.1/lib/llm/src/http/service/health.rs
-# Only fields used to identify the discovered workers are included
+# Only the fields used to tell the Dynamo version and the discovered workers are included
 class _Instance(TypedDict):
     instance_id: int
 
 
 class _HealthResponse(TypedDict):
+    stage: NotRequired[Any]
+    """Included by a ready frontend since Dynamo 1.7.0."""
     instances: NotRequired[
         Annotated[list[OnErrorOmit[_Instance]], Field(max_length=_FRONTEND_MAX_HEALTH_INSTANCES)]
     ]
+    """
+    The processes that the frontend has discovered. Dynamo 1.7.0 and later include them only
+    if asked to.
+    """
 
 
 _health_response_ta = TypeAdapter(_HealthResponse)
 
 
-async def _get_frontend_discovered_worker_ids(client: AsyncClient, *, log_prefix: str) -> set[int]:
-    """Returns the instance IDs of all processes that the frontend has discovered."""
-    # Dynamo >= 1.7.0 lists the instances only if asked to, earlier versions always do
-    url = f"{_FRONTEND_BASE_URL}/health?instances=true"
+async def _get_frontend_health(
+    client: AsyncClient, *, log_prefix: str
+) -> Optional[_HealthResponse]:
+    """Returns `None` if the frontend isn't ready."""
     status_code, raw_response = await _request(
         client,
         log_prefix=log_prefix,
-        url=url,
+        url=f"{_FRONTEND_BASE_URL}/health",
         max_response_bytes=_FRONTEND_MAX_HEALTH_RESPONSE_BYTES,
         ok_status_codes=(200, 503),
     )
-    # The frontend answers 503 without instances until it's ready
     if status_code == 503:
-        return set()
+        return None
     try:
-        response = _health_response_ta.validate_json(raw_response)
+        return _health_response_ta.validate_json(raw_response)
     except ValidationError as e:
         logger.warning("%s: GET /health: response validation failed: %s", log_prefix, e)
         raise _RequestFailedError() from e
-    return {instance["instance_id"] for instance in response.get("instances", [])}
 
 
 async def _get_metrics(

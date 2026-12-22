@@ -133,28 +133,25 @@ class TestGetRoutableWorkers:
             result = await get_routable_workers(run)
 
         assert result == {worker_jobs[0].id: _UNREPORTED_EVENT_MESSAGE}
-        assert frontend.paths == ["/metrics", "/health?instances=true", "/metrics"]
+        assert frontend.paths == ["/metrics", "/health"]
 
-    async def test_rereads_worker_states_after_listing_discovered_workers(
+    async def test_does_not_open_gates_when_frontend_has_not_discovered_model_cards(
         self, test_db, session: AsyncSession
     ):
-        # The frontend discovers the worker after reporting no worker states
+        # Frontends since Dynamo 1.7.0 report no worker states until they discover a model card,
+        # which some workers register after their endpoints, so they may list the worker already
         run, [frontend_job], [worker_job] = await _create_dynamo_service_run(session)
-        replicas = {
-            frontend_job.id: _FakeReplica(
-                metrics=[
-                    _OTHER_METRICS,
-                    _frontend_metrics([(_WORKER_IDS[0], "pending", "initializing")]),
-                ],
-                health=_health([_WORKER_IDS[0]]),
-            ),
-            **_worker_replicas([worker_job]),
-        }
+        frontend = _FakeReplica(
+            metrics=_OTHER_METRICS,
+            health={**_health([_WORKER_IDS[0]]), "stage": "ready"},
+        )
+        replicas = {frontend_job.id: frontend, **_worker_replicas([worker_job])}
 
         with _fake_replicas(replicas):
             result = await get_routable_workers(run)
 
         assert result == {}
+        assert frontend.paths == ["/metrics", "/health"]
 
     async def test_does_not_open_gates_when_frontend_is_not_ready(
         self, test_db, session: AsyncSession
@@ -163,7 +160,7 @@ class TestGetRoutableWorkers:
         replicas = {
             frontend_job.id: _FakeReplica(
                 metrics=_OTHER_METRICS,
-                health={"status": "not_ready", "stage": "starting"},
+                health={"status": "not_ready", "stage": "draining"},
                 health_status_code=503,
             ),
             **_worker_replicas([worker_job]),
@@ -264,7 +261,7 @@ class _FakeReplica:
     def __init__(
         self,
         *,
-        metrics: str | Sequence[str] = "",
+        metrics: str = "",
         metrics_status_code: int = 200,
         health: Optional[dict] = None,
         health_status_code: int = 200,
@@ -272,11 +269,10 @@ class _FakeReplica:
     ) -> None:
         """
         Args:
-            metrics: The response to `GET /metrics`, or successive responses, the last one
-                repeated.
+            metrics: The response to `GET /metrics`.
             health: The response to `GET /health`. 404 if not set.
         """
-        self._metrics = [metrics] if isinstance(metrics, str) else list(metrics)
+        self._metrics = metrics
         self._metrics_status_code = metrics_status_code
         self._health = health
         self._health_status_code = health_status_code
@@ -287,8 +283,7 @@ class _FakeReplica:
         path = request.url.raw_path.decode()
         self.paths.append(path)
         if request.url.path == "/metrics":
-            metrics = self._metrics.pop(0) if len(self._metrics) > 1 else self._metrics[0]
-            return httpx2.Response(self._metrics_status_code, text=metrics)
+            return httpx2.Response(self._metrics_status_code, text=self._metrics)
         if request.url.path == "/health" and self._health is not None:
             return httpx2.Response(self._health_status_code, json=self._health)
         return httpx2.Response(404)
