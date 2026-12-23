@@ -32,9 +32,12 @@ def _service_configuration(
     image=None,
     env=None,
     router_commands="echo router",
+    worker=None,
 ):
     # Build a ServiceConfiguration instance for the in-place update tests.
-    replicas = [{"name": "worker", "commands": ["echo worker"], "count": 1}]
+    replicas: list[dict[str, Any]] = [{"name": "worker", "commands": ["echo worker"], "count": 1}]
+    if worker is not None:
+        replicas[0]["worker"] = worker
     if router_type is not None:
         replicas.append(
             {
@@ -436,9 +439,26 @@ class TestCheckCanUpdateRunSpecRouter:
         ],
     )
     def test_allows_changing_router_type(self, current_router_type: str, new_router_type: str):
+        current = _run_spec(_service_configuration(router_type=current_router_type, worker=True))
+        new = _run_spec(_service_configuration(router_type=new_router_type, worker=True))
+        check_can_update_run_spec(current, new)
+
+    @pytest.mark.parametrize(
+        ("current_router_type", "new_router_type"),
+        [
+            pytest.param("smg", "dynamo", id="smg-to-dynamo"),
+            pytest.param("dynamo", "smg", id="dynamo-to-smg"),
+        ],
+    )
+    def test_rejects_changing_router_type_that_changes_workers(
+        self, current_router_type: str, new_router_type: str
+    ):
+        # Without `worker`, all groups except the router group are workers of `smg`, and none
+        # are workers of `dynamo`
         current = _run_spec(_service_configuration(router_type=current_router_type))
         new = _run_spec(_service_configuration(router_type=new_router_type))
-        check_can_update_run_spec(current, new)
+        with pytest.raises(ServerClientError, match=r"whether replica groups \['worker'\]"):
+            check_can_update_run_spec(current, new)
 
     @pytest.mark.parametrize("router_type", ["smg", "dynamo"])
     def test_allows_changing_router_group(self, router_type: str):
@@ -474,6 +494,12 @@ class TestCheckCanUpdateRunSpecRouter:
 
 class TestCheckCanUpdateRunSpecWorker:
     _ROUTER = {"name": "router", "replicas": 1, "commands": ["smg"], "router": {"type": "smg"}}
+    _DYNAMO_ROUTER = {
+        "name": "router",
+        "replicas": 1,
+        "commands": ["dynamo"],
+        "router": {"type": "dynamo"},
+    }
     _WORKER = {"name": "worker", "replicas": 1, "commands": ["worker"]}
     _AUX = {"name": "aux", "replicas": 1, "commands": ["aux"]}
 
@@ -494,6 +520,11 @@ class TestCheckCanUpdateRunSpecWorker:
                 [_ROUTER, _WORKER],
                 [_ROUTER, _WORKER, {**_AUX, "worker": True}],
                 id="add-group-that-unmarks-existing",
+            ),
+            pytest.param(
+                [_DYNAMO_ROUTER, {**_WORKER, "worker": True}, _AUX],
+                [_DYNAMO_ROUTER, _WORKER, _AUX],
+                id="dynamo-unmark-group",
             ),
         ],
     )
@@ -536,6 +567,91 @@ class TestCheckCanUpdateRunSpecWorker:
         current = _run_spec(_service_with_groups(current_groups))
         new = _run_spec(_service_with_groups(new_groups))
         check_can_update_run_spec(current, new)
+
+    @pytest.mark.parametrize(
+        ("current_groups", "new_groups"),
+        [
+            pytest.param(
+                [_DYNAMO_ROUTER, _WORKER, _AUX],
+                [_DYNAMO_ROUTER, {**_WORKER, "worker": True}, _AUX],
+                id="mark-first-group",
+            ),
+            pytest.param(
+                [_DYNAMO_ROUTER, {**_WORKER, "worker": True}, _AUX],
+                [_DYNAMO_ROUTER, {**_WORKER, "worker": True}, {**_AUX, "worker": True}],
+                id="mark-another-group",
+            ),
+        ],
+    )
+    def test_allows_dynamo_groups_becoming_workers(
+        self, current_groups: list[dict], new_groups: list[dict]
+    ):
+        # Dynamo workers must set `worker`, so marking a group doesn't change the role of others
+        current = _run_spec(_service_with_groups(current_groups))
+        new = _run_spec(_service_with_groups(new_groups))
+        check_can_update_run_spec(current, new)
+
+
+class TestValidateRunSpecReadinessGateEnv:
+    @staticmethod
+    def _run_spec(
+        *, router_type: str, env: dict[str, str], worker: bool = True, port: int = 8000
+    ) -> RunSpec:
+        worker_group: dict[str, Any] = {"name": "worker", "commands": ["worker"], "count": 1}
+        if worker:
+            worker_group["worker"] = True
+        return _run_spec(
+            ServiceConfiguration.model_validate(
+                {
+                    "type": "service",
+                    "port": port,
+                    "image": "debian",
+                    "env": env,
+                    "replicas": [
+                        {
+                            "name": "router",
+                            "commands": ["router"],
+                            "count": 1,
+                            "router": {"type": router_type},
+                        },
+                        worker_group,
+                    ],
+                }
+            )
+        )
+
+    @pytest.mark.parametrize(
+        ("router_type", "env", "worker", "port"),
+        [
+            pytest.param("dynamo", {}, True, 8000, id="dynamo-unset"),
+            pytest.param(
+                "dynamo", {"DYN_SYSTEM_PORT": "8000"}, True, 8000, id="dynamo-service-port"
+            ),
+            pytest.param("dynamo", {}, True, 32767, id="dynamo-max-port"),
+            pytest.param(
+                "dynamo", {"DYN_SYSTEM_PORT": "9000"}, False, 40000, id="dynamo-no-workers"
+            ),
+            pytest.param("smg", {"DYN_SYSTEM_PORT": "9000"}, True, 40000, id="smg"),
+        ],
+    )
+    def test_accepts(self, router_type: str, env: dict[str, str], worker: bool, port: int):
+        _validate(self._run_spec(router_type=router_type, env=env, worker=worker, port=port))
+
+    def test_rejects_dynamo_system_port_other_than_service_port(self):
+        run_spec = self._run_spec(router_type="dynamo", env={"DYN_SYSTEM_PORT": "9000"})
+        with pytest.raises(
+            ServerClientError,
+            match="Replica group 'worker' is a worker, so `DYN_SYSTEM_PORT` must be unset or 8000",
+        ):
+            _validate(run_spec)
+
+    def test_rejects_dynamo_worker_port_above_max_system_port(self):
+        run_spec = self._run_spec(router_type="dynamo", env={}, port=32768)
+        with pytest.raises(
+            ServerClientError,
+            match="Replica group 'worker' is a worker, so `port` must be 32767 or lower",
+        ):
+            _validate(run_spec)
 
 
 class TestCheckCanUpdateConfigurationFieldAllowlist:

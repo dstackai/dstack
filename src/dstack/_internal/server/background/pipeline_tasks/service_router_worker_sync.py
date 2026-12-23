@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, load_only, selectinload
 from sqlalchemy.sql import false, true
 
+from dstack._internal.core.models.routers import RouterType
 from dstack._internal.core.models.runs import JobStatus, RunStatus
 from dstack._internal.server.background.pipeline_tasks.base import (
     Fetcher,
@@ -36,10 +37,15 @@ from dstack._internal.server.services import events
 from dstack._internal.server.services.locking import get_locker
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.pipelines import PipelineHinterProtocol
-from dstack._internal.server.services.readiness_gates import ROUTABLE_READINESS_GATE_TYPE
-from dstack._internal.server.services.runs.router_worker_sync import (
-    run_model_has_smg_router_replica_group,
-    sync_router_workers_for_run_model,
+from dstack._internal.server.services.readiness_gates import (
+    ROUTABLE_READINESS_GATE_OPENED_EVENT_MESSAGE,
+    ROUTABLE_READINESS_GATE_TYPE,
+)
+from dstack._internal.server.services.runs import get_run_spec
+from dstack._internal.server.services.services.router_worker_sync import (
+    dynamo,
+    get_synced_router_type,
+    smg,
 )
 from dstack._internal.server.utils import tracing
 from dstack._internal.utils.common import get_current_datetime
@@ -220,11 +226,12 @@ class ServiceRouterWorkerSyncWorker(Worker[ServiceRouterWorkerSyncPipelineItem])
                 log_lock_token_mismatch(logger, item)
                 return
             run_model = sync_row.run
+            router_type = get_synced_router_type(get_run_spec(run_model))
             if (
                 run_model.deleted
                 or run_model.status.is_finished()
                 or run_model.status != RunStatus.RUNNING
-                or not run_model_has_smg_router_replica_group(run_model)
+                or router_type is None
             ):
                 early_cleanup_update_map: _SyncRowUpdateMap = {"deleted": True}
                 set_processed_update_map_fields(early_cleanup_update_map)
@@ -299,9 +306,11 @@ class ServiceRouterWorkerSyncWorker(Worker[ServiceRouterWorkerSyncPipelineItem])
                 await _update_sync_row_or_log_lock_token_changed(session, item, cleanup_update_map)
             return
 
-        routable_worker_job_ids: set[uuid.UUID] = set()
+        routable_worker_job_messages: dict[uuid.UUID, str] = {}
         try:
-            routable_worker_job_ids = await sync_router_workers_for_run_model(run_for_sync)
+            routable_worker_job_messages = await _get_routable_worker_jobs(
+                run_for_sync, router_type=router_type
+            )
         except Exception:
             logger.exception(
                 "%s: unexpected error when syncing workers with router", fmt(run_for_sync)
@@ -309,7 +318,7 @@ class ServiceRouterWorkerSyncWorker(Worker[ServiceRouterWorkerSyncPipelineItem])
         newly_routable_worker_jobs = [
             job
             for job in run_for_sync.jobs
-            if job.id in routable_worker_job_ids
+            if job.id in routable_worker_job_messages
             and any(
                 gate.type == ROUTABLE_READINESS_GATE_TYPE and not gate.opened
                 for gate in job.readiness_gates
@@ -326,7 +335,9 @@ class ServiceRouterWorkerSyncWorker(Worker[ServiceRouterWorkerSyncPipelineItem])
             updated = await _update_sync_row_or_log_lock_token_changed(session, item, update_map)
             if updated and newly_routable_worker_jobs:
                 opened_gate_job_ids = await _open_routable_readiness_gates(
-                    session, newly_routable_worker_jobs
+                    session,
+                    newly_routable_worker_jobs,
+                    event_messages=routable_worker_job_messages,
                 )
         if opened_gate_job_ids:
             self._pipeline_hinter.hint_fetch(JobModel.__name__)
@@ -352,8 +363,22 @@ async def _update_sync_row_or_log_lock_token_changed(
     return True
 
 
+async def _get_routable_worker_jobs(
+    run_model: RunModel, *, router_type: RouterType
+) -> dict[uuid.UUID, str]:
+    """
+    Returns:
+        The ids of the worker jobs that every running router replica routes requests to,
+        mapped to the messages of the events to emit when opening their gates.
+    """
+    if router_type == RouterType.DYNAMO:
+        return await dynamo.get_routable_workers(run_model)
+    job_ids = await smg.sync_workers(run_model)
+    return dict.fromkeys(job_ids, ROUTABLE_READINESS_GATE_OPENED_EVENT_MESSAGE)
+
+
 async def _open_routable_readiness_gates(
-    session: AsyncSession, worker_jobs: list[JobModel]
+    session: AsyncSession, worker_jobs: list[JobModel], *, event_messages: dict[uuid.UUID, str]
 ) -> set[uuid.UUID]:
     """
     Opens the routable gates of the worker jobs and makes `JobRunningPipeline` process the jobs
@@ -390,7 +415,7 @@ async def _open_routable_readiness_gates(
         if job.id in opened_gate_job_ids:
             events.emit(
                 session,
-                "Worker ready on all router replicas",
+                event_messages[job.id],
                 actor=events.SystemActor(),
                 targets=[events.Target.from_model(job)],
             )

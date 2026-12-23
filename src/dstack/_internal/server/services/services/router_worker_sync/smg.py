@@ -4,13 +4,13 @@ import asyncio
 import logging
 from collections.abc import Awaitable
 from contextlib import AsyncExitStack
-from typing import Annotated, Any, Literal, Optional
+from typing import Annotated, Literal, Optional
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import grpc
 from google.protobuf.json_format import MessageToDict
-from httpx2 import AsyncClient, RequestError, Response
+from httpx2 import AsyncClient, RequestError
 from pydantic import FailFast, Field, OnErrorOmit, TypeAdapter, ValidationError
 from smg_grpc_proto import (
     sglang_scheduler_pb2,
@@ -23,7 +23,7 @@ from smg_grpc_proto import (
 # > typing_extensions when using Python 3.12 and lower.
 from typing_extensions import NotRequired, TypedDict
 
-from dstack._internal.core.errors import DstackError, SSHError
+from dstack._internal.core.errors import SSHError
 from dstack._internal.core.models.configurations import ServiceConfiguration
 from dstack._internal.core.models.runs import JobStatus, get_service_port
 from dstack._internal.server.models import JobModel, RunModel
@@ -32,29 +32,25 @@ from dstack._internal.server.services.jobs.replica_connections.grpc_client impor
     get_service_replica_grpc_channel_over_uds,
 )
 from dstack._internal.server.services.jobs.replica_connections.http_client import (
+    ResponseTooLargeError,
+    format_response_body,
     get_service_replica_client,
     get_service_replica_http_client_over_uds,
+    request_limited,
 )
 from dstack._internal.server.services.jobs.replica_connections.tunnel import (
     get_service_replica_tunnel,
 )
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.runs import get_run_spec
+from dstack._internal.server.services.runs.replicas import job_belongs_to_group
 from dstack._internal.server.utils.common import gather_async, gather_map_async
 from dstack._internal.utils.logging import get_logger
-
-from .replicas import job_belongs_to_group
-from .service_router_worker_sync import run_spec_has_smg_router_replica_group
 
 logger = get_logger(__name__)
 
 
-def run_model_has_smg_router_replica_group(run_model: RunModel) -> bool:
-    run_spec = get_run_spec(run_model)
-    return run_spec_has_smg_router_replica_group(run_spec)
-
-
-async def sync_router_workers_for_run_model(run_model: RunModel) -> set[UUID]:
+async def sync_workers(run_model: RunModel) -> set[UUID]:
     """
     Registers running worker replicas with every running router replica and unregisters the
     rest.
@@ -341,8 +337,6 @@ def _is_current_worker_routable(worker: "_CurrentWorker") -> bool:
     return worker.get("is_healthy", False)
 
 
-_DEFAULT_HTTP_TIMEOUT = 10.0
-_MAX_LOGGED_RESPONSE_BYTES = 1024
 _MAX_REPLICA_CONCURRENCY = 8
 
 # Requests are made over a UDS tunnel to the replica, so the authority is a placeholder
@@ -457,54 +451,11 @@ _sglang_server_args_ta = TypeAdapter(_SGLangServerArgs)
 _sglang_server_info_ta = TypeAdapter(_SGLangServerInfo)
 
 
-class _ResponseTooLargeError(DstackError):
-    pass
-
-
-async def _stream_response_body_bytes(resp: Response, max_bytes: int) -> bytes:
-    buf = bytearray()
-    async for chunk in resp.aiter_bytes():
-        buf.extend(chunk)
-        if len(buf) > max_bytes:
-            raise _ResponseTooLargeError()
-    return bytes(buf)
-
-
-async def _request_json_limited(
-    client: AsyncClient,
-    method: str,
-    url: str,
-    *,
-    max_response_bytes: int,
-    json_body: Optional[dict] = None,
-    timeout: float = _DEFAULT_HTTP_TIMEOUT,
-) -> tuple[int, bytes]:
-    kwargs: dict[str, Any] = {"timeout": timeout}
-    if json_body is not None:
-        kwargs["json"] = json_body
-    async with client.stream(method, url, **kwargs) as resp:
-        cl = resp.headers.get("content-length")
-        if cl is not None:
-            try:
-                if int(cl) > max_response_bytes:
-                    raise _ResponseTooLargeError()
-            except ValueError:
-                pass
-        body = await _stream_response_body_bytes(resp, max_response_bytes)
-        return resp.status_code, body
-
-
-def _fmt_response_body(body: bytes) -> str:
-    if len(body) <= _MAX_LOGGED_RESPONSE_BYTES:
-        return repr(body)
-    return f"{body[:_MAX_LOGGED_RESPONSE_BYTES]!r}... ({len(body)} bytes total)"
-
-
 async def _get_router_workers(
     client: AsyncClient, *, log_prefix: str
 ) -> Optional[list[_CurrentWorker]]:
     try:
-        status_code, raw_response = await _request_json_limited(
+        status_code, raw_response = await request_limited(
             client,
             "GET",
             f"{_ROUTER_BASE_URL}/workers",
@@ -513,7 +464,7 @@ async def _get_router_workers(
     except RequestError as e:
         logger.debug("%s: GET /workers: request failed: %r", log_prefix, e)
         return None
-    except _ResponseTooLargeError:
+    except ResponseTooLargeError:
         logger.warning("%s: GET /workers: response too large", log_prefix)
         return None
 
@@ -522,7 +473,7 @@ async def _get_router_workers(
             "%s: GET /workers: unexpected status code: %d: %s",
             log_prefix,
             status_code,
-            _fmt_response_body(raw_response),
+            format_response_body(raw_response),
         )
         return None
 
@@ -541,7 +492,7 @@ async def _add_worker_to_router(
 ) -> None:
     url = worker["url"]
     try:
-        status_code, raw_response = await _request_json_limited(
+        status_code, raw_response = await request_limited(
             client,
             "POST",
             f"{_ROUTER_BASE_URL}/workers",
@@ -551,7 +502,7 @@ async def _add_worker_to_router(
     except RequestError as e:
         logger.warning("%s: POST /workers: %s: request failed: %r", log_prefix, url, e)
         return
-    except _ResponseTooLargeError:
+    except ResponseTooLargeError:
         logger.warning("%s: POST /workers: %s: response too large", log_prefix, url)
         return
 
@@ -607,7 +558,7 @@ async def _add_worker_to_router(
             log_prefix,
             url,
             status_code,
-            _fmt_response_body(raw_response),
+            format_response_body(raw_response),
         )
 
 
@@ -615,7 +566,7 @@ async def _remove_worker_from_router(
     client: AsyncClient, *, log_prefix: str, worker_id: str
 ) -> None:
     try:
-        status_code, raw_response = await _request_json_limited(
+        status_code, raw_response = await request_limited(
             client,
             "DELETE",
             f"{_ROUTER_BASE_URL}/workers/{worker_id}",
@@ -624,7 +575,7 @@ async def _remove_worker_from_router(
     except RequestError as e:
         logger.warning("%s: DELETE /workers/%s: request failed: %r", log_prefix, worker_id, e)
         return
-    except _ResponseTooLargeError:
+    except ResponseTooLargeError:
         logger.warning("%s: DELETE /workers/%s: response too large", log_prefix, worker_id)
         return
 
@@ -634,7 +585,7 @@ async def _remove_worker_from_router(
             log_prefix,
             worker_id,
             status_code,
-            _fmt_response_body(raw_response),
+            format_response_body(raw_response),
         )
         return
 
@@ -668,7 +619,7 @@ async def _probe_http_worker(
     # is still starting, or an HTTP server that is not a worker at all are logged at debug level:
     # they repeat every sync.
     try:
-        status_code, raw_response = await _request_json_limited(
+        status_code, raw_response = await request_limited(
             client,
             "GET",
             f"{_WORKER_BASE_URL}/v1/models",
@@ -678,7 +629,7 @@ async def _probe_http_worker(
     except RequestError as e:
         logger.debug("%s: %s: GET /v1/models: request failed: %r", log_prefix, worker_url, e)
         return None
-    except _ResponseTooLargeError:
+    except ResponseTooLargeError:
         logger.debug("%s: %s: GET /v1/models: response too large", log_prefix, worker_url)
         return None
 
@@ -750,7 +701,7 @@ async def _probe_sglang_http_worker(
             e,
         )
         return None
-    except _ResponseTooLargeError:
+    except ResponseTooLargeError:
         logger.warning(
             "%s: %s: %s: GET %s: response too large",
             log_prefix,
@@ -799,7 +750,7 @@ async def _probe_sglang_http_worker(
 
 
 async def _request_sglang_server_info(client: AsyncClient, *, path: str) -> tuple[int, bytes]:
-    return await _request_json_limited(
+    return await request_limited(
         client,
         "GET",
         f"{_WORKER_BASE_URL}{path}",

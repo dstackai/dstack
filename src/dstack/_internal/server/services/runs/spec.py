@@ -13,6 +13,7 @@ from dstack._internal.core.models.configurations import (
 from dstack._internal.core.models.profiles import ProfileRetry
 from dstack._internal.core.models.repos.virtual import DEFAULT_VIRTUAL_REPO_ID, VirtualRunRepoData
 from dstack._internal.core.models.resources import GPUSpec, ResourcesSpec
+from dstack._internal.core.models.routers import RouterType
 from dstack._internal.core.models.runs import LEGACY_REPO_DIR, AnyRunConfiguration, RunSpec
 from dstack._internal.core.models.volumes import InstanceMountPoint
 from dstack._internal.core.services import validate_dstack_resource_name
@@ -20,6 +21,11 @@ from dstack._internal.core.services.diff import ModelDiff, diff_models
 from dstack._internal.server import settings
 from dstack._internal.server.models import UserModel
 from dstack._internal.server.services.docker import is_valid_docker_volume_target
+from dstack._internal.server.services.readiness_gates import (
+    DYNAMO_MAX_SYSTEM_PORT,
+    DYNAMO_SYSTEM_PORT_ENV,
+    get_readiness_gate_env,
+)
 from dstack._internal.server.services.resources import (
     set_default_gpu_spec,
     set_default_gpu_spec_vendor,
@@ -143,6 +149,7 @@ def validate_run_spec_and_set_defaults(
             raise ServerClientError(
                 f"Probe timeout cannot be longer than {settings.MAX_PROBE_TIMEOUT}s"
             )
+        _validate_readiness_gate_env(run_spec.configuration)
     if run_spec.configuration.priority is None:
         run_spec.configuration.priority = RUN_PRIORITY_DEFAULT
     # Homogeneous tasks: keep nodes=1 in stored run_spec so it matches pre-upgrade
@@ -280,6 +287,24 @@ def run_spec_has_replica_ip_refs(run_spec: RunSpec) -> bool:
         if any(member == "replicas" for _, member, _ in find_groups_ip_refs(command)):
             return True
     return False
+
+
+def _validate_readiness_gate_env(configuration: ServiceConfiguration) -> None:
+    for group in configuration.replica_groups:
+        assert group.name is not None, "Replica group name is set by validation"
+        for key, value in get_readiness_gate_env(configuration, group.name).items():
+            if key == DYNAMO_SYSTEM_PORT_ENV and int(value) > DYNAMO_MAX_SYSTEM_PORT:
+                raise ServerClientError(
+                    f"Replica group '{group.name}' is a worker, so `port` must be"
+                    f" {DYNAMO_MAX_SYSTEM_PORT} or lower: dstack sets `{key}` to it, and Dynamo"
+                    " rejects higher values"
+                )
+            if key in configuration.env and configuration.env[key] != value:
+                raise ServerClientError(
+                    f"Replica group '{group.name}' is a worker, so `{key}` must be unset or"
+                    f" {value}: dstack uses it to check whether the router routes requests to"
+                    " the group's replicas"
+                )
 
 
 def _validate_gpu_vendor_and_image(run_spec: RunSpec) -> None:
@@ -537,21 +562,39 @@ def _check_can_update_worker_replica_groups(
     # Gates of running worker replicas and the router sync assume that a group's role
     # doesn't change. Setting `worker` on any group changes the role of the others, so an
     # update to one group could otherwise affect another group's running replicas.
+    # The exception is a group becoming a worker of the `dynamo` router. Dynamo workers must
+    # set `worker`, so no other group's role changes. dstack doesn't register Dynamo workers
+    # with the router, and replicas get gates only when they start running, so only the group's
+    # new replicas are gated. The reverse stays rejected: nothing would open the gates of the
+    # group's replicas that still wait for them.
     current_worker_group_names = {g.name for g in current.worker_replica_groups}
     new_worker_group_names = {g.name for g in new.worker_replica_groups}
     new_group_names = {g.name for g in new.replica_groups}
+    can_become_workers = (
+        _get_router_type(current) == RouterType.DYNAMO
+        and _get_router_type(new) == RouterType.DYNAMO
+    )
     changed_group_names = [
         g.name
         for g in current.replica_groups
         if g.name in new_group_names
         and (g.name in current_worker_group_names) != (g.name in new_worker_group_names)
+        and not (can_become_workers and g.name in new_worker_group_names)
     ]
     if changed_group_names:
         raise ServerClientError(
             f"Cannot change in-place whether replica groups {changed_group_names} are workers."
-            " If any replica group sets `worker`, the groups that don't are not workers."
+            " Only the replica groups that set `worker` are workers or, if none does and the"
+            " router is not `dynamo`, all replica groups except the router group."
             " Stop the run and apply again."
         )
+
+
+def _get_router_type(configuration: ServiceConfiguration) -> Optional[RouterType]:
+    for group in configuration.replica_groups:
+        if group.router is not None:
+            return group.router.type
+    return None
 
 
 def _is_compatible_resources_update(current: ResourcesSpec, new: ResourcesSpec) -> bool:

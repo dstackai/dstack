@@ -3442,12 +3442,16 @@ class TestJobRunningWorker:
         assert events == []
 
     @pytest.mark.parametrize(
-        ("router_type", "replica_group_name", "expected_gate_types"),
+        ("router_type", "worker_marked", "replica_group_name", "expected_gate_types"),
         [
-            pytest.param("smg", "worker", [ROUTABLE_READINESS_GATE_TYPE], id="smg-worker"),
-            pytest.param("smg", "router", [], id="smg-router"),
-            pytest.param("smg", "aux", [], id="smg-non-worker"),
-            pytest.param("dynamo", "worker", [], id="dynamo-worker"),
+            pytest.param("smg", True, "worker", [ROUTABLE_READINESS_GATE_TYPE], id="smg-worker"),
+            pytest.param("smg", True, "router", [], id="smg-router"),
+            pytest.param("smg", True, "aux", [], id="smg-non-worker"),
+            pytest.param(
+                "dynamo", True, "worker", [ROUTABLE_READINESS_GATE_TYPE], id="dynamo-worker"
+            ),
+            # Dynamo workers must set `worker`
+            pytest.param("dynamo", False, "worker", [], id="dynamo-unmarked-worker"),
         ],
     )
     async def test_creates_readiness_gates_once_running(
@@ -3459,6 +3463,7 @@ class TestJobRunningWorker:
         shim_client_mock: Mock,
         runner_client_mock: Mock,
         router_type: str,
+        worker_marked: bool,
         replica_group_name: str,
         expected_gate_types: list[str],
     ):
@@ -3475,7 +3480,7 @@ class TestJobRunningWorker:
                 repo_id=repo.name,
                 configuration=_router_service_configuration(
                     router_type,
-                    worker_group_fields={"worker": True} if router_type == "smg" else None,
+                    worker_group_fields={"worker": True} if worker_marked else None,
                     extra_groups=[{"name": "aux", "commands": ["echo aux"], "count": 1}],
                 ),
             ),

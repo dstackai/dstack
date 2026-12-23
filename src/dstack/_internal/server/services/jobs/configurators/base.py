@@ -66,6 +66,7 @@ from dstack._internal.server.services.docker import (
     apply_server_docker_defaults,
     get_image_config_and_cpu_architectures,
 )
+from dstack._internal.server.services.readiness_gates import get_readiness_gate_env
 from dstack._internal.utils import crypto
 from dstack._internal.utils.common import run_async
 from dstack._internal.utils.interpolator import InterpolatorError, VariablesInterpolator
@@ -345,6 +346,11 @@ class JobConfigurator(ABC):
         env = self.run_spec.configuration.env.as_dict()
         if self._dstack():
             env.setdefault(DSTACK_SERVER_URL_ENV, DSTACK_RUN_SERVER_URL)
+        replica_group_name = self.replica_group_name or DEFAULT_REPLICA_GROUP_NAME
+        for key, value in get_readiness_gate_env(
+            self.run_spec.configuration, replica_group_name
+        ).items():
+            env.setdefault(key, value)
         return env
 
     def _dstack(self) -> bool:
