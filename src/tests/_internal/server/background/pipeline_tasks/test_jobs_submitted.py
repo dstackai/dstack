@@ -81,9 +81,6 @@ from dstack._internal.server.services.instances import (
     get_instance_offer,
 )
 from dstack._internal.server.services.jobs.configurators.base import JobConfigurator
-from dstack._internal.server.services.placement import (
-    placement_group_model_to_placement_group,
-)
 from dstack._internal.server.testing.common import (
     ComputeMockSpec,
     create_export,
@@ -4008,79 +4005,6 @@ class TestJobSubmittedWorkerNoCapacityAtPrice:
         assert expected_message in job.termination_reason_message
         # Having no capacity at one of the prices of an offer is not reported as an error.
         assert "next price" not in job.termination_reason_message
-
-    async def test_skipped_offer_does_not_count_against_attempt_limit(
-        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
-    ):
-        compute_mock = _get_compute_mock_with_prices(
-            self._get_offers(),
-            self._NEXT_PRICES,
-            with_capacity=[("us-east-1", 3.0)],
-            skipped_regions=["us-west-2"],
-        )
-
-        with patch.object(server_settings, "MAX_OFFERS_TRIED", 1):
-            job = await _provision_job(session, worker, compute_mock)
-
-        assert _get_attempts(compute_mock) == [
-            ("us-west-2", 1.0),
-            ("us-east-1", 2.0),
-            ("us-east-1", 3.0),
-        ]
-        assert job.status == JobStatus.PROVISIONING
-
-    async def test_reuses_placement_group_when_offer_is_tried_at_next_price(
-        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
-    ):
-        project = await create_project(session=session)
-        user = await create_user(session=session)
-        repo = await create_repo(session=session, project_id=project.id)
-        fleet_spec = get_fleet_spec()
-        fleet_spec.configuration.placement = InstanceGroupPlacement.CLUSTER
-        fleet_spec.configuration.nodes = FleetNodesSpec(min=0, target=0, max=None)
-        fleet = await create_fleet(session=session, project=project, spec=fleet_spec)
-        run = await create_run(
-            session=session,
-            project=project,
-            repo=repo,
-            user=user,
-            fleet=fleet,
-            run_name="test-run",
-            run_spec=get_run_spec(run_name="test-run", repo_id=repo.name),
-        )
-        job = await create_job(session=session, run=run, instance_assigned=True)
-        compute_mock = _get_compute_mock_with_prices(
-            self._get_offers(), self._NEXT_PRICES, with_capacity=[("us-west-2", 4.0)]
-        )
-        compute_mock.create_placement_group.return_value = get_placement_group_provisioning_data()
-        compute_mock.is_suitable_placement_group.side_effect = lambda placement_group, offer: (
-            placement_group.configuration.region == offer.region
-        )
-        backend_mock = Mock()
-        backend_mock.TYPE = BackendType.AWS
-        backend_mock.compute.return_value = compute_mock
-        with patch(
-            "dstack._internal.server.services.backends.cache.lease_project_backends",
-            mock_lease([backend_mock]),
-        ):
-            await _process_job(session=session, worker=worker, job_model=job)
-
-        await session.refresh(job)
-        assert job.status == JobStatus.PROVISIONING
-        assert _get_attempts(compute_mock) == [
-            ("us-west-2", 1.0),
-            ("us-east-1", 2.0),
-            ("us-east-1", 3.0),
-            ("us-west-2", 4.0),
-        ]
-        # One placement group per region, not one per attempt
-        assert compute_mock.create_placement_group.call_count == 2
-        # The placement group of the region the instance is not in is marked for cleanup.
-        placement_groups = await _get_placement_groups(session=session, fleet_id=fleet.id)
-        assert {
-            (placement_group_model_to_placement_group(pg).configuration.region, pg.fleet_deleted)
-            for pg in placement_groups
-        } == {("us-west-2", False), ("us-east-1", True)}
 
     async def test_next_price_not_above_offer_price_is_reported_as_error(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker

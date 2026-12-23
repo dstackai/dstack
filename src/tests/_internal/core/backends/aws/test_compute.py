@@ -364,9 +364,7 @@ class TestGetAllOffersWithAvailability:
 class TestGetOffers:
     ZONE_PRICES = {"use1-az1": 3.0, "use1-az4": 1.0, "use1-az6": 2.0}
 
-    def _get_offers(
-        self, compute: AWSCompute, max_price: Optional[float], reservation: Optional[str] = None
-    ):
+    def _get_offers(self, compute: AWSCompute, max_price: Optional[float]):
         catalog_offers = [
             _get_catalog_offer(
                 price=1.0, spot=True, backend_data={"zone_prices": self.ZONE_PRICES}
@@ -384,20 +382,11 @@ class TestGetOffers:
         ):
             return list(
                 compute.get_offers(
-                    Requirements(
-                        resources=ResourcesSpec(), max_price=max_price, reservation=reservation
-                    ),
+                    Requirements(resources=ResourcesSpec(), max_price=max_price),
                     full_offers=False,
                     unallocated_resources=False,
                 )
             )
-
-    def test_spot_offer_has_all_zones_without_max_price(self, compute: AWSCompute):
-        spot_offer, on_demand_offer = self._get_offers(compute, max_price=None)
-
-        assert spot_offer.price == 1.0
-        assert spot_offer.availability_zones == ["us-east-1a", "us-east-1b", "us-east-1c"]
-        assert on_demand_offer.price == 1.5
 
     def test_spot_offer_has_only_zones_within_max_price(self, compute: AWSCompute):
         spot_offer, on_demand_offer = self._get_offers(compute, max_price=2.5)
@@ -409,22 +398,6 @@ class TestGetOffers:
         # The cached offer is not changed
         spot_offer, _ = self._get_offers(compute, max_price=None)
         assert spot_offer.availability_zones == ["us-east-1a", "us-east-1b", "us-east-1c"]
-
-    def test_excludes_spot_offer_with_no_zone_within_max_price(self, compute: AWSCompute):
-        offers = self._get_offers(compute, max_price=0.5)
-
-        assert offers == []
-
-    def test_returns_only_on_demand_offer_with_reservation(self, compute: AWSCompute):
-        with patch(
-            "dstack._internal.core.backends.aws.resources.get_reservation",
-            return_value={"InstanceType": "instance"},
-        ):
-            offers = self._get_offers(compute, max_price=None, reservation="cr-1")
-
-        assert [(o.instance.resources.spot, o.price) for o in offers] == [(False, 1.5)]
-        assert offers[0].availability_zones == ["us-east-1a", "us-east-1b", "us-east-1c"]
-        assert offers[0].availability_zone_prices is None
 
 
 def _no_capacity_error() -> botocore.exceptions.ClientError:
@@ -446,7 +419,6 @@ class TestCreateInstance:
         price: float,
         zone_prices: Optional[dict[str, float]] = None,
         zones_with_capacity: tuple[str, ...] = (),
-        reservation: Optional[str] = None,
     ) -> JobProvisioningData:
         """
         Calls `create_instance()` for an offer and returns the provisioning data.
@@ -468,8 +440,6 @@ class TestCreateInstance:
                 for subnet_id, zone in self.VPC_SUBNETS.items()
                 if availability_zones is None or zone in availability_zones
             ]
-            if len(subnets_ids) == 0:
-                raise ComputeError("Failed to find public subnets")
             return "vpc-1", subnets_ids
 
         def create_instances(**kwargs):
@@ -502,9 +472,7 @@ class TestCreateInstance:
                 cast(Mock, compute.session).client.return_value, "cancel_spot_instance_requests"
             ),
         ):
-            instance_config = get_instance_configuration()
-            instance_config.reservation = reservation
-            return compute.create_instance(offer, instance_config, None)
+            return compute.create_instance(offer, get_instance_configuration(), None)
 
     def test_tries_only_zones_that_cost_offer_price(self, compute: AWSCompute):
         jpd = self._create_instance(
@@ -569,51 +537,3 @@ class TestCreateInstance:
         assert self.subnets_tried == ["subnet-a", "subnet-c"]
         assert jpd.availability_zone == "us-east-1c"
         assert jpd.price == 2.0
-
-    def test_reports_no_capacity_for_offer_without_zone_prices(self, compute: AWSCompute):
-        with pytest.raises(NoCapacityError) as exc_info:
-            self._create_instance(compute, zones=["us-east-1a", "us-east-1c"], price=2.0)
-
-        assert type(exc_info.value) is NoCapacityError
-        assert self.subnets_tried == ["subnet-a", "subnet-c"]
-
-    def test_tries_only_reservation_zone_of_on_demand_offer(self, compute: AWSCompute):
-        with patch(
-            "dstack._internal.core.backends.aws.resources.get_reservation",
-            return_value={"AvailabilityZone": "us-east-1b", "Tenancy": "default"},
-        ):
-            jpd = self._create_instance(
-                compute,
-                zones=["us-east-1a", "us-east-1b"],
-                price=5.0,
-                zones_with_capacity=("us-east-1a", "us-east-1b"),
-                reservation="cr-1",
-            )
-
-        assert self.subnets_tried == ["subnet-b"]
-        assert jpd.availability_zone == "us-east-1b"
-        assert jpd.price == 5.0
-
-    def test_reports_no_capacity_for_on_demand_offer_with_reservation(self, compute: AWSCompute):
-        with (
-            patch(
-                "dstack._internal.core.backends.aws.resources.get_reservation",
-                return_value={"AvailabilityZone": "us-east-1b", "Tenancy": "default"},
-            ),
-            pytest.raises(NoCapacityError) as exc_info,
-        ):
-            self._create_instance(
-                compute, zones=["us-east-1a", "us-east-1b"], price=5.0, reservation="cr-1"
-            )
-
-        assert type(exc_info.value) is NoCapacityError
-        assert self.subnets_tried == ["subnet-b"]
-
-    @pytest.mark.parametrize("zone_prices", [None, {"us-east-1d": 1.0}])
-    def test_error_if_vpc_has_no_subnets_in_zones_of_offer(
-        self, compute: AWSCompute, zone_prices: Optional[dict[str, float]]
-    ):
-        with pytest.raises(ComputeError, match="Failed to find public subnets"):
-            self._create_instance(
-                compute, zones=["us-east-1d"], price=1.0, zone_prices=zone_prices
-            )

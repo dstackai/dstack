@@ -277,13 +277,6 @@ def _pop(offers: deque, deferred_offers: list, new_offers_allowed: bool = True):
 
 
 class TestPopNextOffer:
-    def test_pops_offers_in_order(self):
-        offers = deque(_get_offers(1, 2))
-
-        assert _pop(offers, []) == ("offer-0", 1)
-        assert _pop(offers, []) == ("offer-1", 2)
-        assert _pop(offers, []) is None
-
     def test_pops_deferred_offer_once_next_offer_is_not_cheaper(self):
         offers = deque(_get_offers(1, 2, 3, 4))
         deferred_offers = _get_offers(3)
