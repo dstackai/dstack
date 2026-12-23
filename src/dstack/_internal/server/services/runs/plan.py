@@ -60,10 +60,7 @@ from dstack._internal.server.services.jobs import (
     is_multinode_job,
     remove_job_spec_sensitive_info,
 )
-from dstack._internal.server.services.offers import (
-    get_offer_max_price,
-    get_offers_by_requirements,
-)
+from dstack._internal.server.services.offers import get_offers_by_requirements
 from dstack._internal.server.services.requirements.combine import (
     combine_fleet_and_run_profiles,
     combine_fleet_and_run_requirements,
@@ -1077,7 +1074,7 @@ def _get_job_plan(
         job_spec=job.job_spec,
         offers=job_offers[: (max_offers or _DEFAULT_MAX_OFFERS)],
         total_offers=len(job_offers),
-        max_price=max((get_offer_max_price(offer) for offer in job_offers), default=None),
+        max_price=max((offer.get_price_range()[1] for offer in job_offers), default=None),
     )
 
 

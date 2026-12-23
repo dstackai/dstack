@@ -59,9 +59,5 @@ def format_offer_price(offer: InstanceOfferWithAvailability, decimals: int = 4) 
     Returns the offer's price, e.g. `$1.17`, or the range of its prices if the price depends
     on the availability zone, e.g. `$1.17..2.1143`.
     """
-    prices = [offer.price]
-    if offer.availability_zone_prices:
-        zone_prices = offer.availability_zone_prices.values()
-        if min(zone_prices) != max(zone_prices):
-            prices = [min(zone_prices), max(zone_prices)]
+    prices = sorted(set(offer.get_price_range()))
     return "$" + "..".join(f"{price:.{decimals}f}".rstrip("0").rstrip(".") for price in prices)

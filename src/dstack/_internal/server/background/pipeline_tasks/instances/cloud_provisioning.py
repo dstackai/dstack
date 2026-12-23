@@ -19,6 +19,7 @@ from dstack._internal.core.backends.features import (
 )
 from dstack._internal.core.errors import (
     BackendError,
+    NoCapacityAtPriceError,
     PlacementGroupNotSupportedError,
     SkipOffer,
 )
@@ -132,15 +133,7 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
         )
 
         # Limit number of offers tried to prevent long-running processing in case all offers fail.
-        # An offer with zone prices is tried one price at a time, in the master's zone.
-        offers_to_try = OffersToTry(
-            offers,
-            max_offers=server_settings.MAX_OFFERS_TRIED,
-            restrict_zones=lambda offer: get_instance_offer_with_restricted_az(
-                instance_offer=offer,
-                master_job_provisioning_data=master_job_provisioning_data,
-            ),
-        )
+        offers_to_try = OffersToTry(offers, max_offers=server_settings.MAX_OFFERS_TRIED)
         for backend, instance_offer in offers_to_try:
             if instance_offer.backend not in BACKENDS_WITH_CREATE_INSTANCE_SUPPORT:
                 offers_to_try.skip()
@@ -205,6 +198,10 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
                     exc,
                     extra={"instance_name": instance_model.name},
                 )
+                continue
+            except NoCapacityAtPriceError as exc:
+                # Try the offer at its next price once no cheaper offer is left.
+                offers_to_try.retry_at_price(exc.price)
                 continue
             except BackendError as exc:
                 logger.warning(

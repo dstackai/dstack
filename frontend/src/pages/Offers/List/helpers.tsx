@@ -79,18 +79,20 @@ export const toOfferCard = ({
     region,
     instance: { resources },
     price,
+    availability_zones,
     availability_zone_prices,
     availability,
 }: IInstanceOffer): OfferCard => {
     const gpu = resources.gpus[0];
+    // The price may depend on the availability zone, e.g. AWS spot.
+    const zonePrices = (availability_zones ?? []).flatMap((zone) => availability_zone_prices?.[zone] ?? []);
     const count = gpu ? resources.gpus.length : resources.cpus;
     return {
         name: gpu?.name ?? 'CPU',
         vendor: gpu?.vendor ?? '',
         memory_mib: gpu?.memory_mib ?? resources.memory_mib,
         count: { min: count, max: count },
-        // The price may depend on the availability zone, e.g. AWS spot.
-        price: { min: price, max: Math.max(price, ...Object.values(availability_zone_prices ?? {})) },
+        price: zonePrices.length ? { min: Math.min(...zonePrices), max: Math.max(...zonePrices) } : { min: price, max: price },
         availability: [availability],
         spot: [resources.spot ? 'spot' : 'on-demand'],
         backend,

@@ -24,6 +24,14 @@ class TestFormatOfferPrice:
         offer = get_instance_offer_with_zone_prices({"a": 1.17, "b": 1.17})
         assert format_offer_price(offer) == "$1.17"
 
+    def test_formats_prices_of_the_zones_left_in_the_offer(self):
+        # E.g. the offer is restricted to the zones of the profile
+        offer = get_instance_offer_with_zone_prices({"a": 1.17, "b": 2.0563, "c": 2.1143})
+        offer.availability_zones = ["b"]
+        assert format_offer_price(offer) == "$2.0563"
+        offer.availability_zones = ["c", "b"]
+        assert format_offer_price(offer) == "$2.0563..2.1143"
+
 
 class TestPrintOffersTable:
     @pytest.mark.parametrize("columns", [80, 110, 120])

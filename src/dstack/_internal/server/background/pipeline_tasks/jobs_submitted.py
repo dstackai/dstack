@@ -20,7 +20,12 @@ from dstack._internal.core.backends.features import (
     BACKENDS_WITH_GROUP_PROVISIONING_SUPPORT,
     BACKENDS_WITH_PLACEMENT_GROUPS_SUPPORT,
 )
-from dstack._internal.core.errors import BackendError, ServerClientError, SkipOffer
+from dstack._internal.core.errors import (
+    BackendError,
+    NoCapacityAtPriceError,
+    ServerClientError,
+    SkipOffer,
+)
 from dstack._internal.core.models.backends.orphans import OwnerType
 from dstack._internal.core.models.common import NetworkMode, validate_extra_ignore
 from dstack._internal.core.models.compute_groups import (
@@ -123,7 +128,6 @@ from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.offers import (
     OffersToTry,
     get_instance_offer_with_restricted_az,
-    get_instance_offer_with_volumes_az,
     get_offers_by_requirements,
 )
 from dstack._internal.server.services.orphan_cleanup import issue_provider_ref
@@ -2490,14 +2494,7 @@ async def _provision_new_capacity(
         )
         extra_authorized_keys = get_extra_authorized_keys(run.run_spec)
         # Limit number of offers tried to prevent long-running processing in case all offers fail.
-        # An offer with zone prices is tried one price at a time, in the zones the job can use.
-        offers_to_try = OffersToTry(
-            offers,
-            max_offers=settings.MAX_OFFERS_TRIED,
-            restrict_zones=lambda offer: _restrict_offer_zones(
-                offer, master_job_provisioning_data, volumes
-            ),
-        )
+        offers_to_try = OffersToTry(offers, max_offers=settings.MAX_OFFERS_TRIED)
         skip_reasons: list[str] = []
         offer_errors: list[_OfferAttemptError] = []
         for backend, offer in offers_to_try:
@@ -2626,6 +2623,10 @@ async def _provision_new_capacity(
                     offer.region,
                     e,
                 )
+                continue
+            except NoCapacityAtPriceError as e:
+                # Try the offer at its next price once no cheaper offer is left.
+                offers_to_try.retry_at_price(e.price)
                 continue
             except BackendError as e:
                 offer_errors.append(_get_offer_attempt_error(offer=offer, error=e))
@@ -2787,19 +2788,6 @@ def _get_effective_profile_and_requirements(
         return None
     # TODO: Respect fleet provisioning properties such as tags.
     return effective_profile, requirements
-
-
-def _restrict_offer_zones(
-    offer: InstanceOfferWithAvailability,
-    master_job_provisioning_data: Optional[JobProvisioningData],
-    volumes: list[list[Volume]],
-) -> InstanceOfferWithAvailability:
-    if master_job_provisioning_data is not None:
-        offer = get_instance_offer_with_restricted_az(
-            instance_offer=offer,
-            master_job_provisioning_data=master_job_provisioning_data,
-        )
-    return get_instance_offer_with_volumes_az(offer, _get_offer_volumes(volumes, offer))
 
 
 def _get_offer_volumes(

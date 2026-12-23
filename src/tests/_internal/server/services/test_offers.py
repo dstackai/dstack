@@ -1,4 +1,3 @@
-from typing import Optional
 from unittest.mock import Mock
 
 import gpuhunt
@@ -19,13 +18,11 @@ from dstack._internal.core.models.runs import Requirements
 from dstack._internal.core.models.volumes import DaytonaVolumeConfiguration
 from dstack._internal.server.services.offers import (
     OffersToTry,
-    get_offer_max_price,
     get_offers_by_requirements,
     get_shared_instance_type,
 )
 from dstack._internal.server.testing.common import (
     get_instance_offer_with_availability,
-    get_instance_offer_with_zone_prices,
     get_kubernetes_volume_configuration,
     get_volume,
     get_volume_configuration,
@@ -264,61 +261,119 @@ class TestGetOffersByRequirements:
         )
         assert res == []
 
-    @pytest.mark.asyncio
-    async def test_restricts_offer_to_zones_within_max_price(self):
-        profile = Profile(name="test")
-        requirements = Requirements(resources=ResourcesSpec(), max_price=2.0)
-        backend_mock = Mock()
-        backend_mock.TYPE = BackendType.AWS
-        backend_mock.compute.return_value.get_offers.return_value = [
-            get_instance_offer_with_zone_prices({"a": 1.0, "b": 2.0, "c": 3.0})
-        ]
-        res = await get_offers_by_requirements(
-            backends=[backend_mock],
-            profile=profile,
-            requirements=requirements,
-        )
-        assert len(res) == 1
-        offer = res[0][1]
-        assert offer.price == 1.0
-        assert offer.availability_zones == ["a", "b"]
-        assert offer.availability_zone_prices == {"a": 1.0, "b": 2.0}
 
-    @pytest.mark.asyncio
-    async def test_offer_has_lowest_price_of_selected_zones_and_offers_stay_sorted_by_price(self):
-        profile = Profile(name="test", availability_zones=["b", "c"])
-        requirements = Requirements(resources=ResourcesSpec())
-        backend_mock = Mock()
-        backend_mock.TYPE = BackendType.AWS
-        backend_mock.compute.return_value.get_offers.return_value = [
-            get_instance_offer_with_zone_prices({"a": 1.0, "b": 3.0}, region="region-1"),
-            get_instance_offer_with_zone_prices({"c": 2.0}, region="region-2"),
-        ]
-        res = await get_offers_by_requirements(
-            backends=[backend_mock],
-            profile=profile,
-            requirements=requirements,
-        )
-        assert [(o.region, o.price, o.availability_zone_prices) for _, o in res] == [
-            ("region-2", 2.0, {"c": 2.0}),
-            ("region-1", 3.0, {"b": 3.0}),
-        ]
+def _get_offers(*prices: float, **kwargs) -> list[tuple[str, InstanceOfferWithAvailability]]:
+    return [
+        (f"offer-{number}", get_instance_offer_with_availability(price=price, **kwargs))
+        for number, price in enumerate(prices)
+    ]
 
-    @pytest.mark.asyncio
-    async def test_excludes_offer_with_no_selected_zone_within_max_price(self):
-        profile = Profile(name="test", availability_zones=["b"])
-        requirements = Requirements(resources=ResourcesSpec(), max_price=2.0)
-        backend_mock = Mock()
-        backend_mock.TYPE = BackendType.AWS
-        backend_mock.compute.return_value.get_offers.return_value = [
-            get_instance_offer_with_zone_prices({"a": 1.0, "b": 3.0})
+
+def _take(offers_to_try: OffersToTry) -> tuple[str, float]:
+    source, offer = next(offers_to_try)
+    return source, offer.price
+
+
+class TestOffersToTry:
+    def test_returns_offers_in_order(self):
+        offers = _get_offers(1, 2, 3)
+        offers_to_try = OffersToTry(offers, max_offers=25)
+
+        assert list(offers_to_try) == offers
+        assert offers_to_try.offers_tried == 3
+        assert not offers_to_try.limit_reached
+
+    def test_stops_at_max_offers(self):
+        offers = _get_offers(1, 2, 3)
+        offers_to_try = OffersToTry(offers, max_offers=2)
+
+        assert list(offers_to_try) == offers[:2]
+        assert offers_to_try.offers_tried == 2
+        assert offers_to_try.limit_reached
+
+    def test_returns_offer_put_back_once_following_offers_are_not_cheaper(self):
+        offers = _get_offers(1, 2, 4)
+        offers_to_try = OffersToTry(offers, max_offers=25)
+
+        assert _take(offers_to_try) == ("offer-0", 1)
+        offers_to_try.retry_at_price(3)
+        assert _take(offers_to_try) == ("offer-1", 2)
+        assert _take(offers_to_try) == ("offer-0", 3)
+        assert _take(offers_to_try) == ("offer-2", 4)
+        with pytest.raises(StopIteration):
+            next(offers_to_try)
+        # The offer put back is a copy: the offer passed in keeps its price
+        assert offers[0][1].price == 1
+
+    def test_returns_offers_put_back_in_price_order(self):
+        offers_to_try = OffersToTry(_get_offers(1, 2, 3), max_offers=25)
+
+        assert _take(offers_to_try) == ("offer-0", 1)
+        offers_to_try.retry_at_price(9)
+        assert _take(offers_to_try) == ("offer-1", 2)
+        offers_to_try.retry_at_price(5)
+        assert _take(offers_to_try) == ("offer-2", 3)
+        assert _take(offers_to_try) == ("offer-1", 5)
+        offers_to_try.retry_at_price(7)
+        assert _take(offers_to_try) == ("offer-1", 7)
+        assert _take(offers_to_try) == ("offer-0", 9)
+
+    def test_offer_put_back_before_an_offer_of_the_same_price(self):
+        offers_to_try = OffersToTry(_get_offers(1, 2), max_offers=25)
+
+        assert _take(offers_to_try) == ("offer-0", 1)
+        offers_to_try.retry_at_price(2)
+        assert _take(offers_to_try) == ("offer-0", 2)
+        assert _take(offers_to_try) == ("offer-1", 2)
+
+    def test_counts_offer_put_back_once_and_returns_it_after_limit_is_reached(self):
+        offers_to_try = OffersToTry(_get_offers(1, 2, 3), max_offers=2)
+
+        assert _take(offers_to_try) == ("offer-0", 1)
+        offers_to_try.retry_at_price(5)
+        assert _take(offers_to_try) == ("offer-1", 2)
+        # The limit is reached: no new offer is taken, the offer put back is still tried
+        assert _take(offers_to_try) == ("offer-0", 5)
+        with pytest.raises(StopIteration):
+            next(offers_to_try)
+        assert offers_to_try.offers_tried == 2
+        assert offers_to_try.limit_reached
+
+    def test_skipped_offer_does_not_count(self):
+        offers_to_try = OffersToTry(_get_offers(1, 2, 3), max_offers=2)
+
+        assert _take(offers_to_try) == ("offer-0", 1)
+        offers_to_try.skip()
+        offers_to_try.skip()
+        assert offers_to_try.offers_tried == 0
+        assert _take(offers_to_try) == ("offer-1", 2)
+        assert _take(offers_to_try) == ("offer-2", 3)
+        assert offers_to_try.offers_tried == 2
+        assert not offers_to_try.limit_reached
+
+    def test_offer_skipped_after_it_was_tried_still_counts(self):
+        offers_to_try = OffersToTry(_get_offers(1, 4), max_offers=1)
+
+        assert _take(offers_to_try) == ("offer-0", 1)
+        offers_to_try.retry_at_price(2)
+        assert _take(offers_to_try) == ("offer-0", 2)
+        offers_to_try.skip()
+        assert offers_to_try.offers_tried == 1
+        with pytest.raises(StopIteration):
+            next(offers_to_try)
+        assert offers_to_try.limit_reached
+
+    def test_returns_available_offer_put_back_before_not_available_offers(self):
+        offers = _get_offers(1) + [
+            ("no-quota", get_instance_offer_with_availability(price=0.5)),
         ]
-        res = await get_offers_by_requirements(
-            backends=[backend_mock],
-            profile=profile,
-            requirements=requirements,
-        )
-        assert res == []
+        offers[1][1].availability = InstanceAvailability.NO_QUOTA
+        offers_to_try = OffersToTry(offers, max_offers=25)
+
+        assert _take(offers_to_try) == ("offer-0", 1)
+        offers_to_try.retry_at_price(2)
+        assert _take(offers_to_try) == ("offer-0", 2)
+        assert _take(offers_to_try) == ("no-quota", 0.5)
 
 
 class TestGetSharedInstanceType:
@@ -348,160 +403,3 @@ class TestGetSharedInstanceType:
                 disk=Disk(size_mib=500 * 1024),
             ),
         )
-
-
-def _get_tried(
-    offers_to_try: OffersToTry[str],
-) -> list[tuple[str, float, Optional[list[str]]]]:
-    return [(source, o.price, o.availability_zones) for source, o in offers_to_try]
-
-
-def _keep_zones(zones: list[str]):
-    def restrict_zones(offer: InstanceOfferWithAvailability) -> InstanceOfferWithAvailability:
-        offer = offer.model_copy()
-        offer.availability_zones = [z for z in offer.availability_zones or [] if z in zones]
-        return offer
-
-    return restrict_zones
-
-
-class TestOffersToTry:
-    def test_returns_zone_prices_of_all_offers_in_price_order(self):
-        offers = [
-            ("A", get_instance_offer_with_zone_prices({"a": 1.0, "b": 4.0, "c": 4.0})),
-            ("B", get_instance_offer_with_zone_prices({"d": 2.0, "e": 3.0})),
-            ("C", get_instance_offer_with_availability(price=5.0)),
-        ]
-        offers_to_try = OffersToTry(offers, max_offers=25)
-        tried_offers = list(offers_to_try)
-        assert [(s, o.price, o.availability_zones) for s, o in tried_offers] == [
-            ("A", 1.0, ["a"]),
-            ("B", 2.0, ["d"]),
-            ("B", 3.0, ["e"]),
-            ("A", 4.0, ["b", "c"]),
-            ("C", 5.0, None),
-        ]
-        # Each is the offer with only the zones of that price
-        assert [o.availability_zone_prices for _, o in tried_offers] == [
-            {"a": 1.0},
-            {"d": 2.0},
-            {"e": 3.0},
-            {"b": 4.0, "c": 4.0},
-            None,
-        ]
-        assert offers_to_try.offers_tried == 3
-        assert not offers_to_try.limit_reached
-
-    def test_counts_offer_once_and_returns_all_zone_prices_of_offers_within_limit(self):
-        offers = [
-            ("A", get_instance_offer_with_zone_prices({"a": 1.0, "b": 4.0})),
-            ("B", get_instance_offer_with_zone_prices({"c": 2.0})),
-            ("C", get_instance_offer_with_zone_prices({"d": 3.0})),
-        ]
-        offers_to_try = OffersToTry(offers, max_offers=2)
-        assert _get_tried(offers_to_try) == [
-            ("A", 1.0, ["a"]),
-            ("B", 2.0, ["c"]),
-            ("A", 4.0, ["b"]),
-        ]
-        assert offers_to_try.offers_tried == 2
-        assert offers_to_try.limit_reached
-
-    def test_skipped_offer_does_not_count_and_its_other_prices_are_not_returned(self):
-        offers = [
-            ("A", get_instance_offer_with_zone_prices({"a": 1.0, "b": 4.0})),
-            ("B", get_instance_offer_with_zone_prices({"c": 2.0})),
-            ("C", get_instance_offer_with_zone_prices({"d": 3.0})),
-        ]
-        offers_to_try = OffersToTry(offers, max_offers=2)
-        source, offer = next(offers_to_try)
-        assert (source, offer.price) == ("A", 1.0)
-        offers_to_try.skip()
-        assert [(source, offer.price) for source, offer in offers_to_try] == [
-            ("B", 2.0),
-            ("C", 3.0),
-        ]
-        assert offers_to_try.offers_tried == 2
-        assert not offers_to_try.limit_reached
-
-    def test_offer_skipped_after_it_was_tried_still_counts(self):
-        offers = [
-            ("A", get_instance_offer_with_zone_prices({"a": 1.0, "b": 4.0})),
-            ("B", get_instance_offer_with_zone_prices({"c": 5.0})),
-        ]
-        offers_to_try = OffersToTry(offers, max_offers=1)
-        assert next(offers_to_try)[1].price == 1.0
-        assert next(offers_to_try)[1].price == 4.0
-        offers_to_try.skip()
-        assert next(offers_to_try, None) is None
-        assert offers_to_try.offers_tried == 1
-        assert offers_to_try.limit_reached
-
-    def test_restricts_zones_of_offers_within_limit_only(self):
-        offers = [
-            ("A", get_instance_offer_with_zone_prices({"a": 1.0, "b": 4.0})),
-            ("B", get_instance_offer_with_zone_prices({"c": 2.0, "d": 2.5})),
-            ("C", get_instance_offer_with_zone_prices({"e": 3.0})),
-        ]
-        restrict_zones = Mock(side_effect=_keep_zones(["b", "d", "e"]))
-        offers_to_try = OffersToTry(offers, max_offers=2, restrict_zones=restrict_zones)
-        # The first two offers are tried, as if each were tried in all its zones at once.
-        assert _get_tried(offers_to_try) == [("B", 2.5, ["d"]), ("A", 4.0, ["b"])]
-        assert offers_to_try.offers_tried == 2
-        assert offers_to_try.limit_reached
-        assert [c.args[0].availability_zones for c in restrict_zones.call_args_list] == [
-            ["a", "b"],
-            ["c", "d"],
-        ]
-
-    def test_returns_offers_whose_price_does_not_depend_on_zone_as_they_are(self):
-        offer = get_instance_offer_with_availability(price=1.0, availability_zones=["a", "b"])
-        restrict_zones = Mock(side_effect=_keep_zones(["b"]))
-        offers_to_try = OffersToTry([("A", offer)], max_offers=1, restrict_zones=restrict_zones)
-        assert next(offers_to_try)[1] is offer
-        restrict_zones.assert_not_called()
-
-    @pytest.mark.parametrize("zones", [[], ["zone-with-no-price"]])
-    def test_returns_offer_left_with_no_zone_with_no_zones(self, zones: list[str]):
-        offer = get_instance_offer_with_zone_prices({"a": 1.0})
-
-        def restrict_zones(offer: InstanceOfferWithAvailability) -> InstanceOfferWithAvailability:
-            offer = offer.model_copy()
-            offer.availability_zones = zones
-            return offer
-
-        offers_to_try = OffersToTry([("A", offer)], max_offers=25, restrict_zones=restrict_zones)
-        assert _get_tried(offers_to_try) == [("A", 1.0, [])]
-        assert offers_to_try.offers_tried == 1
-
-    def test_returns_available_offers_before_not_available_ones(self):
-        offers = [
-            ("A", get_instance_offer_with_zone_prices({"a": 1.0, "b": 3.0})),
-            (
-                "B",
-                get_instance_offer_with_availability(
-                    price=2.0, availability=InstanceAvailability.NO_QUOTA
-                ),
-            ),
-        ]
-        prices = [offer.price for _, offer in OffersToTry(offers, max_offers=25)]
-        assert prices == [1.0, 3.0, 2.0]
-
-    def test_keeps_order_of_offers_whose_price_does_not_depend_on_zone(self):
-        offers = [
-            ("A", get_instance_offer_with_availability(price=3.0)),
-            ("B", get_instance_offer_with_availability(price=1.0)),
-            ("C", get_instance_offer_with_availability(price=2.0)),
-        ]
-        prices = [offer.price for _, offer in OffersToTry(offers, max_offers=25)]
-        assert prices == [3.0, 1.0, 2.0]
-
-
-class TestGetOfferMaxPrice:
-    def test_returns_highest_zone_price(self):
-        offer = get_instance_offer_with_zone_prices({"a": 1.0, "b": 3.0})
-        assert get_offer_max_price(offer) == 3.0
-
-    def test_returns_price_if_it_does_not_depend_on_zone(self):
-        offer = get_instance_offer_with_availability(price=2.0)
-        assert get_offer_max_price(offer) == 2.0

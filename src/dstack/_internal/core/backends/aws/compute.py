@@ -1,6 +1,6 @@
 import threading
 from collections import defaultdict
-from collections.abc import Container
+from collections.abc import Container, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from functools import partial
@@ -46,9 +46,10 @@ from dstack._internal.core.backends.base.compute import (
     is_valid_provider_ref,
     merge_tags,
 )
-from dstack._internal.core.backends.base.offers import get_catalog_offers
+from dstack._internal.core.backends.base.offers import OfferModifier, get_catalog_offers
 from dstack._internal.core.errors import (
     ComputeError,
+    NoCapacityAtPriceError,
     NoCapacityError,
     PlacementGroupInUseError,
     PlacementGroupNotSupportedError,
@@ -225,6 +226,13 @@ class AWSCompute(
         availability_offers.sort(key=lambda o: o.price)
         return availability_offers
 
+    def get_offers_modifiers(
+        self, requirements: Requirements, full_offers: bool
+    ) -> Iterable[OfferModifier]:
+        if requirements.max_price is None:
+            return []
+        return [partial(_restrict_offer_zones_to_max_price, max_price=requirements.max_price)]
+
     def get_offer_disk_size_range(
         self, offer: InstanceOfferWithAvailability
     ) -> Optional[Range[Memory]]:
@@ -361,26 +369,18 @@ class AWSCompute(
         is_capacity_block = False
         reservation_tenancy = None
         try:
-            # An offer with zone prices is tried one price at a time, each time in the zones
-            # of that price. Subnets are then looked up once for all zones, and the zones
-            # the VPC has no subnets in are not tried.
-            has_zone_prices = instance_offer.availability_zone_prices is not None
             vpc_id, subnets_ids = self._get_vpc_id_subnets_ids_or_error(
                 ec2_client=ec2_client,
                 config=self.config,
                 region=instance_offer.region,
                 allocate_public_ip=allocate_public_ip,
-                availability_zones=None if has_zone_prices else zones,
+                availability_zones=zones,
             )
             subnet_id_to_az_map = self._get_subnets_availability_zones(
                 ec2_client=ec2_client,
                 region=instance_offer.region,
                 subnets_ids=subnets_ids,
             )
-            if has_zone_prices and zones is not None:
-                subnet_id_to_az_map = {k: v for k, v in subnet_id_to_az_map.items() if v in zones}
-                if len(subnet_id_to_az_map) == 0:
-                    raise NoCapacityError()
             if instance_config.reservation:
                 reservation = aws_resources.get_reservation(
                     ec2_client=ec2_client,
@@ -400,6 +400,25 @@ class AWSCompute(
         except botocore.exceptions.ClientError as e:
             logger.warning("Got botocore.exceptions.ClientError: %s", e)
             raise NoCapacityError()
+
+        next_price = None
+        zone_prices = instance_offer.availability_zone_prices
+        if zone_prices is not None:
+            # The spot price is set per zone. Only the zones that cost the offer's price are
+            # tried: if they have no capacity, the offer can be tried at its next price.
+            next_price = min(
+                (
+                    price
+                    for az in subnet_id_to_az_map.values()
+                    if (price := zone_prices.get(az)) is not None and price > instance_offer.price
+                ),
+                default=None,
+            )
+            subnet_id_to_az_map = {
+                k: v
+                for k, v in subnet_id_to_az_map.items()
+                if zone_prices.get(v) == instance_offer.price
+            }
 
         tried_zones = set()
         for subnet_id, az in subnet_id_to_az_map.items():
@@ -491,6 +510,8 @@ class AWSCompute(
                 ssh_proxy=None,
                 backend_data=None,
             )
+        if next_price is not None:
+            raise NoCapacityAtPriceError(next_price)
         raise NoCapacityError()
 
     def update_provisioning_data(
@@ -1479,6 +1500,25 @@ def _get_zone_prices(offer: InstanceOffer, zones: Dict[str, str]) -> Optional[Di
     if not offer.instance.resources.spot or zone_id_prices is None:
         return None
     return {zones[zone_id]: price for zone_id, price in zone_id_prices.items() if zone_id in zones}
+
+
+def _restrict_offer_zones_to_max_price(
+    offer: InstanceOfferWithAvailability, max_price: float
+) -> Optional[InstanceOfferWithAvailability]:
+    """
+    Returns the offer with only the zones whose spot price is within `max_price`,
+    so that the instance is never provisioned in a zone that costs more.
+    """
+    zone_prices = offer.availability_zone_prices
+    if zone_prices is None or max(zone_prices.values()) <= max_price:
+        return offer
+    zone_prices = {zone: price for zone, price in zone_prices.items() if price <= max_price}
+    if len(zone_prices) == 0:
+        return None
+    offer = offer.model_copy()
+    offer.availability_zones = list(zone_prices)
+    offer.availability_zone_prices = zone_prices
+    return offer
 
 
 def _get_regions_to_zones(session: boto3.Session, regions: List[str]) -> Dict[str, Dict[str, str]]:

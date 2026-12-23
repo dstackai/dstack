@@ -492,9 +492,7 @@ async def get_plan(
         current_resource=current_fleet,
         offers=offers[:50],
         total_offers=len(offers),
-        max_offer_price=max(
-            (offers_services.get_offer_max_price(offer) for offer in offers), default=None
-        ),
+        max_offer_price=max((offer.get_price_range()[1] for offer in offers), default=None),
         action=action,
     )
     return plan

@@ -153,6 +153,22 @@ class SkipOffer(ComputeError):
         return super().__init__(details)
 
 
+class NoCapacityAtPriceError(NoCapacityError):
+    """
+    Used by Compute.run_job and Compute.create_instance to signal that the offer has no capacity
+    at its price but can be tried at a higher price, e.g. in an availability zone
+    that costs more. The server tries the offer again at `price` once no cheaper offer is left.
+    """
+
+    def __init__(self, price: float) -> None:
+        """
+        Args:
+            price: the next price the offer can be tried at
+        """
+        self.price = price
+        return super().__init__()
+
+
 class CLIError(DstackError):
     pass
 

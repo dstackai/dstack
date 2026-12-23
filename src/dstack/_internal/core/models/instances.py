@@ -216,13 +216,24 @@ class InstanceOfferWithAvailability(InstanceOffer):
     availability_zones: Optional[List[str]] = None
     availability_zone_prices: Optional[Dict[str, float]] = None
     """
-    The price in each of `availability_zones`, if the price depends on the zone, e.g. AWS spot.
-    `price` is then the lowest of them. The instance costs the price of the zone it is
-    provisioned in: the server tries the offer one price at a time, cheapest first.
+    The price in each availability zone, if the price depends on the zone, e.g. AWS spot.
+    For display: the backend that sets it tries the zones that cost `price` and reports
+    the next price with `NoCapacityAtPriceError`.
     """
     instance_runtime: InstanceRuntime = InstanceRuntime.SHIM
     blocks: int = 1
     total_blocks: int = 1
+
+    def get_price_range(self) -> tuple[float, float]:
+        """
+        Returns the lowest and the highest price the instance can cost: the prices of
+        `availability_zones` if the price depends on the zone, `price` otherwise.
+        """
+        zone_prices = self.availability_zone_prices or {}
+        prices = [zone_prices[z] for z in self.availability_zones or [] if z in zone_prices]
+        if len(prices) == 0:
+            return self.price, self.price
+        return min(prices), max(prices)
 
 
 class InstanceStatus(str, Enum):
