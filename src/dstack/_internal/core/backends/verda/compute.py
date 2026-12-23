@@ -132,7 +132,7 @@ class VerdaCompute(
             image_id = _get_vm_image_id(instance_offer)
 
             logger.debug(
-                "Deploying Verda instance",
+                "Deploying Verda instance: %s",
                 {
                     "instance_type": instance_offer.instance.name,
                     "ssh_key_ids": ssh_ids,
