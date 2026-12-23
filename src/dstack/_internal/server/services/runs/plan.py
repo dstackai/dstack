@@ -45,6 +45,7 @@ from dstack._internal.server.services.fleets import (
     new_instances_in_fleet_require_create_instance_support,
 )
 from dstack._internal.server.services.instances import (
+    InstanceDataCache,
     filter_instances,
     get_instance_effective_offer,
     get_pool_instances,
@@ -619,6 +620,7 @@ def get_instance_offers_from_instances(
     volumes: Optional[list[list[Volume]]] = None,
     exclude_not_available: bool = False,
     kept_blocks: Optional[Mapping[uuid.UUID, int]] = None,
+    instance_data_cache: Optional[InstanceDataCache] = None,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     profile = run_spec.merged_profile
     multinode = is_multinode_job(job)
@@ -630,14 +632,16 @@ def get_instance_offers_from_instances(
         master_job_provisioning_data=master_job_provisioning_data,
         volumes=volumes,
         shared=False,
+        instance_data_cache=instance_data_cache,
     )
-    instances_with_offers = _get_offers_from_instances(nonshared_instances)
+    instances_with_offers = _get_offers_from_instances(nonshared_instances, instance_data_cache)
     shared_instances_with_offers = get_shared_instances_with_offers(
         instances=instances,
         profile=profile,
         requirements=job.job_spec.requirements,
         multinode=multinode,
         volumes=volumes,
+        instance_data_cache=instance_data_cache,
     )
     instances_with_offers.extend(shared_instances_with_offers)
     instances_with_offers.sort(key=lambda o: o[1].price)
@@ -1132,10 +1136,17 @@ def _get_job_plan(
 
 def _get_offers_from_instances(
     instances: list[InstanceModel],
+    instance_data_cache: Optional[InstanceDataCache] = None,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     instances_with_offers = []
     for instance in instances:
-        offer = common_utils.get_or_error(get_instance_effective_offer(instance))
+        if instance_data_cache is None:
+            offer = common_utils.get_or_error(get_instance_effective_offer(instance))
+        else:
+            # The cached offer is shared, and the availability is set on this one.
+            offer = common_utils.get_or_error(
+                instance_data_cache.get_effective_offer(instance)
+            ).model_copy()
         offer.availability = InstanceAvailability.BUSY
         if instance.status == InstanceStatus.IDLE:
             offer.availability = InstanceAvailability.IDLE

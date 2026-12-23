@@ -40,7 +40,10 @@ from dstack._internal.server.models import (
     RunModel,
 )
 from dstack._internal.server.services.fleets import get_fleet_spec
-from dstack._internal.server.services.instances import select_instances_by_selectors
+from dstack._internal.server.services.instances import (
+    InstanceDataCache,
+    select_instances_by_selectors,
+)
 from dstack._internal.server.services.jobs import (
     get_job_configured_volumes,
     get_job_provisioning_data,
@@ -55,7 +58,7 @@ from dstack._internal.server.services.runs.plan import (
     is_instance_offer_available,
     select_run_candidate_fleet_models_with_filters,
 )
-from dstack._internal.utils.common import get_or_error
+from dstack._internal.utils.common import batched, get_or_error
 
 
 @dataclass
@@ -98,6 +101,7 @@ async def get_blocks_kept_for_runs_before(
             include_same_priority=include_same_priority,
         )
     key_to_candidate_fleet_ids: dict[_CandidateFleetsKey, set[uuid.UUID]] = {}
+    instance_data_cache = InstanceDataCache()
     for waiting_run in waiting_runs:
         if not _have_idle_blocks(fleet_models, kept_blocks):
             break
@@ -108,10 +112,20 @@ async def get_blocks_kept_for_runs_before(
             key_to_candidate_fleet_ids=key_to_candidate_fleet_ids,
         )
         for fleet_model in fleet_models:
-            replicas_jobs_offers = _get_replicas_jobs_offers_in_fleet(
+            if not _can_be_assigned_to_fleet(waiting_run, fleet_model):
+                continue
+            instances = fleet_id_to_instances.get(fleet_model.id, [])
+            if fleet_model.id in fleet_ids and not _can_use_instances(
                 waiting_run=waiting_run,
-                fleet_model=fleet_model,
-                instances=fleet_id_to_instances.get(fleet_model.id, []),
+                instances=[i for i in instances if _has_non_busy_blocks(i)],
+                instance_data_cache=instance_data_cache,
+            ):
+                # The fleet is already in `fleet_ids`, and the run can keep no blocks in it.
+                continue
+            replicas_jobs_offers = _get_replicas_jobs_offers(
+                waiting_run=waiting_run,
+                instances=instances,
+                instance_data_cache=instance_data_cache,
             )
             if not replicas_jobs_offers:
                 continue
@@ -186,13 +200,15 @@ async def can_retrying_run_get_released_instances(
         fleet_models=fleet_models,
         key_to_candidate_fleet_ids={},
     )
+    instance_data_cache = InstanceDataCache()
     fleets_replicas_jobs_offers = [
-        _get_replicas_jobs_offers_in_fleet(
+        _get_replicas_jobs_offers(
             waiting_run=waiting_run,
-            fleet_model=fleet_model,
             instances=fleet_id_to_instances.get(fleet_model.id, []),
+            instance_data_cache=instance_data_cache,
         )
         for fleet_model in fleet_models
+        if _can_be_assigned_to_fleet(waiting_run, fleet_model)
     ]
     # The blocks kept for other runs matter only if the run can get idle blocks at all.
     if not _can_get_idle_blocks_in_fleet(fleets_replicas_jobs_offers, {}):
@@ -260,6 +276,15 @@ def _get_idle_blocks(instance: InstanceModel) -> int:
     if not instance.status.is_available() or instance.total_blocks is None:
         return 0
     return instance.total_blocks - instance.busy_blocks
+
+
+def _has_non_busy_blocks(instance: InstanceModel) -> bool:
+    """
+    Returns `True` if not all the blocks of the instance are busy. Blocks can be kept
+    only on such instances. Unlike `_get_idle_blocks()`, the status is not checked:
+    an offer of an instance with `total_blocks > 1` is available by its blocks alone.
+    """
+    return instance.total_blocks is not None and instance.total_blocks > instance.busy_blocks
 
 
 async def _load_runs_waiting_for_capacity(
@@ -509,25 +534,59 @@ async def _get_run_candidate_instances(
     }
 
 
-def _get_replicas_jobs_offers_in_fleet(
+def _can_be_assigned_to_fleet(
+    waiting_run: _RunWaitingForCapacity, fleet_model: FleetModel
+) -> bool:
+    """
+    Returns `False` if the run has volumes and the fleet is of another project,
+    or the run has multi-node jobs and the fleet is not a cluster.
+    """
+    if (
+        any(waiting_run.jobs_volumes)
+        and fleet_model.project_id != waiting_run.run_model.project_id
+    ):
+        return False
+    if any(is_multinode_job(job) for job in waiting_run.jobs):
+        fleet_spec = get_fleet_spec(fleet_model)
+        return fleet_spec.configuration.placement == InstanceGroupPlacement.CLUSTER
+    return True
+
+
+_INSTANCES_BATCH_SIZE = 32
+"""The number of instances that `_can_use_instances()` matches at once."""
+
+
+def _can_use_instances(
     waiting_run: _RunWaitingForCapacity,
-    fleet_model: FleetModel,
     instances: list[InstanceModel],
+    instance_data_cache: InstanceDataCache,
+) -> bool:
+    """
+    Returns `True` if `_get_replicas_jobs_offers()` returns offers for `instances`.
+    The instances are matched in batches, up to the first batch with offers.
+    """
+    return any(
+        _get_replicas_jobs_offers(
+            waiting_run=waiting_run,
+            instances=batch,
+            instance_data_cache=instance_data_cache,
+        )
+        for batch in batched(instances, _INSTANCES_BATCH_SIZE)
+    )
+
+
+def _get_replicas_jobs_offers(
+    waiting_run: _RunWaitingForCapacity,
+    instances: list[InstanceModel],
+    instance_data_cache: InstanceDataCache,
 ) -> list[_JobsOffers]:
     """
     Returns the offers for the jobs of each replica.
-    Returns nothing if the run cannot be assigned to the fleet or can use none of `instances`.
+    Returns nothing if the run can use none of `instances`.
+    The run must be one that can be assigned to the fleet of `instances`.
     """
     replica_num_to_jobs_offers: dict[int, _JobsOffers] = defaultdict(list)
     for job, volumes in zip(waiting_run.jobs, waiting_run.jobs_volumes):
-        if volumes and fleet_model.project_id != waiting_run.run_model.project_id:
-            return []
-        if (
-            is_multinode_job(job)
-            and get_fleet_spec(fleet_model).configuration.placement
-            != InstanceGroupPlacement.CLUSTER
-        ):
-            return []
         master_job_provisioning_data = None
         if job.job_spec.job_num != 0:
             master_job_provisioning_data = waiting_run.master_job_provisioning_data
@@ -538,6 +597,7 @@ def _get_replicas_jobs_offers_in_fleet(
                 job=job,
                 master_job_provisioning_data=master_job_provisioning_data,
                 volumes=volumes,
+                instance_data_cache=instance_data_cache,
             )
         )
     replicas_jobs_offers = list(replica_num_to_jobs_offers.values())

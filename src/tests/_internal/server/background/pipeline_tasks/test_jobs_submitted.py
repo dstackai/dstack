@@ -173,6 +173,7 @@ async def _create_run_retrying_on_no_capacity(
     priority: int,
     nodes: int = 1,
     configuration: Optional[TaskConfiguration] = None,
+    run_name: str = "retrying-run",
 ) -> RunModel:
     if configuration is None:
         configuration = TaskConfiguration(image="debian", nodes=nodes)
@@ -181,10 +182,8 @@ async def _create_run_retrying_on_no_capacity(
         project=project,
         repo=repo,
         user=user,
-        run_name="retrying-run",
-        run_spec=get_run_spec(
-            run_name="retrying-run", repo_id=repo.name, configuration=configuration
-        ),
+        run_name=run_name,
+        run_spec=get_run_spec(run_name=run_name, repo_id=repo.name, configuration=configuration),
         status=RunStatus.PENDING,
         priority=priority,
         resubmission_attempt=1,
@@ -3429,6 +3428,40 @@ class TestJobSubmittedWorker:
         )
         await session.refresh(instance)
         assert instance.status == InstanceStatus.IDLE
+
+    async def test_keeps_idle_instances_for_two_runs_with_higher_priority(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project)
+        for instance_num in range(2):
+            await create_instance(
+                session=session,
+                project=project,
+                fleet=fleet,
+                instance_num=instance_num,
+                name=f"instance-{instance_num}",
+                status=InstanceStatus.IDLE,
+            )
+        for run_name in ["retrying-run-1", "retrying-run-2"]:
+            await _create_run_retrying_on_no_capacity(
+                session=session,
+                project=project,
+                repo=repo,
+                user=user,
+                priority=50,
+                run_name=run_name,
+            )
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        job = await create_job(session=session, run=run)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        assert job.instance is None
+        assert job.termination_reason == JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY
 
     async def test_assigns_job_to_idle_instance_when_retrying_run_has_same_priority(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker

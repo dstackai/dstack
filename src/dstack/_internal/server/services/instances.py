@@ -346,6 +346,39 @@ def get_instance_effective_offer(
     return offer
 
 
+class InstanceDataCache:
+    """
+    Parses the provisioning data and the effective offer of an instance once. Pass it to
+    the functions that take `instance_data_cache` when the same instances are matched
+    many times. The instances must not change while the cache is in use.
+    The returned objects are shared between calls and must not be changed.
+    The offers that these functions return share nested objects with the cache and with
+    each other, so only their own fields may be set.
+    """
+
+    def __init__(self) -> None:
+        self._provisioning_data: dict[uuid.UUID, Optional[JobProvisioningData]] = {}
+        self._effective_offers: dict[uuid.UUID, Optional[InstanceOfferWithAvailability]] = {}
+
+    def get_provisioning_data(
+        self, instance_model: InstanceModel
+    ) -> Optional[JobProvisioningData]:
+        if instance_model.id not in self._provisioning_data:
+            self._provisioning_data[instance_model.id] = get_instance_provisioning_data(
+                instance_model
+            )
+        return self._provisioning_data[instance_model.id]
+
+    def get_effective_offer(
+        self, instance_model: InstanceModel
+    ) -> Optional[InstanceOfferWithAvailability]:
+        if instance_model.id not in self._effective_offers:
+            self._effective_offers[instance_model.id] = get_instance_effective_offer(
+                instance_model
+            )
+        return self._effective_offers[instance_model.id]
+
+
 def get_instance_configuration(instance_model: InstanceModel) -> InstanceConfiguration:
     return validate_json_extra_ignore(
         InstanceConfiguration, get_or_error(instance_model.instance_configuration)
@@ -594,6 +627,7 @@ def instance_matches_constraints(
     instance_types: Optional[List[str]] = None,
     zones: Optional[List[str]] = None,
     offer_matcher: Optional[OfferMatcher] = None,
+    instance_data_cache: Optional[InstanceDataCache] = None,
 ) -> bool:
     """
     Checks if the instance matches the given constraints as provisioned: the constraints are
@@ -601,7 +635,7 @@ def instance_matches_constraints(
     the effective offer (see `get_instance_effective_offer()`). To check the offer the instance
     was provisioned from, match it with `get_instance_offer()` instead of passing `offer_matcher`.
     """
-    jpd = get_instance_provisioning_data(instance)
+    jpd = _get_provisioning_data(instance, instance_data_cache)
     if jpd is not None:
         if backend_types is not None and jpd.get_base_backend() not in backend_types:
             return False
@@ -619,7 +653,7 @@ def instance_matches_constraints(
             return False
 
     if offer_matcher is not None:
-        offer = get_instance_effective_offer(instance)
+        offer = _get_effective_offer(instance, instance_data_cache)
         if offer is None:
             return False
         if not offer_matcher.matches(offer):
@@ -638,6 +672,7 @@ def filter_instances(
     master_job_provisioning_data: Optional[JobProvisioningData] = None,
     volumes: Optional[List[List[Volume]]] = None,
     shared: bool = False,
+    instance_data_cache: Optional[InstanceDataCache] = None,
 ) -> List[InstanceModel]:
     backend_types: Optional[list[BackendType]] = profile.backends
     regions: Optional[list[str]] = profile.regions
@@ -702,10 +737,11 @@ def filter_instances(
             instance_types=instance_types,
             zones=zones,
             offer_matcher=offer_matcher,
+            instance_data_cache=instance_data_cache,
         ):
             continue
         if volumes_locations is not None:
-            jpd = get_instance_provisioning_data(instance)
+            jpd = _get_provisioning_data(instance, instance_data_cache)
             # instance_matches_constraints() also skips filtering if JPD is not set
             if jpd is not None:
                 instance_backend = jpd.get_base_backend()
@@ -732,6 +768,7 @@ def get_shared_instances_with_offers(
     idle_only: bool = False,
     multinode: bool = False,
     volumes: Optional[List[List[Volume]]] = None,
+    instance_data_cache: Optional[InstanceDataCache] = None,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     instances_with_offers: list[tuple[InstanceModel, InstanceOfferWithAvailability]] = []
     offer_matcher = OfferMatcher(requirements)
@@ -741,13 +778,14 @@ def get_shared_instances_with_offers(
         multinode=multinode,
         volumes=volumes,
         shared=True,
+        instance_data_cache=instance_data_cache,
     )
     for instance in filtered_instances:
         if idle_only and instance.status not in [InstanceStatus.IDLE, InstanceStatus.BUSY]:
             continue
         if multinode and instance.busy_blocks > 0:
             continue
-        offer = get_instance_effective_offer(instance)
+        offer = _get_effective_offer(instance, instance_data_cache)
         if offer is None:
             continue
         total_blocks = common_utils.get_or_error(instance.total_blocks)
@@ -764,6 +802,24 @@ def get_shared_instances_with_offers(
                     instances_with_offers.append((instance, shared_offer))
                 break
     return instances_with_offers
+
+
+def _get_provisioning_data(
+    instance_model: InstanceModel,
+    instance_data_cache: Optional[InstanceDataCache],
+) -> Optional[JobProvisioningData]:
+    if instance_data_cache is None:
+        return get_instance_provisioning_data(instance_model)
+    return instance_data_cache.get_provisioning_data(instance_model)
+
+
+def _get_effective_offer(
+    instance_model: InstanceModel,
+    instance_data_cache: Optional[InstanceDataCache],
+) -> Optional[InstanceOfferWithAvailability]:
+    if instance_data_cache is None:
+        return get_instance_effective_offer(instance_model)
+    return instance_data_cache.get_effective_offer(instance_model)
 
 
 async def get_pool_instances(
