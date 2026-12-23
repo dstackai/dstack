@@ -1,3 +1,4 @@
+from collections import deque
 from unittest.mock import Mock
 
 import gpuhunt
@@ -7,7 +8,6 @@ from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.instances import (
     Disk,
     Gpu,
-    InstanceAvailability,
     InstanceOfferWithAvailability,
     InstanceType,
     Resources,
@@ -17,9 +17,9 @@ from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import Requirements
 from dstack._internal.core.models.volumes import DaytonaVolumeConfiguration
 from dstack._internal.server.services.offers import (
-    OffersToTry,
     get_offers_by_requirements,
     get_shared_instance_type,
+    pop_next_offer,
 )
 from dstack._internal.server.testing.common import (
     get_instance_offer_with_availability,
@@ -269,111 +269,48 @@ def _get_offers(*prices: float, **kwargs) -> list[tuple[str, InstanceOfferWithAv
     ]
 
 
-def _take(offers_to_try: OffersToTry) -> tuple[str, float]:
-    source, offer = next(offers_to_try)
-    return source, offer.price
+def _pop(offers: deque, deferred_offers: list, new_offers_allowed: bool = True):
+    backend_with_offer = pop_next_offer(offers, deferred_offers, new_offers_allowed)
+    if backend_with_offer is None:
+        return None
+    return backend_with_offer[0], backend_with_offer[1].price
 
 
-class TestOffersToTry:
-    def test_returns_offers_in_order(self):
-        offers = _get_offers(1, 2, 3)
-        offers_to_try = OffersToTry(offers, max_offers=25)
+class TestPopNextOffer:
+    def test_pops_offers_in_order(self):
+        offers = deque(_get_offers(1, 2))
 
-        assert list(offers_to_try) == offers
-        assert offers_to_try.offers_tried == 3
-        assert not offers_to_try.limit_reached
+        assert _pop(offers, []) == ("offer-0", 1)
+        assert _pop(offers, []) == ("offer-1", 2)
+        assert _pop(offers, []) is None
 
-    def test_stops_at_max_offers(self):
-        offers = _get_offers(1, 2, 3)
-        offers_to_try = OffersToTry(offers, max_offers=2)
+    def test_pops_deferred_offer_once_next_offer_is_not_cheaper(self):
+        offers = deque(_get_offers(1, 2, 3, 4))
+        deferred_offers = _get_offers(3)
 
-        assert list(offers_to_try) == offers[:2]
-        assert offers_to_try.offers_tried == 2
-        assert offers_to_try.limit_reached
+        assert _pop(offers, deferred_offers) == ("offer-0", 1)
+        assert _pop(offers, deferred_offers) == ("offer-1", 2)
+        # Of two offers of the same price, the deferred one is first
+        assert _pop(offers, deferred_offers) == ("offer-0", 3)
+        assert _pop(offers, deferred_offers) == ("offer-2", 3)
+        assert _pop(offers, deferred_offers) == ("offer-3", 4)
+        assert _pop(offers, deferred_offers) is None
 
-    def test_returns_offer_put_back_once_following_offers_are_not_cheaper(self):
-        offers = _get_offers(1, 2, 4)
-        offers_to_try = OffersToTry(offers, max_offers=25)
+    def test_pops_cheapest_deferred_offer_first(self):
+        deferred_offers = _get_offers(9, 5, 7)
 
-        assert _take(offers_to_try) == ("offer-0", 1)
-        offers_to_try.retry_at_price(3)
-        assert _take(offers_to_try) == ("offer-1", 2)
-        assert _take(offers_to_try) == ("offer-0", 3)
-        assert _take(offers_to_try) == ("offer-2", 4)
-        with pytest.raises(StopIteration):
-            next(offers_to_try)
-        # The offer put back is a copy: the offer passed in keeps its price
-        assert offers[0][1].price == 1
+        assert _pop(deque(), deferred_offers) == ("offer-1", 5)
+        assert _pop(deque(), deferred_offers) == ("offer-2", 7)
+        assert _pop(deque(), deferred_offers) == ("offer-0", 9)
+        assert _pop(deque(), deferred_offers) is None
 
-    def test_returns_offers_put_back_in_price_order(self):
-        offers_to_try = OffersToTry(_get_offers(1, 2, 3), max_offers=25)
+    def test_pops_only_deferred_offers_if_new_offers_not_allowed(self):
+        offers = deque(_get_offers(1, 2))
+        deferred_offers = _get_offers(5)
 
-        assert _take(offers_to_try) == ("offer-0", 1)
-        offers_to_try.retry_at_price(9)
-        assert _take(offers_to_try) == ("offer-1", 2)
-        offers_to_try.retry_at_price(5)
-        assert _take(offers_to_try) == ("offer-2", 3)
-        assert _take(offers_to_try) == ("offer-1", 5)
-        offers_to_try.retry_at_price(7)
-        assert _take(offers_to_try) == ("offer-1", 7)
-        assert _take(offers_to_try) == ("offer-0", 9)
-
-    def test_offer_put_back_before_an_offer_of_the_same_price(self):
-        offers_to_try = OffersToTry(_get_offers(1, 2), max_offers=25)
-
-        assert _take(offers_to_try) == ("offer-0", 1)
-        offers_to_try.retry_at_price(2)
-        assert _take(offers_to_try) == ("offer-0", 2)
-        assert _take(offers_to_try) == ("offer-1", 2)
-
-    def test_counts_offer_put_back_once_and_returns_it_after_limit_is_reached(self):
-        offers_to_try = OffersToTry(_get_offers(1, 2, 3), max_offers=2)
-
-        assert _take(offers_to_try) == ("offer-0", 1)
-        offers_to_try.retry_at_price(5)
-        assert _take(offers_to_try) == ("offer-1", 2)
-        # The limit is reached: no new offer is taken, the offer put back is still tried
-        assert _take(offers_to_try) == ("offer-0", 5)
-        with pytest.raises(StopIteration):
-            next(offers_to_try)
-        assert offers_to_try.offers_tried == 2
-        assert offers_to_try.limit_reached
-
-    def test_skipped_offer_does_not_count(self):
-        offers_to_try = OffersToTry(_get_offers(1, 2, 3), max_offers=2)
-
-        assert _take(offers_to_try) == ("offer-0", 1)
-        offers_to_try.skip()
-        offers_to_try.skip()
-        assert offers_to_try.offers_tried == 0
-        assert _take(offers_to_try) == ("offer-1", 2)
-        assert _take(offers_to_try) == ("offer-2", 3)
-        assert offers_to_try.offers_tried == 2
-        assert not offers_to_try.limit_reached
-
-    def test_offer_skipped_after_it_was_tried_still_counts(self):
-        offers_to_try = OffersToTry(_get_offers(1, 4), max_offers=1)
-
-        assert _take(offers_to_try) == ("offer-0", 1)
-        offers_to_try.retry_at_price(2)
-        assert _take(offers_to_try) == ("offer-0", 2)
-        offers_to_try.skip()
-        assert offers_to_try.offers_tried == 1
-        with pytest.raises(StopIteration):
-            next(offers_to_try)
-        assert offers_to_try.limit_reached
-
-    def test_returns_available_offer_put_back_before_not_available_offers(self):
-        offers = _get_offers(1) + [
-            ("no-quota", get_instance_offer_with_availability(price=0.5)),
-        ]
-        offers[1][1].availability = InstanceAvailability.NO_QUOTA
-        offers_to_try = OffersToTry(offers, max_offers=25)
-
-        assert _take(offers_to_try) == ("offer-0", 1)
-        offers_to_try.retry_at_price(2)
-        assert _take(offers_to_try) == ("offer-0", 2)
-        assert _take(offers_to_try) == ("no-quota", 0.5)
+        assert _pop(offers, deferred_offers, new_offers_allowed=False) == ("offer-0", 5)
+        assert _pop(offers, deferred_offers, new_offers_allowed=False) is None
+        assert len(offers) == 2
 
 
 class TestGetSharedInstanceType:

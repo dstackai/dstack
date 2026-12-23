@@ -1,7 +1,8 @@
 import asyncio
 import uuid
+from collections.abc import Container
 from datetime import timedelta
-from typing import Optional, cast
+from typing import cast
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import gpuhunt
@@ -10,7 +11,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from dstack._internal.core.errors import BackendError
+from dstack._internal.core.errors import (
+    BackendError,
+    NoCapacityAtPriceError,
+    NoCapacityError,
+    SkipOffer,
+)
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import (
     EntityReference,
@@ -26,7 +32,7 @@ from dstack._internal.core.models.configurations import (
 from dstack._internal.core.models.envs import Env
 from dstack._internal.core.models.events import EventTargetType
 from dstack._internal.core.models.fleets import FleetNodesSpec, InstanceGroupPlacement
-from dstack._internal.core.models.instances import InstanceStatus
+from dstack._internal.core.models.instances import InstanceOfferWithAvailability, InstanceStatus
 from dstack._internal.core.models.placement import PlacementGroup
 from dstack._internal.core.models.profiles import (
     CreationPolicy,
@@ -35,7 +41,6 @@ from dstack._internal.core.models.profiles import (
     InstanceNameSelector,
     InstanceSelector,
     Profile,
-    SpotPolicy,
 )
 from dstack._internal.core.models.resources import CPUSpec, Memory, Range, ResourcesSpec
 from dstack._internal.core.models.runs import (
@@ -73,13 +78,12 @@ from dstack._internal.server.models import (
 )
 from dstack._internal.server.services.docker import ImageConfig
 from dstack._internal.server.services.instances import (
-    get_instance_effective_offer,
     get_instance_offer,
 )
-from dstack._internal.server.services.jobs import (
-    get_job_provisioning_data as get_job_provisioning_data_from_model,
-)
 from dstack._internal.server.services.jobs.configurators.base import JobConfigurator
+from dstack._internal.server.services.placement import (
+    placement_group_model_to_placement_group,
+)
 from dstack._internal.server.testing.common import (
     ComputeMockSpec,
     create_export,
@@ -106,7 +110,6 @@ from dstack._internal.server.testing.common import (
     mock_lease,
 )
 from dstack._internal.utils.common import get_current_datetime, get_or_error
-from tests._internal.server.background.pipeline_tasks.aws_zone_prices import ZonePriceAws
 
 pytestmark = pytest.mark.usefixtures("image_config_mock")
 
@@ -3864,60 +3867,62 @@ class TestGetNewCapacityFailureMessage:
         assert "error-3" not in message
 
 
-# AWS's spot prices of `g6e.2xlarge` on 5 Dec 2026 22:14 UTC
-_ZONE_PRICES = {
-    "us-west-2": {
-        "us-west-2a": 0.5979,
-        "us-west-2b": 1.8360,
-        "us-west-2c": 1.8009,
-        "us-west-2d": 2.2421,
-    },
-    "us-east-1": {"us-east-1a": 0.70, "us-east-1b": 0.95},
-}
+def _get_compute_mock_with_prices(
+    offers: list[InstanceOfferWithAvailability],
+    next_prices: dict[tuple[str, float], float],
+    with_capacity: Container[tuple[str, float]] = (),
+    skipped_regions: Container[str] = (),
+) -> Mock:
+    """
+    Returns a compute with `offers` that has capacity only for the offers `with_capacity`,
+    given as (region, price). For the others, `run_job()` raises `NoCapacityAtPriceError`
+    with the offer's next price from `next_prices`, or `NoCapacityError` if it has none.
+    """
+
+    def run_job(run, job, instance_offer, *args, **kwargs):
+        if instance_offer.region in skipped_regions:
+            raise SkipOffer("region is skipped")
+        key = (instance_offer.region, instance_offer.price)
+        if key in with_capacity:
+            return get_job_provisioning_data(
+                backend=instance_offer.backend,
+                region=instance_offer.region,
+                price=instance_offer.price,
+            )
+        if key in next_prices:
+            raise NoCapacityAtPriceError(next_prices[key])
+        raise NoCapacityError()
+
+    compute_mock = Mock(spec=ComputeMockSpec)
+    compute_mock.get_offers.return_value = offers
+    compute_mock.run_job.side_effect = run_job
+    return compute_mock
 
 
-async def _run_job_with_zone_price_offers(
-    session: AsyncSession,
-    worker: JobSubmittedWorker,
-    aws: ZonePriceAws,
-    profile: Optional[Profile] = None,
-    volume_zone: Optional[str] = None,
-):
+def _get_attempts(compute_mock: Mock) -> list[tuple[str, float]]:
+    """
+    Returns the region and the price of the offer in every `run_job()` call.
+    """
+    return [(c.args[2].region, c.args[2].price) for c in compute_mock.run_job.call_args_list]
+
+
+async def _provision_job(
+    session: AsyncSession, worker: JobSubmittedWorker, compute_mock: Mock
+) -> JobModel:
     project = await create_project(session=session)
     user = await create_user(session=session)
     repo = await create_repo(session=session, project_id=project.id)
     fleet_spec = get_fleet_spec()
-    fleet_spec.configuration.nodes = FleetNodesSpec(min=0, target=0, max=5)
-    fleet_spec.configuration.spot_policy = SpotPolicy.AUTO
-    fleet_spec.profile.spot_policy = SpotPolicy.AUTO
+    fleet_spec.configuration.nodes = FleetNodesSpec(min=0, target=0, max=1)
     await create_fleet(session=session, project=project, spec=fleet_spec)
-    profile = profile or Profile(name="default")
-    profile.spot_policy = SpotPolicy.AUTO
-    run_spec = get_run_spec(repo_id=repo.name, profile=profile)
-    if volume_zone is not None:
-        volume = await create_volume(
-            session=session,
-            project=project,
-            user=user,
-            status=VolumeStatus.ACTIVE,
-            backend=BackendType.AWS,
-            region=volume_zone[:-1],
-            volume_provisioning_data=get_volume_provisioning_data(
-                availability_zone=volume_zone, backend=BackendType.AWS
-            ),
-        )
-        run_spec.configuration.volumes = [VolumeMountPoint(name=volume.name, path="/volume")]
-    run = await create_run(
-        session=session, project=project, repo=repo, user=user, run_spec=run_spec
-    )
+    run = await create_run(session=session, project=project, repo=repo, user=user)
     job = await create_job(session=session, run=run)
-
-    with (
-        patch(
-            "dstack._internal.server.services.backends.cache.lease_project_backends",
-            mock_lease([aws.backend]),
-        ),
-        aws.patched(),
+    backend_mock = Mock()
+    backend_mock.TYPE = BackendType.AWS
+    backend_mock.compute.return_value = compute_mock
+    with patch(
+        "dstack._internal.server.services.backends.cache.lease_project_backends",
+        mock_lease([backend_mock]),
     ):
         # The first pass assigns the job to the fleet, the second one provisions.
         await _process_job(session=session, worker=worker, job_model=job)
@@ -3925,244 +3930,169 @@ async def _run_job_with_zone_price_offers(
     return await _get_job(session, job.id)
 
 
-async def _get_provisioned_instance(session: AsyncSession) -> InstanceModel:
-    res = await session.execute(select(InstanceModel).where(InstanceModel.price.is_not(None)))
-    return res.scalars().one()
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
 @pytest.mark.usefixtures("image_config_mock")
-class TestJobSubmittedWorkerZonePrices:
-    """
-    The server with the AWS backend's own code: offers, `max_price` and the zones to launch in
-    are the backend's, see `ZonePriceAws`.
-    """
+class TestJobSubmittedWorkerNoCapacityAtPrice:
+    # Two offers: us-west-2 costs $1, then $4, and us-east-1 costs $2, then $3.
+    _NEXT_PRICES = {("us-west-2", 1.0): 4.0, ("us-east-1", 2.0): 3.0}
 
-    async def test_tries_zones_of_all_offers_in_price_order_and_records_the_zone_price(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: JobSubmittedWorker,
+    def _get_offers(self) -> list[InstanceOfferWithAvailability]:
+        return [
+            get_instance_offer_with_availability(
+                backend=BackendType.AWS, region="us-west-2", price=1.0
+            ),
+            get_instance_offer_with_availability(
+                backend=BackendType.AWS, region="us-east-1", price=2.0
+            ),
+        ]
+
+    async def test_tries_offer_again_at_next_price_once_no_cheaper_offer_is_left(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
-        aws = ZonePriceAws(_ZONE_PRICES, zones_with_capacity={"us-west-2c", "us-west-2d"})
-        job = await _run_job_with_zone_price_offers(session, worker, aws)
+        compute_mock = _get_compute_mock_with_prices(
+            self._get_offers(), self._NEXT_PRICES, with_capacity=[("us-west-2", 4.0)]
+        )
 
-        # us-east-1 is tried before the more expensive zones of us-west-2.
-        assert aws.attempts == [
-            ("us-west-2a", 0.5979),
-            ("us-east-1a", 0.70),
-            ("us-east-1b", 0.95),
-            ("us-west-2c", 1.8009),
+        job = await _provision_job(session, worker, compute_mock)
+
+        assert _get_attempts(compute_mock) == [
+            ("us-west-2", 1.0),
+            ("us-east-1", 2.0),
+            ("us-east-1", 3.0),
+            ("us-west-2", 4.0),
         ]
         assert job.status == JobStatus.PROVISIONING
-        jpd = get_job_provisioning_data_from_model(job)
-        assert jpd is not None
-        assert (jpd.availability_zone, jpd.price) == ("us-west-2c", 1.8009)
-        instance = await _get_provisioned_instance(session)
-        assert instance.price == 1.8009
-        offer = get_instance_offer(instance)
-        assert offer is not None
-        assert offer.price == 1.8009
-        effective_offer = get_instance_effective_offer(instance)
-        assert effective_offer is not None
-        assert effective_offer.get_price_range() == (1.8009, 1.8009)
+        res = await session.execute(select(InstanceModel).where(InstanceModel.price.is_not(None)))
+        instance = res.scalars().one()
+        assert instance.price == 4.0
+        instance_offer = get_instance_offer(instance)
+        assert instance_offer is not None
+        assert instance_offer.price == 4.0
 
-    async def test_never_tries_a_zone_above_max_price(
+    @pytest.mark.parametrize(
+        ["max_offers_tried", "expected_attempts", "expected_message"],
+        [
+            pytest.param(
+                2,
+                [("us-west-2", 1.0), ("us-east-1", 2.0), ("us-east-1", 3.0), ("us-west-2", 4.0)],
+                "tried 2 of 2 offers, all failed",
+                id="all-offers",
+            ),
+            # The us-west-2 offer counts once and is tried at both its prices.
+            pytest.param(
+                1,
+                [("us-west-2", 1.0), ("us-west-2", 4.0)],
+                "tried 1 of 2 offers (attempt limit reached), all failed",
+                id="attempt-limit",
+            ),
+        ],
+    )
+    async def test_offer_counts_once_against_attempt_limit(
         self,
         test_db,
         session: AsyncSession,
         worker: JobSubmittedWorker,
+        max_offers_tried: int,
+        expected_attempts: list[tuple[str, float]],
+        expected_message: str,
     ):
-        aws = ZonePriceAws(_ZONE_PRICES, zones_with_capacity={"us-west-2c", "us-west-2d"})
-        job = await _run_job_with_zone_price_offers(
-            session, worker, aws, profile=Profile(name="default", max_price=1.0)
-        )
+        compute_mock = _get_compute_mock_with_prices(self._get_offers(), self._NEXT_PRICES)
 
-        assert aws.attempts == [
-            ("us-west-2a", 0.5979),
-            ("us-east-1a", 0.70),
-            ("us-east-1b", 0.95),
-        ]
+        with patch.object(server_settings, "MAX_OFFERS_TRIED", max_offers_tried):
+            job = await _provision_job(session, worker, compute_mock)
+
+        assert _get_attempts(compute_mock) == expected_attempts
         assert job.termination_reason == JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY
         assert job.termination_reason_message is not None
-        # An offer counts once, however many times it is tried.
-        assert "tried 2 of 2 offers, all failed" in job.termination_reason_message
+        assert expected_message in job.termination_reason_message
+        # Having no capacity at one of the prices of an offer is not reported as an error.
+        assert "next price" not in job.termination_reason_message
 
-    async def test_pinned_zone_is_tried_at_its_own_price(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: JobSubmittedWorker,
+    async def test_skipped_offer_does_not_count_against_attempt_limit(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
-        aws = ZonePriceAws(
-            _ZONE_PRICES, zones_with_capacity={"us-west-2a", "us-west-2b", "us-west-2c"}
-        )
-        job = await _run_job_with_zone_price_offers(
-            session,
-            worker,
-            aws,
-            profile=Profile(name="default", availability_zones=["us-west-2b", "us-east-1b"]),
+        compute_mock = _get_compute_mock_with_prices(
+            self._get_offers(),
+            self._NEXT_PRICES,
+            with_capacity=[("us-east-1", 3.0)],
+            skipped_regions=["us-west-2"],
         )
 
-        # us-east-1b at $0.95 comes before us-west-2b at $1.8360, although the us-west-2
-        # offer is first in the backend's list.
-        assert aws.attempts == [("us-east-1b", 0.95), ("us-west-2b", 1.8360)]
-        jpd = get_job_provisioning_data_from_model(job)
-        assert jpd is not None
-        assert (jpd.availability_zone, jpd.price) == ("us-west-2b", 1.8360)
-
-    async def test_volume_zone_is_the_only_zone_tried_at_its_own_price(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: JobSubmittedWorker,
-    ):
-        aws = ZonePriceAws(
-            _ZONE_PRICES, zones_with_capacity={"us-west-2a", "us-west-2b", "us-west-2c"}
-        )
-        job = await _run_job_with_zone_price_offers(session, worker, aws, volume_zone="us-west-2b")
-
-        assert aws.attempts == [("us-west-2b", 1.8360)]
-        jpd = get_job_provisioning_data_from_model(job)
-        assert jpd is not None
-        assert (jpd.availability_zone, jpd.price) == ("us-west-2b", 1.8360)
-        assert (await _get_provisioned_instance(session)).price == 1.8360
-
-    async def test_zones_with_one_price_are_tried_in_one_call(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: JobSubmittedWorker,
-    ):
-        zone_prices = {**_ZONE_PRICES, "us-east-1": {"us-east-1a": 0.70, "us-east-1b": 0.70}}
-        aws = ZonePriceAws(zone_prices, zones_with_capacity={"us-east-1b"})
-        await _run_job_with_zone_price_offers(session, worker, aws)
-
-        assert aws.attempts == [("us-west-2a", 0.5979), ("us-east-1a", 0.70), ("us-east-1b", 0.70)]
-        assert aws.create_instance_prices == [0.5979, 0.70]
-
-    async def test_limit_counts_an_offer_once_and_all_its_zones_are_tried(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: JobSubmittedWorker,
-    ):
-        aws = ZonePriceAws(_ZONE_PRICES, zones_with_capacity=set())
         with patch.object(server_settings, "MAX_OFFERS_TRIED", 1):
-            job = await _run_job_with_zone_price_offers(session, worker, aws)
+            job = await _provision_job(session, worker, compute_mock)
 
-        # As on master: one offer is tried, in all its zones. us-east-1 is not started.
-        assert aws.attempts == [
-            ("us-west-2a", 0.5979),
-            ("us-west-2c", 1.8009),
-            ("us-west-2b", 1.8360),
-            ("us-west-2d", 2.2421),
+        assert _get_attempts(compute_mock) == [
+            ("us-west-2", 1.0),
+            ("us-east-1", 2.0),
+            ("us-east-1", 3.0),
         ]
-        assert job.termination_reason_message is not None
-        assert (
-            "tried 1 of 2 offers (attempt limit reached), all failed"
-            in job.termination_reason_message
-        )
+        assert job.status == JobStatus.PROVISIONING
 
-    async def test_all_zones_of_the_offers_within_the_limit_are_tried_in_price_order(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: JobSubmittedWorker,
+    async def test_reuses_placement_group_when_offer_is_tried_at_next_price(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
-        aws = ZonePriceAws(_ZONE_PRICES, zones_with_capacity=set())
-        with patch.object(server_settings, "MAX_OFFERS_TRIED", 2):
-            job = await _run_job_with_zone_price_offers(session, worker, aws)
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet_spec = get_fleet_spec()
+        fleet_spec.configuration.placement = InstanceGroupPlacement.CLUSTER
+        fleet_spec.configuration.nodes = FleetNodesSpec(min=0, target=0, max=None)
+        fleet = await create_fleet(session=session, project=project, spec=fleet_spec)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            fleet=fleet,
+            run_name="test-run",
+            run_spec=get_run_spec(run_name="test-run", repo_id=repo.name),
+        )
+        job = await create_job(session=session, run=run, instance_assigned=True)
+        compute_mock = _get_compute_mock_with_prices(
+            self._get_offers(), self._NEXT_PRICES, with_capacity=[("us-west-2", 4.0)]
+        )
+        compute_mock.create_placement_group.return_value = get_placement_group_provisioning_data()
+        compute_mock.is_suitable_placement_group.side_effect = lambda placement_group, offer: (
+            placement_group.configuration.region == offer.region
+        )
+        backend_mock = Mock()
+        backend_mock.TYPE = BackendType.AWS
+        backend_mock.compute.return_value = compute_mock
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backends",
+            mock_lease([backend_mock]),
+        ):
+            await _process_job(session=session, worker=worker, job_model=job)
 
-        assert aws.attempts == [
-            ("us-west-2a", 0.5979),
-            ("us-east-1a", 0.70),
-            ("us-east-1b", 0.95),
-            ("us-west-2c", 1.8009),
-            ("us-west-2b", 1.8360),
-            ("us-west-2d", 2.2421),
+        await session.refresh(job)
+        assert job.status == JobStatus.PROVISIONING
+        assert _get_attempts(compute_mock) == [
+            ("us-west-2", 1.0),
+            ("us-east-1", 2.0),
+            ("us-east-1", 3.0),
+            ("us-west-2", 4.0),
         ]
-        assert job.termination_reason_message is not None
-        assert "tried 2 of 2 offers, all failed" in job.termination_reason_message
-        # Having no capacity at one of the prices of an offer is not reported as an error
-        assert "NoCapacityAtPriceError" not in job.termination_reason_message
+        # One placement group per region, not one per attempt
+        assert compute_mock.create_placement_group.call_count == 2
+        # The placement group of the region the instance is not in is marked for cleanup.
+        placement_groups = await _get_placement_groups(session=session, fleet_id=fleet.id)
+        assert {
+            (placement_group_model_to_placement_group(pg).configuration.region, pg.fleet_deleted)
+            for pg in placement_groups
+        } == {("us-west-2", False), ("us-east-1", True)}
 
-    async def test_no_offers_if_selected_zones_are_above_max_price(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: JobSubmittedWorker,
+    async def test_next_price_not_above_offer_price_is_reported_as_error(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
-        aws = ZonePriceAws(_ZONE_PRICES, zones_with_capacity={"us-west-2b", "us-east-1b"})
-        job = await _run_job_with_zone_price_offers(
-            session,
-            worker,
-            aws,
-            profile=Profile(
-                name="default", availability_zones=["us-west-2b", "us-east-1b"], max_price=0.9
-            ),
+        compute_mock = _get_compute_mock_with_prices(
+            self._get_offers()[:1], next_prices={("us-west-2", 1.0): 1.0}
         )
 
-        assert aws.attempts == []
-        assert job.termination_reason_message is not None
-        assert "No offers matching the run requirements" in job.termination_reason_message
+        job = await _provision_job(session, worker, compute_mock)
 
-    async def test_skipped_offer_does_not_count_and_is_not_tried_at_other_prices(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: JobSubmittedWorker,
-    ):
-        aws = ZonePriceAws(
-            _ZONE_PRICES, zones_with_capacity={"us-east-1b"}, skipped_regions=["us-west-2"]
-        )
-        with patch.object(server_settings, "MAX_OFFERS_TRIED", 1):
-            job = await _run_job_with_zone_price_offers(session, worker, aws)
-
-        assert aws.create_instance_prices == [0.5979, 0.70, 0.95]
-        assert aws.attempts == [("us-east-1a", 0.70), ("us-east-1b", 0.95)]
-        jpd = get_job_provisioning_data_from_model(job)
-        assert jpd is not None
-        assert (jpd.availability_zone, jpd.price) == ("us-east-1b", 0.95)
-
-    async def test_on_demand_offer_is_tried_once_and_stored_with_all_its_zones(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: JobSubmittedWorker,
-    ):
-        aws = ZonePriceAws(
-            {"us-west-2": {"us-west-2a": 5.0, "us-west-2b": 6.0}},
-            on_demand_prices={"us-west-2": 1.0},
-            zones_with_capacity={"us-west-2b"},
-        )
-        await _run_job_with_zone_price_offers(session, worker, aws, volume_zone="us-west-2b")
-
-        # As on master: `Compute.run_job()` narrows the zones to the volume's zone itself
-        assert aws.attempts == [("us-west-2b", 1.0)]
-        instance_offer = get_instance_offer(await _get_provisioned_instance(session))
-        assert instance_offer is not None
-        assert instance_offer.availability_zones == ["us-west-2a", "us-west-2b"]
-        assert instance_offer.availability_zone_prices is None
-
-    async def test_does_not_provision_in_volume_zone_above_max_price(
-        self,
-        test_db,
-        session: AsyncSession,
-        worker: JobSubmittedWorker,
-    ):
-        aws = ZonePriceAws(_ZONE_PRICES, zones_with_capacity={"us-west-2a", "us-west-2b"})
-        job = await _run_job_with_zone_price_offers(
-            session,
-            worker,
-            aws,
-            profile=Profile(name="default", max_price=1.0),
-            volume_zone="us-west-2b",
-        )
-
-        # The backend left only us-west-2a in the offer, and the volume is not there.
-        assert aws.attempts == []
+        assert _get_attempts(compute_mock) == [("us-west-2", 1.0)]
         assert job.termination_reason == JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY
         assert job.termination_reason_message is not None
         assert "tried 1 of 1 offers, all failed" in job.termination_reason_message
+        assert "the next price is 1.0" in job.termination_reason_message

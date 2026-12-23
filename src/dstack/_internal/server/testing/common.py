@@ -1135,13 +1135,18 @@ def get_instance_offer_with_availability(
 
 
 def get_instance_offer_with_zone_prices(
-    zone_prices: Dict[str, float], **kwargs
+    zone_prices: Dict[str, float],
+    backend: BackendType = BackendType.AWS,
+    region: str = "eu-west",
 ) -> InstanceOfferWithAvailability:
     """
     Returns an offer whose price depends on the availability zone, e.g. AWS spot.
     """
     offer = get_instance_offer_with_availability(
-        availability_zones=list(zone_prices), price=min(zone_prices.values()), **kwargs
+        backend=backend,
+        region=region,
+        availability_zones=list(zone_prices),
+        price=min(zone_prices.values()),
     )
     offer.availability_zone_prices = dict(zone_prices)
     return offer

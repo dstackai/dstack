@@ -2,7 +2,8 @@ import asyncio
 import heapq
 import itertools
 import time
-from collections.abc import Container, Iterable, Iterator, Sequence
+from collections import deque
+from collections.abc import Container, Iterable, Iterator
 from typing import List, Literal, Optional, Tuple, TypeVar, Union
 
 import gpuhunt
@@ -169,74 +170,27 @@ def merge_offer_iterables(
     return heapq.merge(*iterables, key=lambda i: i[1].price)
 
 
-class OffersToTry(Iterator[tuple[T, InstanceOfferWithAvailability]]):
+def pop_next_offer(
+    offers: deque[tuple[T, InstanceOfferWithAvailability]],
+    deferred_offers: list[tuple[T, InstanceOfferWithAvailability]],
+    new_offers_allowed: bool,
+) -> Optional[tuple[T, InstanceOfferWithAvailability]]:
     """
-    Iterates `offers` in the order to try them, until `max_offers` offers are tried.
-
-    A backend may report that an offer has no capacity at its price but can be tried
-    at a higher price (`NoCapacityAtPriceError`). `retry_at_price()` then puts the offer back:
-    it is returned again once the offers that follow are not cheaper, so offers sorted by price
-    are tried in price order. However many times it is returned, it counts as one offer.
-    Call `skip()` if the offer returned last is not tried.
+    Pops the offer to try next: the cheapest of `deferred_offers` if it costs no more than
+    the first of `offers`, otherwise the first of `offers`. `deferred_offers` are the offers
+    to try again at a higher price, see `NoCapacityAtPriceError`.
+    If `new_offers_allowed` is `False`, only `deferred_offers` are popped.
+    Returns `None` if no offer is left to try.
     """
-
-    def __init__(
-        self, offers: Sequence[tuple[T, InstanceOfferWithAvailability]], max_offers: int
-    ) -> None:
-        self._offers = offers
-        self._max_offers = max_offers
-        self._next_offer = 0
-        self._put_back: list[
-            tuple[tuple[bool, float], int, tuple[T, InstanceOfferWithAvailability]]
-        ] = []
-        self._put_back_counter = itertools.count()
-        self._returned_last: Optional[tuple[T, InstanceOfferWithAvailability]] = None
-        self._returned_last_is_new = False
-        self.offers_tried = 0
-
-    @property
-    def limit_reached(self) -> bool:
-        """Whether `max_offers`, not the end of `offers`, ended the iteration."""
-        return self._next_offer < len(self._offers)
-
-    def skip(self) -> None:
-        """Tells that the offer returned last is not tried, so it does not count."""
-        if self._returned_last_is_new:
-            self._returned_last_is_new = False
-            self.offers_tried -= 1
-
-    def retry_at_price(self, price: float) -> None:
-        """Puts the offer returned last back, to be tried at `price`."""
-        assert self._returned_last is not None
-        source, offer = self._returned_last
-        offer = offer.model_copy()
-        offer.price = price
-        heapq.heappush(
-            self._put_back,
-            (_get_offer_sort_key(offer), next(self._put_back_counter), (source, offer)),
-        )
-
-    def __next__(self) -> tuple[T, InstanceOfferWithAvailability]:
-        next_offer_key = None
-        if self._next_offer < len(self._offers) and self.offers_tried < self._max_offers:
-            next_offer_key = _get_offer_sort_key(self._offers[self._next_offer][1])
-        if len(self._put_back) > 0 and (
-            next_offer_key is None or self._put_back[0][0] <= next_offer_key
-        ):
-            self._returned_last = heapq.heappop(self._put_back)[2]
-            self._returned_last_is_new = False
-        elif next_offer_key is None:
-            raise StopIteration
-        else:
-            self._returned_last = self._offers[self._next_offer]
-            self._returned_last_is_new = True
-            self._next_offer += 1
-            self.offers_tried += 1
-        return self._returned_last
-
-
-def _get_offer_sort_key(offer: InstanceOfferWithAvailability) -> tuple[bool, float]:
-    return (not offer.availability.is_available(), offer.price)
+    deferred_offers.sort(key=lambda i: i[1].price)
+    new_offer = offers[0] if new_offers_allowed and len(offers) > 0 else None
+    if len(deferred_offers) > 0 and (
+        new_offer is None or deferred_offers[0][1].price <= new_offer[1].price
+    ):
+        return deferred_offers.pop(0)
+    if new_offer is not None:
+        return offers.popleft()
+    return None
 
 
 def is_divisible_into_blocks(
@@ -350,6 +304,9 @@ def _filter_offers(
             ]
             if not new_offer.availability_zones:
                 continue
+            # If the price depends on the zone, `price` may now be lower than the price of
+            # any zone left. The backend then has nothing to try at `price` and reports
+            # the offer's next price, see `NoCapacityAtPriceError`.
             offer = new_offer
         # Offer is futher filtered against volumes AZs in Compute implementation, see
         # ComputeWithCreateInstanceSupport._restrict_instance_offer_az_to_volumes_az()

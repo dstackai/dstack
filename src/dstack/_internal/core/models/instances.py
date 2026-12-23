@@ -215,10 +215,9 @@ class InstanceOfferWithAvailability(InstanceOffer):
     availability: InstanceAvailability
     availability_zones: Optional[List[str]] = None
     availability_zone_prices: Optional[Dict[str, float]] = None
-    """
-    The price in each availability zone, if the price depends on the zone, e.g. AWS spot.
-    For display: the backend that sets it tries the zones that cost `price` and reports
-    the next price with `NoCapacityAtPriceError`.
+    """The price in each availability zone, if the price depends on the zone, e.g. AWS spot.
+    `price` is one of these prices, so code that changes `price` must change them the same way.
+    The server uses it only to show the price range, see `get_price_range()`.
     """
     instance_runtime: InstanceRuntime = InstanceRuntime.SHIM
     blocks: int = 1

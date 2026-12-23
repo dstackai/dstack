@@ -201,26 +201,28 @@ class AWSCompute(
             quota = _has_quota(regions_to_quotas[offer.region], offer.instance.name)
             if quota is not None and not quota:
                 availability = InstanceAvailability.NO_QUOTA
-            zones = regions_to_zones[offer.region]
-            zone_prices = _get_zone_prices(offer, zones)
+            zone_ids_to_names = regions_to_zones[offer.region]
+            zone_prices = _get_zone_prices(offer, zone_ids_to_names)
             if zone_prices is None:
                 availability_offers.append(
                     offer.with_availability(
                         availability=availability,
-                        availability_zones=list(zones.values()),
+                        availability_zones=list(zone_ids_to_names.values()),
                     )
                 )
-            elif len(zone_prices) > 0:
-                # The spot price is set per zone: the offer costs `price` in its cheapest zone.
-                availability_offers.append(
-                    offer.with_availability(
-                        availability=availability,
-                        availability_zones=list(zone_prices),
-                        availability_zone_prices=zone_prices,
-                        price=min(zone_prices.values()),
-                        backend_data={},
-                    )
+                continue
+            if len(zone_prices) == 0:
+                # No spot price in the account's zones, so no offer.
+                continue
+            # The spot price is set per zone: the offer costs `price` in its cheapest zone.
+            availability_offers.append(
+                offer.with_availability(
+                    availability=availability,
+                    availability_zones=list(zone_prices),
+                    availability_zone_prices=zone_prices,
+                    price=min(zone_prices.values()),
                 )
+            )
         # The catalog is sorted by price, and the lowest price among the account's zones
         # may differ from the catalog's.
         availability_offers.sort(key=lambda o: o.price)
@@ -405,15 +407,12 @@ class AWSCompute(
         zone_prices = instance_offer.availability_zone_prices
         if zone_prices is not None:
             # The spot price is set per zone. Only the zones that cost the offer's price are
-            # tried: if they have no capacity, the offer can be tried at its next price.
-            next_price = min(
-                (
-                    price
-                    for az in subnet_id_to_az_map.values()
-                    if (price := zone_prices.get(az)) is not None and price > instance_offer.price
-                ),
-                default=None,
-            )
+            # tried: if they have no capacity, the server passes the offer again
+            # with its next price, see `NoCapacityAtPriceError`.
+            usable_prices = {
+                zone_prices[az] for az in subnet_id_to_az_map.values() if az in zone_prices
+            }
+            next_price = min((p for p in usable_prices if p > instance_offer.price), default=None)
             subnet_id_to_az_map = {
                 k: v
                 for k, v in subnet_id_to_az_map.items()
@@ -1490,7 +1489,9 @@ def _has_quota(quotas: Dict[str, int], instance_name: str) -> Optional[bool]:
     return quota > 0
 
 
-def _get_zone_prices(offer: InstanceOffer, zones: Dict[str, str]) -> Optional[Dict[str, float]]:
+def _get_zone_prices(
+    offer: InstanceOffer, zone_ids_to_names: Dict[str, str]
+) -> Optional[Dict[str, float]]:
     """
     Returns the offer's spot price in each of the account's zones, by zone name,
     or `None` if the catalog has no prices per zone for the offer.
@@ -1499,7 +1500,13 @@ def _get_zone_prices(offer: InstanceOffer, zones: Dict[str, str]) -> Optional[Di
     zone_id_prices = offer.backend_data.get("zone_prices")
     if not offer.instance.resources.spot or zone_id_prices is None:
         return None
-    return {zones[zone_id]: price for zone_id, price in zone_id_prices.items() if zone_id in zones}
+    # In the order of `zone_ids_to_names`, so that offers of one region list their zones
+    # in one order.
+    return {
+        zone_name: zone_id_prices[zone_id]
+        for zone_id, zone_name in zone_ids_to_names.items()
+        if zone_id in zone_id_prices
+    }
 
 
 def _restrict_offer_zones_to_max_price(

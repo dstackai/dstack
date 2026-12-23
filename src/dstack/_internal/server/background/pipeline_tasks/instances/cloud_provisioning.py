@@ -1,4 +1,5 @@
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from typing import Optional, Union
 
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 from sqlalchemy.orm.attributes import set_committed_value
 
+from dstack._internal.core.backends.base.backend import Backend
 from dstack._internal.core.backends.base.compute import (
     ComputeWithCreateInstanceSupport,
     ComputeWithPlacementGroupSupport,
@@ -48,8 +50,8 @@ from dstack._internal.server.services.instances import (
 )
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.offers import (
-    OffersToTry,
     get_instance_offer_with_restricted_az,
+    pop_next_offer,
 )
 from dstack._internal.server.services.placement import (
     can_use_placement_groups,
@@ -132,11 +134,26 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
             include_only_create_instance_supported_backends=True,
         )
 
-        # Limit number of offers tried to prevent long-running processing in case all offers fail.
-        offers_to_try = OffersToTry(offers, max_offers=server_settings.MAX_OFFERS_TRIED)
-        for backend, instance_offer in offers_to_try:
+        offers_left = deque(offers)
+        # Offers to try again at a higher price, see `NoCapacityAtPriceError`.
+        deferred_offers: list[tuple[Backend, InstanceOfferWithAvailability]] = []
+        offers_tried = 0
+        while True:
+            backend_with_instance_offer = pop_next_offer(
+                offers_left,
+                deferred_offers,
+                # Limit number of offers tried to prevent long-running processing
+                # in case all offers fail. Deferred offers were already passed to the backend
+                # at a lower price, so they count against the limit too.
+                new_offers_allowed=(
+                    offers_tried + len(deferred_offers) < server_settings.MAX_OFFERS_TRIED
+                ),
+            )
+            if backend_with_instance_offer is None:
+                break
+            backend, instance_offer = backend_with_instance_offer
+
             if instance_offer.backend not in BACKENDS_WITH_CREATE_INSTANCE_SUPPORT:
-                offers_to_try.skip()
                 continue
             compute = backend.compute()
             assert isinstance(compute, ComputeWithCreateInstanceSupport)
@@ -168,7 +185,6 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
                     compute=compute,
                 )
                 if placement_group_model is None:
-                    offers_to_try.skip()
                     continue
                 if created_placement_group_model:
                     placement_group_models.append(placement_group_model)
@@ -181,6 +197,7 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
                 instance_offer.region,
                 instance_offer.price,
             )
+            offers_tried += 1
             try:
                 job_provisioning_data = await run_async(
                     compute.create_instance,
@@ -189,7 +206,7 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
                     placement_group_model_to_placement_group_optional(placement_group_model),
                 )
             except SkipOffer as exc:
-                offers_to_try.skip()
+                offers_tried -= 1
                 logger.info(
                     "%s launch in %s/%s skipped: %s",
                     instance_offer.instance.name,
@@ -199,11 +216,26 @@ async def create_cloud_instance(instance_model: InstanceModel) -> ProcessResult:
                     extra={"instance_name": instance_model.name},
                 )
                 continue
-            except NoCapacityAtPriceError as exc:
-                # Try the offer at its next price once no cheaper offer is left.
-                offers_to_try.retry_at_price(exc.price)
-                continue
             except BackendError as exc:
+                if isinstance(exc, NoCapacityAtPriceError) and exc.price > instance_offer.price:
+                    # The offer is tried again at `exc.price` once no cheaper offer is left.
+                    # Until then it counts against the limit as a deferred offer,
+                    # not in `offers_tried`.
+                    offers_tried -= 1
+                    deferred_offers.append(
+                        (backend, instance_offer.model_copy(update={"price": exc.price}))
+                    )
+                    logger.debug(
+                        "%s launch in %s/%s has no capacity for $%0.4f per hour,"
+                        " deferred to $%0.4f",
+                        instance_offer.instance.name,
+                        instance_offer.backend.value,
+                        instance_offer.region,
+                        instance_offer.price,
+                        exc.price,
+                        extra={"instance_name": instance_model.name},
+                    )
+                    continue
                 logger.warning(
                     "%s launch in %s/%s failed: %s",
                     instance_offer.instance.name,

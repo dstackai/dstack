@@ -29,7 +29,7 @@ from dstack._internal.core.models.instances import (
     Resources,
     SSHKey,
 )
-from dstack._internal.core.models.profiles import Profile, SpotPolicy
+from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
 from dstack._internal.server import settings
 from dstack._internal.server.models import FleetModel, InstanceModel
@@ -51,6 +51,7 @@ from dstack._internal.server.testing.common import (
     get_fleet_configuration,
     get_fleet_spec,
     get_instance_offer_with_availability,
+    get_instance_offer_with_zone_prices,
     get_job_provisioning_data,
     get_private_key_string,
     get_remote_connection_info,
@@ -58,7 +59,6 @@ from dstack._internal.server.testing.common import (
     mock_lease,
 )
 from dstack._internal.server.testing.matchers import SomeUUID4Str
-from tests._internal.server.background.pipeline_tasks.aws_zone_prices import ZonePriceAws
 
 pytestmark = pytest.mark.usefixtures("image_config_mock")
 
@@ -2366,7 +2366,7 @@ class TestGetPlan:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_returns_offer_with_zone_prices_within_max_price(
+    async def test_returns_highest_zone_price_as_max_offer_price(
         self, test_db, session: AsyncSession, client: AsyncClient
     ):
         user = await create_user(session=session, global_role=GlobalRole.USER)
@@ -2374,21 +2374,21 @@ class TestGetPlan:
         await add_project_member(
             session=session, project=project, user=user, project_role=ProjectRole.USER
         )
-        aws = ZonePriceAws(
-            {"us-west-2": {"us-west-2a": 1.17, "us-west-2b": 2.0563, "us-west-2c": 2.0615}},
-            zones_with_capacity=set(),
+        offer = get_instance_offer_with_zone_prices(
+            {"us-west-2a": 1.17, "us-west-2b": 2.0563},
+            backend=BackendType.AWS,
+            region="us-west-2",
         )
-        conf = get_fleet_configuration(nodes=FleetNodesSpec(min=0, target=0, max=1))
-        conf.max_price = 2.06
-        conf.spot_policy = SpotPolicy.SPOT
-        spec = get_fleet_spec(conf=conf)
-        with (
-            patch(
-                "dstack._internal.server.services.backends.cache.lease_project_backends",
-                mock_lease([aws.backend]),
-            ),
-            aws.patched(),
+        spec = get_fleet_spec(
+            conf=get_fleet_configuration(nodes=FleetNodesSpec(min=0, target=0, max=1))
+        )
+        backend_mock = Mock()
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backends",
+            mock_lease([backend_mock]),
         ):
+            backend_mock.TYPE = BackendType.AWS
+            backend_mock.compute.return_value.get_offers.return_value = [offer]
             response = await client.post(
                 f"/api/project/{project.name}/fleets/get_plan",
                 headers=get_auth_headers(user.token),
@@ -2397,14 +2397,7 @@ class TestGetPlan:
 
         response_json = response.json()
         assert response.status_code == 200, response_json
-        assert response_json["total_offers"] == 1
-        assert len(response_json["offers"]) == 1
-        assert response_json["offers"][0]["price"] == 1.17
-        assert response_json["offers"][0]["availability_zones"] == ["us-west-2a", "us-west-2b"]
-        assert response_json["offers"][0]["availability_zone_prices"] == {
-            "us-west-2a": 1.17,
-            "us-west-2b": 2.0563,
-        }
+        assert response_json["offers"] == [json.loads(offer.model_dump_json())]
         assert response_json["max_offer_price"] == 2.0563
 
     @pytest.mark.asyncio
