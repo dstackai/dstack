@@ -34,7 +34,7 @@ from dstack._internal.core.models.resources import Memory, Range
 from dstack._internal.core.models.runs import JobProvisioningData
 from dstack._internal.utils.logging import get_logger
 
-logger = get_logger("verda.compute")
+logger = get_logger(__name__)
 
 MAX_INSTANCE_NAME_LEN = 60
 
