@@ -27,7 +27,7 @@ For inference, `dstack` provides a [services](../../docs/concepts/services.md) a
 > If you’re new to Prefill–Decode disaggregation, see the official [SGLang docs](https://docs.sglang.io/advanced_features/pd_disaggregation.html).
 
 !!! note "Deprecation notice"
-    The router configuration approach described in this blog post is no longer supported. For the modern approach, see [SGLang PD disaggregation (router as replica group)](../../docs/examples/inference/sglang.md#pd-disaggregation).
+    The router configuration approach described in this blog post is no longer supported. For the modern approach, see [PD disaggregation](../../docs/concepts/services.md#pd-disaggregation).
 
 ## Services
 

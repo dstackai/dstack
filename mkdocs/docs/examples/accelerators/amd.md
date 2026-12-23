@@ -96,9 +96,8 @@ Here are examples of a [service](../../concepts/services.md) that deploys
 
     !!! info "PD disaggregation"
         To run SGLang with prefill and decode workers on an interconnected
-        cluster of AMD GPU instances, see the
-        [SGLang PD disaggregation](../inference/sglang.md#pd-disaggregation)
-        example.
+        cluster of AMD GPU instances, see
+        [PD disaggregation](../../concepts/services.md#amd).
 
         For multi-node PD disaggregation, the fleet must use [cluster placement](../../concepts/fleets.md#cluster-placement).
 
@@ -243,10 +242,9 @@ $ dstack metrics &lt;run name&gt;
 
 ## What's next?
 
-1. Browse the dedicated [SGLang](../inference/sglang.md)
-   and [vLLM](../inference/vllm.md) examples.
+1. Read about [services](../../concepts/services.md).
 2. For multi-node inference, see
-   [SGLang PD disaggregation](../inference/sglang.md#pd-disaggregation).
+   [PD disaggregation](../../concepts/services.md#amd).
 3. For cluster validation, run
    [NCCL/RCCL tests](../clusters/nccl-rccl-tests.md).
 4. Check [dev environments](../../concepts/dev-environments.md),

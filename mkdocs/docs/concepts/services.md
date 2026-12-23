@@ -23,23 +23,22 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 
     ```yaml
     type: service
-    name: qwen36
+    name: qwen4
     fleets: [my-fleet]
 
-    image: lmsysorg/sglang:v0.5.10.post1
+    image: lmsysorg/sglang:v1.0.1
     commands:
       - |
         sglang serve \
-          --model-path Qwen/Qwen3.6-27B \
+          --model-path Qwen/Qwen4-35B-A3B-FP8 \
+          --trust-remote-code \
           --host 0.0.0.0 \
           --port 30000 \
-          --tp $DSTACK_GPUS_NUM \
-          --mem-fraction-static 0.8 \
-          --context-length 262144 \
-          --reasoning-parser qwen3
+          --reasoning-parser auto \
+          --tool-call-parser auto
 
     port: 30000
-    model: Qwen/Qwen3.6-27B
+    model: Qwen/Qwen4-35B-A3B-FP8
 
     volumes:
       # Optional instance volume for model and runtime caches
@@ -52,7 +51,8 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 
     resources:
       shm_size: 16GB
-      gpu: H100:4
+      disk: 200GB..
+      gpu: RTXPRO6000:1
     ```
 
     </div>
@@ -63,24 +63,23 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 
     ```yaml
     type: service
-    name: qwen36
+    name: qwen4
     fleets: [my-fleet]
 
-    image: lmsysorg/sglang:v0.5.10-rocm720-mi30x
+    image: lmsysorg/sglang-rocm:v1.0.1-rocm720-mi30x
 
     commands:
       - |
         sglang serve \
-          --model-path Qwen/Qwen3.6-27B \
+          --model-path Qwen/Qwen4-35B-A3B-FP8 \
+          --trust-remote-code \
           --host 0.0.0.0 \
           --port 30000 \
-          --tp $DSTACK_GPUS_NUM \
-          --mem-fraction-static 0.8 \
-          --context-length 262144 \
-          --reasoning-parser qwen3
+          --reasoning-parser auto \
+          --tool-call-parser auto
 
     port: 30000
-    model: Qwen/Qwen3.6-27B
+    model: Qwen/Qwen4-35B-A3B-FP8
 
     volumes:
       # Optional instance volume for model and runtime caches
@@ -92,11 +91,9 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
     replicas: 1
 
     resources:
-      cpu: 52..
-      memory: 896GB..
       shm_size: 16GB
-      disk: 450GB..
-      gpu: MI300X:4
+      disk: 250GB..
+      gpu: MI300X:1
     ```
 
     </div>
@@ -119,15 +116,15 @@ To run a service, pass the configuration to [`dstack apply`](../reference/cli/ds
 ```shell
 $ dstack apply -f .dstack.yml
 
-Submit the run qwen36? [y/n]: y
+Submit the run qwen4? [y/n]: y
 
 Provisioning...
 ---> 100%
 
 Service is published at:
-  http://localhost:3000/proxy/services/main/qwen36/
-Model Qwen/Qwen3.6-27B is published at:
-  http://localhost:3000/proxy/services/main/qwen36/v1
+  http://localhost:3000/proxy/services/main/qwen4/
+Model Qwen/Qwen4-35B-A3B-FP8 is published at:
+  http://localhost:3000/proxy/services/main/qwen4/v1
 ```
 
 </div>
@@ -140,11 +137,11 @@ If you do not have a [gateway](gateways.md) created, the service endpoint will b
 <div class="termy">
 
 ```shell
-$ curl http://localhost:3000/proxy/services/main/qwen36/v1/chat/completions \
+$ curl http://localhost:3000/proxy/services/main/qwen4/v1/chat/completions \
     -H 'Content-Type: application/json' \
     -H 'Authorization: Bearer &lt;user token&gt;' \
     -d '{
-        "model": "Qwen/Qwen3.6-27B",
+        "model": "Qwen/Qwen4-35B-A3B-FP8",
         "messages": [
             {
                 "role": "user",
@@ -174,10 +171,10 @@ both are set per group.
 
 ### Router
 
-Router sits in front of inference backend workers (SGLang, vLLM, TensorRT-LLM) and decides
+Router sits in front of inference backend workers (SGLang, vLLM) and decides
 which worker serves each request based on routing policy.
 
-Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/GLM-4.5-Air-FP8` with Dynamo on `H200`:
+Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and Dynamo on `H200`:
 
 === "SMG"
 
@@ -186,7 +183,6 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
     ```yaml
     type: service
     name: qwen38-flash-next
-    image: lmsysorg/sglang:qwen38flashnext
 
     env:
       - HF_TOKEN
@@ -194,19 +190,21 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
     groups:
       - replicas: 1
+        python: "3.12"
         commands:
-          - pip install smg
+          - pip install smg==1.17.1
           - |
             smg launch \
               --host 0.0.0.0 \
               --port 8000 \
-              --prefill-policy cache_aware
+              --policy cache_aware
         resources:
           cpu: 4
         router:
           type: smg
 
       - replicas: 2
+        image: lmsysorg/sglang:v1.0.1
         commands:
           - |
             python -m sglang.launch_server \
@@ -223,6 +221,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
               --port 8000
         resources:
           gpu: H200:4
+          disk: 500GB..
 
     port: 8000
     model: Qwen/Qwen3.8-Flash-Next
@@ -241,11 +240,11 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
     ```yaml
     type: service
-    name: glm-45-air-dynamo
+    name: qwen38-flash-next-dynamo
 
     env:
       - HF_TOKEN
-      - MODEL_ID=zai-org/GLM-4.5-Air-FP8
+      - MODEL_ID=Qwen/Qwen3.8-Flash-Next-FP8
 
     groups:
       # The frontend and the workers discover each other via etcd
@@ -265,7 +264,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
       - name: frontend
         replicas: 1
-        # The vLLM image provides vLLM's GLM tool call and reasoning parsers
+        # The vLLM image provides vLLM's Qwen tool call and reasoning parsers
         image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
@@ -275,8 +274,8 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
               --router-mode kv \
               --dyn-chat-processor vllm \
               --enable-auto-tool-choice \
-              --tool-call-parser glm45 \
-              --reasoning-parser glm45
+              --tool-call-parser qwen3_coder \
+              --reasoning-parser qwen3
         router:
           type: dynamo
         resources:
@@ -291,15 +290,20 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
           - |
             python3 -m dynamo.vllm \
               --model $MODEL_ID \
-              --max-model-len 65536 \
+              --tensor-parallel-size $DSTACK_GPUS_NUM \
+              --enable-expert-parallel \
+              --moe-backend triton \
+              --gpu-memory-utilization 0.85 \
+              --kv-cache-dtype fp8 \
+              --attention-config.indexer_kv_dtype fp8 \
               --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
         worker: true
         resources:
-          gpu: H200
-          disk: 200GB..
+          gpu: H200:4
+          disk: 300GB..
 
     port: 8000
-    model: zai-org/GLM-4.5-Air-FP8
+    model: Qwen/Qwen3.8-Flash-Next-FP8
 
     # Resubmit a failed replica, such as etcd, instead of failing the whole run
     retry:
@@ -318,7 +322,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
     groups:
       - replicas: 1
         commands:
-          - pip install smg
+          - pip install smg==1.17.1
           # Worker
           - |
             python -m sglang.launch_server \
@@ -412,7 +416,7 @@ Since 0.20.17, `dstack` supports serving a model using Prefill-Decode disaggrega
 
 #### NVIDIA
 
-Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
+Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3.8-Flash-Next-FP8` with Dynamo on `H200`:
 
 === "SMG"
 
@@ -421,16 +425,16 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
     ```yaml
     type: service
     name: prefill-decode
-    image: lmsysorg/sglang:v0.5.10.post1
 
     env:
       - HF_TOKEN
-      - MODEL_ID=zai-org/GLM-4.5-Air-FP8
+      - MODEL_ID=Qwen/Qwen4-35B-A3B-FP8
 
     groups:
       - replicas: 1
+        python: "3.12"
         commands:
-          - pip install smg
+          - pip install smg==1.17.1
           - |
             smg launch \
               --host 0.0.0.0 \
@@ -443,10 +447,12 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
           type: smg
 
       - replicas: 4
+        image: lmsysorg/sglang:v1.0.1
         commands:
           - |
             python -m sglang.launch_server \
               --model-path $MODEL_ID \
+              --trust-remote-code \
               --disaggregation-mode prefill \
               --disaggregation-transfer-backend nixl \
               --host 0.0.0.0 \
@@ -454,21 +460,25 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
               --disaggregation-bootstrap-port 8998
         resources:
           gpu: H200
+          disk: 200GB..
 
       - replicas: 8
+        image: lmsysorg/sglang:v1.0.1
         commands:
           - |
             python -m sglang.launch_server \
               --model-path $MODEL_ID \
+              --trust-remote-code \
               --disaggregation-mode decode \
               --disaggregation-transfer-backend nixl \
               --host 0.0.0.0 \
               --port 8000
         resources:
           gpu: H200
+          disk: 200GB..
 
     port: 8000
-    model: zai-org/GLM-4.5-Air-FP8
+    model: Qwen/Qwen4-35B-A3B-FP8
     ```
 
     </div>
@@ -476,7 +486,85 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
     > SMG workers connect to the router over HTTP or gRPC. The example above uses HTTP. SGLang workers support both modes; vLLM workers support gRPC only.
 
     ??? info "gRPC mode"
-        Over gRPC, workers run from SMG images that bundle a specific backend version (SGLang or vLLM), and `smg launch` needs `--enable-igw` and `--model-path` so the router can register the workers. See the full configurations in [SGLang PD disaggregation](../examples/inference/sglang.md#pd-disaggregation) and [vLLM PD disaggregation](../examples/inference/vllm.md#pd-disaggregation).
+        Over gRPC, workers run from SMG images that bundle a specific backend version (SGLang or vLLM), and `smg launch` needs `--enable-igw` and `--model-path` so the router can register the workers. Below is an example with vLLM workers running `Qwen/Qwen3.8-Flash-Next-FP8`:
+
+        <!-- TODO: With these SMG versions, the workers are registered with the router only once https://github.com/dstackai/dstack/issues/4703 is fixed. Remove this comment when the fix is released. -->
+
+        <div editor-title="pd-grpc.dstack.yml">
+
+        ```yaml
+        type: service
+        name: prefill-decode
+
+        env:
+          - HF_TOKEN
+          - MODEL_ID=Qwen/Qwen3.8-Flash-Next-FP8
+
+        groups:
+          - replicas: 1
+            python: "3.12"
+            commands:
+              - pip install smg==1.17.1
+              - |
+                smg launch \
+                  --pd-disaggregation \
+                  --model-path $MODEL_ID \
+                  --enable-igw \
+                  --host 0.0.0.0 \
+                  --port 8000 \
+                  --prefill-policy cache_aware
+            resources:
+              cpu: 4
+            router:
+              type: smg
+
+          - replicas: 4
+            image: ghcr.io/smg-project/smg:1.17.1-vllm-v0.35.0
+            commands:
+              - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
+              - |
+                python3 -m vllm.entrypoints.grpc_server \
+                  --model $MODEL_ID \
+                  --host 0.0.0.0 \
+                  --port 8000 \
+                  --tensor-parallel-size $DSTACK_GPUS_NUM \
+                  --enable-expert-parallel \
+                  --moe-backend triton \
+                  --gpu-memory-utilization 0.85 \
+                  --kv-cache-dtype fp8 \
+                  --attention-config.indexer_kv_dtype fp8 \
+                  --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}'
+            resources:
+              gpu: H200:4
+              disk: 300GB..
+
+          - replicas: 8
+            image: ghcr.io/smg-project/smg:1.17.1-vllm-v0.35.0
+            commands:
+              - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
+              - |
+                python3 -m vllm.entrypoints.grpc_server \
+                  --model $MODEL_ID \
+                  --host 0.0.0.0 \
+                  --port 8000 \
+                  --tensor-parallel-size $DSTACK_GPUS_NUM \
+                  --enable-expert-parallel \
+                  --moe-backend triton \
+                  --gpu-memory-utilization 0.85 \
+                  --kv-cache-dtype fp8 \
+                  --attention-config.indexer_kv_dtype fp8 \
+                  --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
+            resources:
+              gpu: H200:4
+              disk: 300GB..
+
+        port: 8000
+        model: Qwen/Qwen3.8-Flash-Next-FP8
+        ```
+
+        </div>
+
+        Use the same SMG version for the router and the worker images: the worker image bundles the SMG gRPC servicer, which must return the KV transfer parameters that the router relays from prefill to decode.
 
 === "Dynamo"
 
@@ -488,7 +576,7 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
 
     env:
       - HF_TOKEN
-      - MODEL_ID=zai-org/GLM-4.5-Air-FP8
+      - MODEL_ID=Qwen/Qwen3.8-Flash-Next-FP8
 
     groups:
       # The frontend and the workers discover each other via etcd
@@ -508,7 +596,7 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
 
       - name: frontend
         replicas: 1
-        # The vLLM image provides vLLM's GLM tool call and reasoning parsers
+        # The vLLM image provides vLLM's Qwen tool call and reasoning parsers
         image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
@@ -518,8 +606,8 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
               --router-mode kv \
               --dyn-chat-processor vllm \
               --enable-auto-tool-choice \
-              --tool-call-parser glm45 \
-              --reasoning-parser glm45
+              --tool-call-parser qwen3_coder \
+              --reasoning-parser qwen3
         router:
           type: dynamo
         resources:
@@ -536,14 +624,19 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
           - |
             python3 -m dynamo.vllm \
               --model $MODEL_ID \
-              --max-model-len 65536 \
+              --tensor-parallel-size $DSTACK_GPUS_NUM \
+              --enable-expert-parallel \
+              --moe-backend triton \
+              --gpu-memory-utilization 0.85 \
+              --kv-cache-dtype fp8 \
+              --attention-config.indexer_kv_dtype fp8 \
               --disaggregation-mode prefill \
               --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}' \
               --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
         worker: true
         resources:
-          gpu: H200
-          disk: 200GB..
+          gpu: H200:4
+          disk: 300GB..
 
       - name: decode-worker
         replicas: 8
@@ -554,16 +647,21 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
           - |
             python3 -m dynamo.vllm \
               --model $MODEL_ID \
-              --max-model-len 65536 \
+              --tensor-parallel-size $DSTACK_GPUS_NUM \
+              --enable-expert-parallel \
+              --moe-backend triton \
+              --gpu-memory-utilization 0.85 \
+              --kv-cache-dtype fp8 \
+              --attention-config.indexer_kv_dtype fp8 \
               --disaggregation-mode decode \
               --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
         worker: true
         resources:
-          gpu: H200
-          disk: 200GB..
+          gpu: H200:4
+          disk: 300GB..
 
     port: 8000
-    model: zai-org/GLM-4.5-Air-FP8
+    model: Qwen/Qwen3.8-Flash-Next-FP8
 
     # Resubmit a failed replica, such as etcd, instead of failing the whole run
     retry:
@@ -572,11 +670,14 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
 
     </div>
 
-    > With the `dynamo` router, you can use SGLang, vLLM, and TensorRT-LLM prefill and decode workers.
+    > With the `dynamo` router, you can use SGLang and vLLM prefill and decode workers.
+
+??? info "vLLM workers"
+    `VLLM_NIXL_SIDE_CHANNEL_HOST` sets the address of the NIXL handshake listener, which the prefill worker also passes to the decode worker. It defaults to `localhost`, in which case the decode worker connects to itself instead of the prefill worker. `DSTACK_MASTER_NODE_IP` is the internal IP of the replica's instance.
 
 #### AMD
 
-The example below deploys `Qwen/Qwen2.5-72B-Instruct` on a multi-node cluster with AMD MI300X GPUs:
+The example below deploys `Qwen/Qwen4-35B-A3B-FP8` on a multi-node cluster with AMD MI300X GPUs:
 
 <div editor-title="amd-pd.dstack.yml">
 
@@ -584,23 +685,20 @@ The example below deploys `Qwen/Qwen2.5-72B-Instruct` on a multi-node cluster wi
 type: service
 name: amd-sglang-pd-service
 
-image: rocm/sgl-dev:v0.5.10.post1-rocm720-mi30x-20260427
 privileged: true
 
 env:
-  - MODEL_ID=Qwen/Qwen2.5-72B-Instruct
+  - MODEL_ID=Qwen/Qwen4-35B-A3B-FP8
   - HF_TOKEN
-  - SGLANG_USE_AITER=0
-  - SGLANG_ROCM_FUSED_DECODE_MLA=0
   - SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT=600
   - SGLANG_DISAGGREGATION_WAITING_TIMEOUT=600
   - RDMA_DEVICES=bnxt_re0,bnxt_re1,bnxt_re2,bnxt_re3,bnxt_re4,bnxt_re5,bnxt_re6,bnxt_re7
-  - NCCL_IB_DISABLE=1
 
 groups:
   - replicas: 1
+    python: "3.12"
     commands:
-      - pip install smg
+      - pip install smg==1.17.1
       - |
         smg launch \
           --pd-disaggregation \
@@ -612,53 +710,40 @@ groups:
       type: smg
 
   - replicas: 2
+    image: lmsysorg/sglang-rocm:v1.0.1-rocm720-mi30x
     commands:
       - |
         python3 -m sglang.launch_server \
-          --model $MODEL_ID \
+          --model-path $MODEL_ID \
+          --trust-remote-code \
           --disaggregation-mode prefill \
           --disaggregation-transfer-backend mooncake \
-          --host 0.0.0.0 \
-          --port 30000 \
-          --tp $DSTACK_GPUS_NUM \
-          --trust-remote-code \
           --disaggregation-ib-device $RDMA_DEVICES \
           --disaggregation-bootstrap-port 8998 \
-          --disable-radix-cache \
-          --disable-cuda-graph \
-          --disable-overlap-schedule \
-          --mem-fraction-static 0.8 \
-          --max-running-requests 1024
+          --host 0.0.0.0 \
+          --port 30000
     resources:
-      gpu: MI300X:8
-      cpu: 96..
-      memory: 512GB..
+      gpu: MI300X
+      disk: 250GB..
 
   - replicas: 4
+    image: lmsysorg/sglang-rocm:v1.0.1-rocm720-mi30x
     commands:
       - |
         python3 -m sglang.launch_server \
-          --model $MODEL_ID \
+          --model-path $MODEL_ID \
+          --trust-remote-code \
           --disaggregation-mode decode \
           --disaggregation-transfer-backend mooncake \
-          --host 0.0.0.0 \
-          --port 30000 \
-          --tp $DSTACK_GPUS_NUM \
-          --trust-remote-code \
           --disaggregation-ib-device $RDMA_DEVICES \
-          --disable-radix-cache \
-          --disable-cuda-graph \
-          --disable-overlap-schedule \
-          --decode-attention-backend triton \
-          --mem-fraction-static 0.8 \
-          --max-running-requests 1024
+          --host 0.0.0.0 \
+          --port 30000
     resources:
-      gpu: MI300X:8
-      cpu: 96..
-      memory: 512GB..
+      gpu: MI300X
+      disk: 250GB..
 
 port: 30000
-model: Qwen/Qwen2.5-72B-Instruct
+model: Qwen/Qwen4-35B-A3B-FP8
 
 volumes:
   - /usr/lib64/libibverbs/libbnxt_re-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libbnxt_re-rdmav34.so
@@ -675,6 +760,8 @@ volumes:
     PD disaggregation requires the service to run in a fleet with `placement` set to `cluster`, because the replicas require an interconnect between instances.
 
     While the prefill and decode replicas run on GPUs, the router replica requires a CPU instance in the same cluster.
+
+    For production, use instances with RDMA (InfiniBand or RoCE).
 
 ## Gateway
 
@@ -698,11 +785,11 @@ If you have a [gateway](gateways.md) created, the service endpoint will be acces
 <div class="termy">
 
 ```shell
-$ curl https://llama31.example.com/v1/chat/completions \
+$ curl https://qwen4.example.com/v1/chat/completions \
     -H 'Content-Type: application/json' \
     -H 'Authorization: Bearer &lt;user token&gt;' \
     -d '{
-        "model": "meta-llama/Meta-Llama-3.1-8B-Instruct",
+        "model": "Qwen/Qwen4-35B-A3B-FP8",
         "messages": [
             {
                 "role": "user",
@@ -722,22 +809,25 @@ $ curl https://llama31.example.com/v1/chat/completions \
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen4-service
 
-python: 3.12
+image: lmsysorg/sglang:v1.0.1
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen4-35B-A3B-FP8
 commands:
-  - uv pip install vllm
   - |
-    vllm serve $MODEL \
+    sglang serve \
+      --model-path $MODEL \
+      --trust-remote-code \
+      --host 0.0.0.0 \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
+  disk: 200GB..
 ```
 
 </div>
@@ -768,7 +858,7 @@ Configure one or more HTTP probes to periodically check the health of the servic
 type: service
 name: my-service
 port: 80
-image: my-app:latest
+image: my-app:1.0
 probes:
 - type: http
   url: /health
@@ -812,7 +902,7 @@ Probes are executed for each service replica while the replica is `running`. A p
     type: service
     name: my-service
     port: 80
-    image: my-app:latest
+    image: my-app:1.0
     env:
     - PROBES_API_KEY
     probes:
@@ -863,7 +953,7 @@ replicas within that range based on the load.
 
 ```yaml
 type: service
-image: my-app:latest
+image: my-app:1.0
 port: 80
 
 replicas: 1..4
@@ -894,7 +984,7 @@ using the [`rate_limits`](../reference/dstack.yml/service.md#rate_limits) proper
 
 ```yaml
 type: service
-image: my-app:latest
+image: my-app:1.0
 port: 80
 
 rate_limits:
@@ -922,7 +1012,7 @@ Requests to the project's [model endpoint](#model) are not limited per client.
 
     ```yaml
     type: service
-    image: my-app:latest
+    image: my-app:1.0
     port: 80
 
     rate_limits:
@@ -1073,22 +1163,22 @@ Use the [`registry_auth`](../reference/dstack.yml/dev-environment.md#registry_au
 
 ```yaml
 type: service
-name: serve-distill-deepseek
+name: qwen38-nim
 
 env:
   - NGC_API_KEY
-  - NIM_MAX_MODEL_LEN=4096
 
-image: nvcr.io/nim/deepseek-ai/deepseek-r1-distill-llama-8b
+image: nvcr.io/nim/qwen/qwen3.8-27b:2.2.0
 registry_auth:
   username: $oauthtoken
   password: ${{ env.NGC_API_KEY }}
 port: 8000
 
-model: deepseek-ai/deepseek-r1-distill-llama-8b
+model: qwen/qwen3.8-27b
 
 resources:
-  gpu: H100:1
+  gpu: RTXPRO6000
+  disk: 200GB..
 ```
 
 ??? info "Registry rate limits"
@@ -1114,26 +1204,29 @@ Sometimes, when you run a service, you may want to mount local files. This is po
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen4-service
 
 files:
   - .:examples  # Maps the directory with `.dstack.yml` to `<working dir>/examples`
   - ~/.ssh/id_rsa:/root/.ssh/id_rsa  # Maps `~/.ssh/id_rsa` to `/root/.ssh/id_rsa`
 
-python: 3.12
+image: lmsysorg/sglang:v1.0.1
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen4-35B-A3B-FP8
 commands:
-  - uv pip install vllm
   - |
-    vllm serve $MODEL \
+    sglang serve \
+      --model-path $MODEL \
+      --trust-remote-code \
+      --host 0.0.0.0 \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
+  disk: 200GB..
 ```
 
 </div>
@@ -1149,26 +1242,29 @@ The container path is optional. If not specified, it will be automatically calcu
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen4-service
 
 files:
   - ../examples  # Maps the parent directory of `.dstack.yml` to `<working dir>/../examples`
   - ~/.ssh/id_rsa  # Maps `~/.ssh/id_rsa` to `/root/.ssh/id_rsa`
 
-python: 3.12
+image: lmsysorg/sglang:v1.0.1
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen4-35B-A3B-FP8
 commands:
-  - uv pip install vllm
   - |
-    vllm serve $MODEL \
+    sglang serve \
+      --model-path $MODEL \
+      --trust-remote-code \
+      --host 0.0.0.0 \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
+  disk: 200GB..
 ```
 
 </div>
@@ -1190,26 +1286,29 @@ Imagine you have a Git repo (clonned locally) containing an `examples` subdirect
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen4-service
 
 repos:
   # Clones the repo from the parent directory (`examples/..`) to `<working dir>`
   - ..
 
-python: 3.12
+image: lmsysorg/sglang:v1.0.1
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen4-35B-A3B-FP8
 commands:
-  - uv pip install vllm
   - |
-    vllm serve $MODEL \
+    sglang serve \
+      --model-path $MODEL \
+      --trust-remote-code \
+      --host 0.0.0.0 \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
+  disk: 200GB..
 ```
 
 </div>
@@ -1229,26 +1328,29 @@ The local path can be either relative to the configuration file or absolute.
 
     ```yaml
     type: service
-    name: qwen3-service
+    name: qwen4-service
 
     repos:
       # Clones the repo in the parent directory (`examples/..`) to `/my-repo`
       - ..:/my-repo
 
-    python: 3.12
+    image: lmsysorg/sglang:v1.0.1
 
     env:
       - HF_TOKEN
-      - MODEL=Qwen/Qwen3-4B
+      - MODEL=Qwen/Qwen4-35B-A3B-FP8
     commands:
-      - uv pip install vllm
       - |
-        vllm serve $MODEL \
+        sglang serve \
+          --model-path $MODEL \
+          --trust-remote-code \
+          --host 0.0.0.0 \
           --port 8000
     port: 8000
 
     resources:
-      gpu: 24GB
+      gpu: RTXPRO6000
+      disk: 200GB..
     ```
 
     </div>
@@ -1260,27 +1362,30 @@ The local path can be either relative to the configuration file or absolute.
 
     ```yaml
     type: service
-    name: qwen3-service
+    name: qwen4-service
 
     repos:
       - local_path: ..
         path: /my-repo
         if_exists: skip
 
-    python: 3.12
+    image: lmsysorg/sglang:v1.0.1
 
     env:
       - HF_TOKEN
-      - MODEL=Qwen/Qwen3-4B
+      - MODEL=Qwen/Qwen4-35B-A3B-FP8
     commands:
-      - uv pip install vllm
       - |
-        vllm serve $MODEL \
+        sglang serve \
+          --model-path $MODEL \
+          --trust-remote-code \
+          --host 0.0.0.0 \
           --port 8000
     port: 8000
 
     resources:
-      gpu: 24GB
+      gpu: RTXPRO6000
+      disk: 200GB..
     ```
 
 ??? info "Repo size"
@@ -1297,26 +1402,29 @@ The local path can be either relative to the configuration file or absolute.
 
     ```yaml
     type: service
-    name: qwen3-service
+    name: qwen4-service
 
     repos:
       # Clone the repo to `<working dir>`
       - https://github.com/dstackai/dstack
 
-    python: 3.12
+    image: lmsysorg/sglang:v1.0.1
 
     env:
       - HF_TOKEN
-      - MODEL=Qwen/Qwen3-4B
+      - MODEL=Qwen/Qwen4-35B-A3B-FP8
     commands:
-      - uv pip install vllm
       - |
-        vllm serve $MODEL \
+        sglang serve \
+          --model-path $MODEL \
+          --trust-remote-code \
+          --host 0.0.0.0 \
           --port 8000
     port: 8000
 
     resources:
-      gpu: 24GB
+      gpu: RTXPRO6000
+      disk: 200GB..
     ```
 
     </div>
@@ -1338,29 +1446,32 @@ range (e.g. `24GB..`, or `24GB..80GB`, or `..80GB`).
 
 ```yaml
 type: service
-name: llama31-service
+name: qwen4-service
 
-python: 3.12
+image: lmsysorg/sglang:v1.0.1
 env:
   - HF_TOKEN
-  - MODEL_ID=meta-llama/Meta-Llama-3.1-8B-Instruct
-  - MAX_MODEL_LEN=4096
+  - MODEL_ID=Qwen/Qwen4-35B-A3B
 commands:
-  - uv pip install vllm
   - |
-    vllm serve $MODEL_ID \
-      --max-model-len $MAX_MODEL_LEN \
-      --tensor-parallel-size $DSTACK_GPUS_NUM
+    sglang serve \
+      --model-path $MODEL_ID \
+      --trust-remote-code \
+      --tp $DSTACK_GPUS_NUM \
+      --host 0.0.0.0 \
+      --port 8000
 port: 8000
 
 resources:
   # 16 or more x86_64 cores
   cpu: 16..
-  # 2 GPUs of 80GB
-  gpu: 80GB:2
+  # 2 RTX PRO 6000 GPUs
+  gpu: RTXPRO6000:2
+  # Shared memory size
+  shm_size: 16GB
 
   # Minimum disk size
-  disk: 200GB
+  disk: 300GB..
 ```
 
 </div>
@@ -1492,7 +1603,7 @@ If you'd like `dstack` to automatically retry, configure the
 
 ```yaml
 type: service
-image: my-app:latest
+image: my-app:1.0
 port: 80
 
 retry:
@@ -1522,21 +1633,25 @@ Below is an example of a service that auto-terminate if any GPU stays below 10% 
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen4-service
 
-python: 3.12
+image: lmsysorg/sglang:v1.0.1
+
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen4-35B-A3B-FP8
 commands:
-  - uv pip install vllm
   - |
-    vllm serve $MODEL \
+    sglang serve \
+      --model-path $MODEL \
+      --trust-remote-code \
+      --host 0.0.0.0 \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
+  disk: 200GB..
 
 utilization_policy:
   min_gpu_utilization: 10
@@ -1553,21 +1668,25 @@ Specify `schedule` to start a service periodically at specific UTC times using t
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen4-service
 
-python: 3.12
+image: lmsysorg/sglang:v1.0.1
+
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen4-35B-A3B-FP8
 commands:
-  - uv pip install vllm
   - |
-    vllm serve $MODEL \
+    sglang serve \
+      --model-path $MODEL \
+      --trust-remote-code \
+      --host 0.0.0.0 \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
+  disk: 200GB..
 
 schedule:
   cron: "0 8 * * mon-fri" # at 8:00 UTC from Monday through Friday
@@ -1675,5 +1794,3 @@ The rolling deployment stops when all replicas are updated or when a new deploym
     1. Read about [dev environments](dev-environments.md) and [tasks](tasks.md)
     2. Learn how to use [presets](presets.md) to optimize inference
     3. See how to manage [fleets](fleets.md) and set up [gateways](gateways.md)
-    4. Check the [vLLM](../examples/inference/vllm.md) and
-       [NIM](../examples/inference/nim.md) examples
