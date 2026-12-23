@@ -12,6 +12,7 @@ from dstack._internal.core.backends.runpod.compute import RunpodCompute
 from dstack._internal.core.backends.runpod.models import RunpodAPIKeyCreds, RunpodConfig
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
+from dstack._internal.core.models.common import RegistryAuth
 from dstack._internal.core.models.instances import (
     InstanceAvailability,
     InstanceOfferWithAvailability,
@@ -281,6 +282,24 @@ class TestRunpodComputeRunJob:
 
         assert jpd.instance_id == "pod-1"
         api_client.terminate_pod.assert_not_called()
+
+    def test_registry_credentials_cleanup_deletes_only_dstack_credentials(self):
+        compute, api_client = _compute_with_mocked_api_client()
+        api_client.create_pod.return_value = {"id": "pod-1"}
+        job = _job()
+        job.job_spec.registry_auth = RegistryAuth(username="user", password="pass")
+        _run_job(compute, _gpu_offer(), job=job)
+        created_name = api_client.create_container_registry_credentials.call_args.kwargs["name"]
+        api_client.delete_container_registry_credentials.reset_mock()
+        api_client.list_container_registry_credentials.return_value = [
+            {"id": "teammate", "name": "ghcr"},
+            {"id": "teammate-dstack", "name": "dstack-images"},
+            {"id": "dstack", "name": created_name},
+        ]
+
+        compute._clean_stale_container_registry_credentials()
+
+        api_client.delete_container_registry_credentials.assert_called_once_with("dstack")
 
     def test_encodes_provider_ref_in_pod_name(self):
         compute, api_client = _compute_with_mocked_api_client()

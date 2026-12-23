@@ -54,6 +54,7 @@ logger = get_logger(__name__)
 MAX_RESOURCE_NAME_LEN = 60
 
 CONTAINER_REGISTRY_AUTH_CLEANUP_INTERVAL = 60 * 60 * 24  # 24 hour
+CONTAINER_REGISTRY_AUTH_NAME_PATTERN = re.compile(r"dstack-[0-9a-f]{32}")
 
 # GPU pods do not seem to have any limits on the container disk size.
 CONFIGURABLE_DISK_SIZE = Range[Memory](min=Memory.parse("1GB"), max=None)
@@ -329,7 +330,7 @@ class RunpodCompute(
         if registry_auth is None:
             return None
         creds = self.api_client.create_container_registry_credentials(
-            name=uuid.uuid4().hex,
+            name=f"dstack-{uuid.uuid4().hex}",
             username=registry_auth.username,
             password=registry_auth.password,
         )
@@ -343,6 +344,9 @@ class RunpodCompute(
         # > part of that check — they silently lose the reference (registry becomes null) instead
         # > of blocking the delete.
         for creds in self.api_client.list_container_registry_credentials():
+            # Other tools and teammates may keep their credentials in the same account.
+            if not CONTAINER_REGISTRY_AUTH_NAME_PATTERN.fullmatch(creds["name"]):
+                continue
             try:
                 self.api_client.delete_container_registry_credentials(creds["id"])
             except Exception:
