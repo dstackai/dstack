@@ -171,10 +171,12 @@ both are set per group.
 
 ### Router
 
-Router sits in front of inference backend workers (SGLang, vLLM) and decides
+Router sits in front of inference backend workers and decides
 which worker serves each request based on routing policy.
 
-Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and Dynamo on `H200`:
+> With the `smg` router, you can use SGLang and vLLM workers. With the `dynamo` router, you can use SGLang, vLLM, TensorRT-LLM, and TokenSpeed workers.
+
+Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `Qwen/Qwen3.8-Flash-Next-FP8` with Dynamo on `H200`:
 
 === "SMG"
 
@@ -190,7 +192,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and Dynamo on 
 
     groups:
       - replicas: 1
-        python: "3.12"
+        python: 3.12
         commands:
           - pip install smg==1.17.1
           - |
@@ -321,6 +323,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and Dynamo on 
     ```yaml
     groups:
       - replicas: 1
+        image: lmsysorg/sglang:v1.0.1
         commands:
           - pip install smg==1.17.1
           # Worker
@@ -432,7 +435,7 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
 
     groups:
       - replicas: 1
-        python: "3.12"
+        python: 3.12
         commands:
           - pip install smg==1.17.1
           - |
@@ -488,8 +491,6 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
     ??? info "gRPC mode"
         Over gRPC, workers run from SMG images that bundle a specific backend version (SGLang or vLLM), and `smg launch` needs `--enable-igw` and `--model-path` so the router can register the workers. Below is an example with vLLM workers running `Qwen/Qwen3.8-Flash-Next-FP8`:
 
-        <!-- TODO: With these SMG versions, the workers are registered with the router only once https://github.com/dstackai/dstack/issues/4703 is fixed. Remove this comment when the fix is released. -->
-
         <div editor-title="pd-grpc.dstack.yml">
 
         ```yaml
@@ -502,7 +503,7 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
 
         groups:
           - replicas: 1
-            python: "3.12"
+            python: 3.12
             commands:
               - pip install smg==1.17.1
               - |
@@ -565,6 +566,8 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
         </div>
 
         Use the same SMG version for the router and the worker images: the worker image bundles the SMG gRPC servicer, which must return the KV transfer parameters that the router relays from prefill to decode.
+
+        > To use the [Mooncake Transfer](https://github.com/kvcache-ai/Mooncake) backend, set `"kv_connector": "MooncakeConnector"` in `--kv-transfer-config`.
 
 === "Dynamo"
 
@@ -670,7 +673,7 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
 
     </div>
 
-    > With the `dynamo` router, you can use SGLang and vLLM prefill and decode workers.
+    > With the `dynamo` router, you can use SGLang, vLLM, TensorRT-LLM, and TokenSpeed prefill and decode workers.
 
 ??? info "vLLM workers"
     `VLLM_NIXL_SIDE_CHANNEL_HOST` sets the address of the NIXL handshake listener, which the prefill worker also passes to the decode worker. It defaults to `localhost`, in which case the decode worker connects to itself instead of the prefill worker. `DSTACK_MASTER_NODE_IP` is the internal IP of the replica's instance.
@@ -696,7 +699,7 @@ env:
 
 groups:
   - replicas: 1
-    python: "3.12"
+    python: 3.12
     commands:
       - pip install smg==1.17.1
       - |
@@ -714,14 +717,14 @@ groups:
     commands:
       - |
         python3 -m sglang.launch_server \
-          --model-path $MODEL_ID \
-          --trust-remote-code \
+          --model $MODEL_ID \
           --disaggregation-mode prefill \
           --disaggregation-transfer-backend mooncake \
-          --disaggregation-ib-device $RDMA_DEVICES \
-          --disaggregation-bootstrap-port 8998 \
           --host 0.0.0.0 \
-          --port 30000
+          --port 30000 \
+          --trust-remote-code \
+          --disaggregation-ib-device $RDMA_DEVICES \
+          --disaggregation-bootstrap-port 8998
     resources:
       gpu: MI300X
       disk: 250GB..
@@ -731,13 +734,13 @@ groups:
     commands:
       - |
         python3 -m sglang.launch_server \
-          --model-path $MODEL_ID \
-          --trust-remote-code \
+          --model $MODEL_ID \
           --disaggregation-mode decode \
           --disaggregation-transfer-backend mooncake \
-          --disaggregation-ib-device $RDMA_DEVICES \
           --host 0.0.0.0 \
-          --port 30000
+          --port 30000 \
+          --trust-remote-code \
+          --disaggregation-ib-device $RDMA_DEVICES
     resources:
       gpu: MI300X
       disk: 250GB..
@@ -761,7 +764,22 @@ volumes:
 
     While the prefill and decode replicas run on GPUs, the router replica requires a CPU instance in the same cluster.
 
-    For production, use instances with RDMA (InfiniBand or RoCE).
+    For production, use instances with RDMA (InfiniBand or RoCE). Without RDMA, NIXL transfers the KV cache over TCP, which works but may be slower than recomputing the prompt on the decode worker.
+
+??? info "Instances without RDMA"
+    If an instance has both a private and a public network interface and no RDMA, UCX (the default NIXL transport) may advertise the public address, which may be unreachable from other instances. In this case, restrict UCX to the interface that has the instance's internal IP by adding the following command before starting the worker:
+
+    ```yaml
+    - |
+      export UCX_NET_DEVICES=$(python3 -c '
+      import os, psutil
+      ip = os.environ["DSTACK_MASTER_NODE_IP"]
+      ifaces = psutil.net_if_addrs().items()
+      print(next(name for name, addrs in ifaces if any(a.address == ip for a in addrs)))
+      ')
+    ```
+
+    Don't use this on instances with RDMA, as it prevents UCX from using RDMA devices.
 
 ## Gateway
 
@@ -809,25 +827,22 @@ $ curl https://qwen4.example.com/v1/chat/completions \
 
 ```yaml
 type: service
-name: qwen4-service
+name: qwen38-service
 
-image: lmsysorg/sglang:v1.0.1
+python: 3.12
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen4-35B-A3B-FP8
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
+  - uv pip install vllm==0.35.0
   - |
-    sglang serve \
-      --model-path $MODEL \
-      --trust-remote-code \
-      --host 0.0.0.0 \
+    vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
   gpu: RTXPRO6000
-  disk: 200GB..
 ```
 
 </div>
@@ -1204,29 +1219,26 @@ Sometimes, when you run a service, you may want to mount local files. This is po
 
 ```yaml
 type: service
-name: qwen4-service
+name: qwen38-service
 
 files:
   - .:examples  # Maps the directory with `.dstack.yml` to `<working dir>/examples`
   - ~/.ssh/id_rsa:/root/.ssh/id_rsa  # Maps `~/.ssh/id_rsa` to `/root/.ssh/id_rsa`
 
-image: lmsysorg/sglang:v1.0.1
+python: 3.12
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen4-35B-A3B-FP8
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
+  - uv pip install vllm==0.35.0
   - |
-    sglang serve \
-      --model-path $MODEL \
-      --trust-remote-code \
-      --host 0.0.0.0 \
+    vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
   gpu: RTXPRO6000
-  disk: 200GB..
 ```
 
 </div>
@@ -1242,29 +1254,26 @@ The container path is optional. If not specified, it will be automatically calcu
 
 ```yaml
 type: service
-name: qwen4-service
+name: qwen38-service
 
 files:
   - ../examples  # Maps the parent directory of `.dstack.yml` to `<working dir>/../examples`
   - ~/.ssh/id_rsa  # Maps `~/.ssh/id_rsa` to `/root/.ssh/id_rsa`
 
-image: lmsysorg/sglang:v1.0.1
+python: 3.12
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen4-35B-A3B-FP8
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
+  - uv pip install vllm==0.35.0
   - |
-    sglang serve \
-      --model-path $MODEL \
-      --trust-remote-code \
-      --host 0.0.0.0 \
+    vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
   gpu: RTXPRO6000
-  disk: 200GB..
 ```
 
 </div>
@@ -1286,29 +1295,26 @@ Imagine you have a Git repo (clonned locally) containing an `examples` subdirect
 
 ```yaml
 type: service
-name: qwen4-service
+name: qwen38-service
 
 repos:
   # Clones the repo from the parent directory (`examples/..`) to `<working dir>`
   - ..
 
-image: lmsysorg/sglang:v1.0.1
+python: 3.12
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen4-35B-A3B-FP8
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
+  - uv pip install vllm==0.35.0
   - |
-    sglang serve \
-      --model-path $MODEL \
-      --trust-remote-code \
-      --host 0.0.0.0 \
+    vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
   gpu: RTXPRO6000
-  disk: 200GB..
 ```
 
 </div>
@@ -1328,29 +1334,26 @@ The local path can be either relative to the configuration file or absolute.
 
     ```yaml
     type: service
-    name: qwen4-service
+    name: qwen38-service
 
     repos:
       # Clones the repo in the parent directory (`examples/..`) to `/my-repo`
       - ..:/my-repo
 
-    image: lmsysorg/sglang:v1.0.1
+    python: 3.12
 
     env:
       - HF_TOKEN
-      - MODEL=Qwen/Qwen4-35B-A3B-FP8
+      - MODEL=Qwen/Qwen3.8-27B-FP8
     commands:
+      - uv pip install vllm==0.35.0
       - |
-        sglang serve \
-          --model-path $MODEL \
-          --trust-remote-code \
-          --host 0.0.0.0 \
+        vllm serve $MODEL \
           --port 8000
     port: 8000
 
     resources:
       gpu: RTXPRO6000
-      disk: 200GB..
     ```
 
     </div>
@@ -1362,30 +1365,27 @@ The local path can be either relative to the configuration file or absolute.
 
     ```yaml
     type: service
-    name: qwen4-service
+    name: qwen38-service
 
     repos:
       - local_path: ..
         path: /my-repo
         if_exists: skip
 
-    image: lmsysorg/sglang:v1.0.1
+    python: 3.12
 
     env:
       - HF_TOKEN
-      - MODEL=Qwen/Qwen4-35B-A3B-FP8
+      - MODEL=Qwen/Qwen3.8-27B-FP8
     commands:
+      - uv pip install vllm==0.35.0
       - |
-        sglang serve \
-          --model-path $MODEL \
-          --trust-remote-code \
-          --host 0.0.0.0 \
+        vllm serve $MODEL \
           --port 8000
     port: 8000
 
     resources:
       gpu: RTXPRO6000
-      disk: 200GB..
     ```
 
 ??? info "Repo size"
@@ -1402,29 +1402,26 @@ The local path can be either relative to the configuration file or absolute.
 
     ```yaml
     type: service
-    name: qwen4-service
+    name: qwen38-service
 
     repos:
       # Clone the repo to `<working dir>`
       - https://github.com/dstackai/dstack
 
-    image: lmsysorg/sglang:v1.0.1
+    python: 3.12
 
     env:
       - HF_TOKEN
-      - MODEL=Qwen/Qwen4-35B-A3B-FP8
+      - MODEL=Qwen/Qwen3.8-27B-FP8
     commands:
+      - uv pip install vllm==0.35.0
       - |
-        sglang serve \
-          --model-path $MODEL \
-          --trust-remote-code \
-          --host 0.0.0.0 \
+        vllm serve $MODEL \
           --port 8000
     port: 8000
 
     resources:
       gpu: RTXPRO6000
-      disk: 200GB..
     ```
 
     </div>
@@ -1633,25 +1630,21 @@ Below is an example of a service that auto-terminate if any GPU stays below 10% 
 
 ```yaml
 type: service
-name: qwen4-service
+name: qwen38-service
 
-image: lmsysorg/sglang:v1.0.1
-
+python: 3.12
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen4-35B-A3B-FP8
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
+  - uv pip install vllm==0.35.0
   - |
-    sglang serve \
-      --model-path $MODEL \
-      --trust-remote-code \
-      --host 0.0.0.0 \
+    vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
   gpu: RTXPRO6000
-  disk: 200GB..
 
 utilization_policy:
   min_gpu_utilization: 10
@@ -1668,25 +1661,21 @@ Specify `schedule` to start a service periodically at specific UTC times using t
 
 ```yaml
 type: service
-name: qwen4-service
+name: qwen38-service
 
-image: lmsysorg/sglang:v1.0.1
-
+python: 3.12
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen4-35B-A3B-FP8
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
+  - uv pip install vllm==0.35.0
   - |
-    sglang serve \
-      --model-path $MODEL \
-      --trust-remote-code \
-      --host 0.0.0.0 \
+    vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
   gpu: RTXPRO6000
-  disk: 200GB..
 
 schedule:
   cron: "0 8 * * mon-fri" # at 8:00 UTC from Monday through Friday
