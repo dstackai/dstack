@@ -216,6 +216,7 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 notifications={<Notifications />}
                 navigation={
                     <SideNavigation
+                        data-area="sidebar"
                         header={{ href: '#', text: t('common.control_plane') }}
                         activeHref={activeHref}
                         items={navLinks}
