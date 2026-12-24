@@ -230,8 +230,10 @@ Once the fleet is created, pull a preset, export it as a service configuration, 
 
 ## Managed inference
 
-> If you'd like to use the model without deploying it, Qwen4-35B-A3B is the first model available to every project on [dstack Sky](https://sky.dstack.ai). It is served with the colocated preset on an RTX PRO 6000, only in the EU and with zero data retention.
->
-> Every project gets the model at an OpenAI-compatible [model endpoint](../../docs/concepts/exports.md#imported-models), billed per token. The model and its prices are on the [Models](https://sky.dstack.ai/models) page.
+Qwen4-35B-A3B is the first model available to every project on [dstack Sky](https://sky.dstack.ai). It is served with the colocated preset on an RTX PRO 6000, only in the EU and with zero data retention.
+
+The model and its prices are on the [Models](https://sky.dstack.ai/models) page:
 
 <img src="https://dstack.ai/static-assets/static-assets/images/qwen4-35b-a3b-rtx-pro-6000-coding-agents-sky.png" width="750" />
+
+> If you'd like to use the model without deploying it, every dstack Sky project gets it at an OpenAI-compatible [model endpoint](../../docs/concepts/exports.md#imported-models), billed per token.
