@@ -414,6 +414,49 @@ class TestRunpodComputeListResourceGroups:
 
         assert group.created_at is None
 
+    def test_groups_credentials_with_their_pod(self):
+        compute, api_client = _compute_with_mocked_api_client()
+        api_client.list_container_registry_credentials.return_value = [
+            {"id": "creds-1", "name": "dstack-main-test-job-0-abcdef123456wxyz"},
+        ]
+        api_client.list_pods.return_value = [
+            _listed_pod("pod-1", name="dstack-main-test-job-0-abcdef123456wxyz"),
+        ]
+
+        [group] = compute.list_resource_groups().resource_groups
+
+        assert group.primary_id == "pod-1"
+        assert group.description == "pod pod-1, container registry credentials creds-1"
+        assert group.backend_data == '{"container_registry_credentials_id":"creds-1"}'
+
+    def test_groups_credentials_by_pod_name_across_attempts(self):
+        # Two `run_job()` attempts with the same provider_ref: the first one left its pod
+        # and credentials behind, the second one has only credentials left.
+        compute, api_client = _compute_with_mocked_api_client()
+        api_client.list_container_registry_credentials.return_value = [
+            {"id": "creds-1", "name": "dstack-main-test-job-0-abcdef123456aaaa"},
+            {"id": "creds-2", "name": "dstack-main-test-job-0-abcdef123456bbbb"},
+        ]
+        api_client.list_pods.return_value = [
+            _listed_pod("pod-1", name="dstack-main-test-job-0-abcdef123456aaaa"),
+        ]
+
+        groups = compute.list_resource_groups().resource_groups
+
+        assert [(g.provider_ref, g.primary_id, g.description) for g in groups] == [
+            ("abcdef123456", "pod-1", "pod pod-1, container registry credentials creds-1"),
+            ("abcdef123456", None, "container registry credentials creds-2"),
+        ]
+
+    def test_skips_credentials_without_provider_ref(self):
+        compute, api_client = _compute_with_mocked_api_client()
+        api_client.list_container_registry_credentials.return_value = [
+            {"id": "creds-1", "name": "my-registry"},
+        ]
+        api_client.list_pods.return_value = []
+
+        assert compute.list_resource_groups().resource_groups == []
+
 
 class TestRunpodComputeDeleteResourceGroup:
     def _group(self, primary_id: Optional[str]) -> ListedResourceGroup:
