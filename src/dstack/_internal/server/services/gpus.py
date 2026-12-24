@@ -258,6 +258,7 @@ def _process_offers_into_backend_gpus(
                 offer.instance.resources.spot,
                 offer.region,
                 _get_availability_group_key([offer.availability]),
+                offer.price,
             )
 
             if instance_config_key not in backend_data[backend_type]["gpus"]:

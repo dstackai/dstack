@@ -70,9 +70,6 @@ from dstack._internal.server.services.locking import get_locker, string_to_lock_
 from dstack._internal.server.services.pipelines import PipelineHinterProtocol
 from dstack._internal.server.services.plugins import apply_plugin_policies
 from dstack._internal.server.services.runs.plan import get_job_plans
-from dstack._internal.server.services.runs.service_router_worker_sync import (
-    ensure_service_router_worker_sync_row,
-)
 from dstack._internal.server.services.runs.spec import (
     can_update_run_spec,
     check_can_update_run_spec,
@@ -80,6 +77,9 @@ from dstack._internal.server.services.runs.spec import (
     validate_run_spec_and_set_defaults,
 )
 from dstack._internal.server.services.secrets import get_project_secrets_mapping
+from dstack._internal.server.services.services.router_worker_sync import (
+    ensure_service_router_worker_sync_row,
+)
 from dstack._internal.server.services.users import get_user_model_by_name
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.random_names import generate_name

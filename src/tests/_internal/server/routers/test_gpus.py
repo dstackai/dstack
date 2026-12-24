@@ -442,6 +442,32 @@ class TestAvailabilitySetGrouping:
 
 
 class TestListGpus:
+    @pytest.mark.parametrize(
+        "group_by",
+        [
+            set(),
+            {"backend"},
+            {"backend", "region"},
+            {"count"},
+            {"backend", "count"},
+            {"backend", "region", "count"},
+        ],
+    )
+    @pytest.mark.parametrize("reverse_input", [False, True])
+    def test_price_range_includes_offers_with_same_gpus_in_same_region(
+        self, group_by, reverse_input
+    ):
+        offers = [
+            create_gpu_offer(BackendType.AWS, "A10G", 24576, 1.006, instance_name="g5.xlarge"),
+            create_gpu_offer(BackendType.AWS, "A10G", 24576, 4.096, instance_name="g5.16xlarge"),
+        ]
+        if reverse_input:
+            offers.reverse()
+        groups = gpus_services._get_gpus_grouped(offers, group_by, reverse=False)
+        assert len(groups) == 1
+        assert groups[0].price == Range[float](min=1.006, max=4.096)
+        assert groups[0].offer_price == Range[float](min=1.006, max=4.096)
+
     def test_reverse_sorts_by_whole_offer_price(self):
         offers = [
             create_gpu_offer(BackendType.AWS, "H100", 81920, 8, gpu_count=8),

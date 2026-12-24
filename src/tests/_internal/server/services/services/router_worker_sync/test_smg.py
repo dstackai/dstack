@@ -25,8 +25,8 @@ from dstack._internal.core.models.configurations import (
 from dstack._internal.core.models.runs import JobStatus, RunStatus
 from dstack._internal.server.models import JobModel, RunModel
 from dstack._internal.server.services.logging import fmt
-from dstack._internal.server.services.runs import router_worker_sync
-from dstack._internal.server.services.runs.router_worker_sync import (
+from dstack._internal.server.services.services.router_worker_sync import smg
+from dstack._internal.server.services.services.router_worker_sync.smg import (
     _add_worker_to_router,
     _CurrentWorker,
     _get_current_worker_job_id,
@@ -39,7 +39,7 @@ from dstack._internal.server.services.runs.router_worker_sync import (
     _probe_worker_replica,
     _remove_worker_from_router,
     _TargetWorker,
-    sync_router_workers_for_run_model,
+    sync_workers,
 )
 from dstack._internal.server.testing.common import (
     create_job,
@@ -62,7 +62,7 @@ _VLLM_GET_SERVER_INFO = "/vllm.grpc.engine.VllmEngine/GetServerInfo"
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-class TestSyncRouterWorkersForRunModel:
+class TestSyncWorkers:
     async def test_registers_ready_workers_labeled_with_job_id(
         self, test_db, session: AsyncSession
     ):
@@ -75,7 +75,7 @@ class TestSyncRouterWorkersForRunModel:
             _fake_router_replicas({router_job.id: router}),
             _fake_worker_probes(probe_results) as probe_mock,
         ):
-            await sync_router_workers_for_run_model(run)
+            await sync_workers(run)
 
         assert [call.kwargs["address"] for call in probe_mock.await_args_list] == [
             _worker_address(0),
@@ -99,7 +99,7 @@ class TestSyncRouterWorkersForRunModel:
             _fake_router_replicas({router_job.id: router}),
             _fake_worker_probes({}) as probe_mock,
         ):
-            await sync_router_workers_for_run_model(run)
+            await sync_workers(run)
 
         probe_mock.assert_not_awaited()
         assert router.added == []
@@ -132,7 +132,7 @@ class TestSyncRouterWorkersForRunModel:
         )
 
         with _fake_router_replicas({router_job.id: router}), _fake_worker_probes({}):
-            await sync_router_workers_for_run_model(run)
+            await sync_workers(run)
 
         assert router.removed_ids == ["stopped"]
         assert router.added == []
@@ -148,7 +148,7 @@ class TestSyncRouterWorkersForRunModel:
         )
 
         with _fake_router_replicas({router_job.id: router}), _fake_worker_probes({}):
-            await sync_router_workers_for_run_model(run)
+            await sync_workers(run)
 
         assert router.removed_ids == []
         assert router.connections == 1
@@ -165,7 +165,7 @@ class TestSyncRouterWorkersForRunModel:
             _fake_router_replicas({router_job.id: router}),
             _fake_worker_probes({}) as probe_mock,
         ):
-            await sync_router_workers_for_run_model(run)
+            await sync_workers(run)
 
         probe_mock.assert_not_awaited()
         assert router.added == []
@@ -188,7 +188,7 @@ class TestSyncRouterWorkersForRunModel:
             _fake_router_replicas(routers),
             _fake_worker_probes({_worker_address(0): _http_worker(0)}) as probe_mock,
         ):
-            await sync_router_workers_for_run_model(run)
+            await sync_workers(run)
 
         # Probed anew rather than copied from the old router, see the comment in the code
         probe_mock.assert_awaited_once()
@@ -219,7 +219,7 @@ class TestSyncRouterWorkersForRunModel:
         error: Exception,
         message: str,
     ):
-        caplog.set_level(level=logging.WARNING, logger=router_worker_sync.__name__)
+        caplog.set_level(level=logging.WARNING, logger=smg.__name__)
         run, [failing_router_job, router_job], [worker_job] = await _create_router_service_run(
             session, router_count=2, worker_count=1
         )
@@ -231,7 +231,7 @@ class TestSyncRouterWorkersForRunModel:
             _fake_router_replicas(routers),
             _fake_worker_probes({_worker_address(0): _http_worker(0)}),
         ):
-            await sync_router_workers_for_run_model(run)
+            await sync_workers(run)
 
         assert router.added == [{**_http_worker(0), "labels": _job_id_label(worker_job)}]
         assert failing_router.connections == 1
@@ -240,7 +240,7 @@ class TestSyncRouterWorkersForRunModel:
     async def test_failing_router_update_does_not_block_others(
         self, test_db, session: AsyncSession, caplog: pytest.LogCaptureFixture
     ):
-        caplog.set_level(level=logging.WARNING, logger=router_worker_sync.__name__)
+        caplog.set_level(level=logging.WARNING, logger=smg.__name__)
         run, [failing_router_job, router_job], [worker_job] = await _create_router_service_run(
             session, router_count=2, worker_count=1
         )
@@ -252,7 +252,7 @@ class TestSyncRouterWorkersForRunModel:
             _fake_router_replicas(routers),
             _fake_worker_probes({_worker_address(0): _http_worker(0)}),
         ):
-            await sync_router_workers_for_run_model(run)
+            await sync_workers(run)
 
         assert router.added == [{**_http_worker(0), "labels": _job_id_label(worker_job)}]
         assert (
@@ -270,7 +270,7 @@ class TestSyncRouterWorkersForRunModel:
             _fake_router_replicas({router_job.id: router}),
             _fake_worker_probes({_worker_address(0): _http_worker(0)}) as probe_mock,
         ):
-            routable_job_ids = await sync_router_workers_for_run_model(run)
+            routable_job_ids = await sync_workers(run)
 
         probe_mock.assert_not_awaited()
         assert routable_job_ids == set()
@@ -297,7 +297,7 @@ class TestSyncRouterWorkersForRunModel:
         }
 
         with _fake_router_replicas(routers), _fake_worker_probes({}):
-            routable_job_ids = await sync_router_workers_for_run_model(run)
+            routable_job_ids = await sync_workers(run)
 
         assert routable_job_ids == {worker_jobs[0].id}
 
@@ -323,7 +323,7 @@ class TestSyncRouterWorkersForRunModel:
         }
 
         with _fake_router_replicas(routers), _fake_worker_probes({}):
-            routable_job_ids = await sync_router_workers_for_run_model(run)
+            routable_job_ids = await sync_workers(run)
 
         assert routable_job_ids == set()
 
@@ -361,7 +361,7 @@ class TestSyncRouterWorkersForRunModel:
         )
 
         with _fake_router_replicas({router_job.id: router}), _fake_worker_probes({}):
-            routable_job_ids = await sync_router_workers_for_run_model(run)
+            routable_job_ids = await sync_workers(run)
 
         assert routable_job_ids == ({worker_job.id} if routable else set())
 
@@ -372,7 +372,7 @@ class TestSyncRouterWorkersForRunModel:
         )
 
         with _fake_router_replicas({router_job.id: router}), _fake_worker_probes({}):
-            routable_job_ids = await sync_router_workers_for_run_model(run)
+            routable_job_ids = await sync_workers(run)
 
         assert routable_job_ids == {worker_job.id}
 
@@ -399,7 +399,7 @@ class TestSyncRouterWorkersForRunModel:
             _fake_router_replicas({router_job.id: router}),
             _fake_worker_probes({_worker_address(0): _http_worker(0)}) as probe_mock,
         ):
-            await sync_router_workers_for_run_model(run)
+            await sync_workers(run)
 
         assert [call.kwargs["address"] for call in probe_mock.await_args_list] == [
             _worker_address(0)
@@ -508,7 +508,7 @@ class TestProbeWorkerReplica:
     async def test_returns_none_on_tunnel_error(
         self, caplog: pytest.LogCaptureFixture, error: Exception, message: str
     ):
-        caplog.set_level(level=logging.WARNING, logger=router_worker_sync.__name__)
+        caplog.set_level(level=logging.WARNING, logger=smg.__name__)
         job = _job()
         with _fake_replica_transports(tunnel_error=error):
             assert await _probe_worker_replica(job, address="10.0.0.1:8000") is None
@@ -698,7 +698,7 @@ class TestGetRouterWorkers:
             # What an SSH tunnel to a port nobody listens on yet produces.
             raise httpx2.ReadError("")
 
-        caplog.set_level(level=logging.DEBUG, logger=router_worker_sync.__name__)
+        caplog.set_level(level=logging.DEBUG, logger=smg.__name__)
         async with _mock_client(handler) as client:
             assert await _get_router_workers(client, log_prefix="Router") is None
         # A router that has not bound its port yet is expected, not an error.
@@ -861,7 +861,7 @@ class TestProbeHttpWorker:
     async def test_returns_none_quietly_when_not_worker(
         self, caplog: pytest.LogCaptureFixture, response: httpx2.Response
     ):
-        caplog.set_level(level=logging.DEBUG, logger=router_worker_sync.__name__)
+        caplog.set_level(level=logging.DEBUG, logger=smg.__name__)
         async with _mock_client(lambda _: response) as client:
             assert (
                 await _probe_http_worker(client, log_prefix="Worker", address="10.0.0.1:8000")
@@ -873,7 +873,7 @@ class TestProbeHttpWorker:
         assert not [r for r in caplog.records if r.levelno > logging.DEBUG]
 
     async def test_returns_none_quietly_on_request_error(self, caplog: pytest.LogCaptureFixture):
-        caplog.set_level(level=logging.DEBUG, logger=router_worker_sync.__name__)
+        caplog.set_level(level=logging.DEBUG, logger=smg.__name__)
         async with _mock_client(_grpc_server_http_handler) as client:
             assert (
                 await _probe_http_worker(client, log_prefix="Worker", address="10.0.0.1:8000")
@@ -1118,7 +1118,7 @@ class TestProbeSglangGrpcWorker:
     async def test_returns_none_on_expected_error(
         self, caplog: pytest.LogCaptureFixture, code: grpc.StatusCode
     ):
-        caplog.set_level(level=logging.DEBUG, logger=router_worker_sync.__name__)
+        caplog.set_level(level=logging.DEBUG, logger=smg.__name__)
         channel = _fake_grpc_channel({_SGLANG_GET_SERVER_INFO: _rpc_error(code)})
         assert (
             await _probe_sglang_grpc_worker(channel, log_prefix="Worker", address="10.0.0.1:8000")
@@ -1235,7 +1235,7 @@ class TestProbeVllmGrpcWorker:
     async def test_returns_none_on_expected_error(
         self, caplog: pytest.LogCaptureFixture, code: grpc.StatusCode
     ):
-        caplog.set_level(level=logging.DEBUG, logger=router_worker_sync.__name__)
+        caplog.set_level(level=logging.DEBUG, logger=smg.__name__)
         channel = _fake_grpc_channel({_VLLM_GET_SERVER_INFO: _rpc_error(code)})
         assert (
             await _probe_vllm_grpc_worker(channel, log_prefix="Worker", address="10.0.0.1:8000")
@@ -1428,9 +1428,7 @@ def _fake_router_replicas(routers: dict[uuid.UUID, _FakeRouter]) -> Generator[No
         async with _mock_client(router.handle) as client:
             yield client
 
-    with patch.object(
-        router_worker_sync, "get_service_replica_client", get_service_replica_client
-    ):
+    with patch.object(smg, "get_service_replica_client", get_service_replica_client):
         yield
 
 
@@ -1443,7 +1441,7 @@ def _fake_worker_probes(workers: Mapping[str, _TargetWorker]) -> Generator[Async
         return copy.deepcopy(workers.get(address))
 
     with patch.object(
-        router_worker_sync, "_probe_worker_replica", new_callable=AsyncMock, side_effect=probe
+        smg, "_probe_worker_replica", new_callable=AsyncMock, side_effect=probe
     ) as probe_mock:
         yield probe_mock
 
@@ -1479,13 +1477,9 @@ def _fake_replica_transports(
         yield grpc_channel
 
     with (
-        patch.object(router_worker_sync, "get_service_replica_tunnel", get_tunnel),
-        patch.object(
-            router_worker_sync, "get_service_replica_http_client_over_uds", get_http_client
-        ),
-        patch.object(
-            router_worker_sync, "get_service_replica_grpc_channel_over_uds", get_grpc_channel
-        ),
+        patch.object(smg, "get_service_replica_tunnel", get_tunnel),
+        patch.object(smg, "get_service_replica_http_client_over_uds", get_http_client),
+        patch.object(smg, "get_service_replica_grpc_channel_over_uds", get_grpc_channel),
     ):
         yield
 

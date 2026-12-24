@@ -570,6 +570,7 @@ max_duration: 2h
 </div>
 
 By default, the `retry` policy is not set, which means run fails immediately if no capacity is available.
+While a run is retrying on `no-capacity`, idle instances that match its requirements are not given to runs with lower [priority](../../concepts/tasks.md#priority).
 
 #### Scheduled runs
 

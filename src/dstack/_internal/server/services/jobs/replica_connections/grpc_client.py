@@ -17,6 +17,7 @@ _MAX_GRPC_MESSAGE_BYTES = 256 * 1024
 _GRPC_CHANNEL_OPTIONS = (
     ("grpc.max_receive_message_length", _MAX_GRPC_MESSAGE_BYTES),
     ("grpc.max_send_message_length", _MAX_GRPC_MESSAGE_BYTES),
+    ("grpc.default_authority", "localhost"),
 )
 
 
