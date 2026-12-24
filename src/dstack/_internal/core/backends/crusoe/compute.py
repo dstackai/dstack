@@ -17,7 +17,11 @@ from dstack._internal.core.backends.base.compute import (
 from dstack._internal.core.backends.base.offers import get_catalog_offers
 from dstack._internal.core.backends.crusoe.models import CrusoeConfig
 from dstack._internal.core.backends.crusoe.resources import CrusoeClient
-from dstack._internal.core.errors import BackendError, NotYetTerminated
+from dstack._internal.core.errors import (
+    BackendError,
+    ComputeResourceNotFoundError,
+    NotYetTerminated,
+)
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
 from dstack._internal.core.models.instances import (
@@ -311,27 +315,23 @@ class CrusoeCompute(
         backend_data_parsed = CrusoeInstanceBackendData.load(backend_data)
         try:
             vm = self._client.get_vm(instance_id)
-        except BackendError:
-            # VM not found (404) or other API error -- treat as already deleted
+        except ComputeResourceNotFoundError:
             vm = None
 
         if vm is not None:
             state = vm.get("state", "")
             if state not in ("STATE_DELETING", "STATE_DELETED"):
-                try:
-                    self._client.delete_vm(instance_id)
-                except BackendError:
-                    pass
+                self._client.delete_vm(instance_id)
                 raise NotYetTerminated(f"Requested VM deletion. State was: {state}")
-            else:
-                raise NotYetTerminated(f"Waiting for VM deletion. State: {state}")
+            raise NotYetTerminated(f"Waiting for VM deletion. State: {state}")
 
         # OS disk is auto-deleted with the VM. Data disk must be deleted separately.
         if backend_data_parsed.data_disk_id:
             try:
                 self._client.delete_disk(backend_data_parsed.data_disk_id)
-            except BackendError:
-                pass
+            except ComputeResourceNotFoundError:
+                return
+            raise NotYetTerminated("Requested data disk deletion")
 
     def create_placement_group(
         self,
