@@ -27,8 +27,7 @@ dependencies = [
     "websocket-client",
     "filelock",
     "psutil",
-    # TODO: Replace with a released gpuhunt version after dstackai/gpuhunt#310 is released.
-    "gpuhunt @ git+https://github.com/dstackai/gpuhunt.git@79bed16061b9e102ccbb61617144eec12ce11e2f",
+    "gpuhunt==0.1.40",
     "argcomplete>=3.5.0",
     "ignore-python>=0.2.0",
     "apscheduler<4",
@@ -69,10 +68,6 @@ artifacts = [
 [tool.hatch.build.targets.wheel.force-include]
 "skills/dstack/SKILL.md" = "dstack/_internal/cli/services/presets/resources/skills/dstack/SKILL.md"
 "skills/dstack-prototyping/SKILL.md" = "dstack/_internal/cli/services/presets/resources/skills/dstack-prototyping/SKILL.md"
-
-[tool.hatch.metadata]
-# TODO: Remove after replacing the temporary gpuhunt Git dependency with a released version.
-allow-direct-references = true
 
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
