@@ -30,6 +30,10 @@ type Server struct {
 
 	startWaitDuration time.Duration
 	logsWaitDuration  time.Duration
+	// How long a /logs_ws client may take to accept a message before it is dropped. Long enough
+	// for a live client on a congested link: dropping one ends `dstack apply` with a lost
+	// connection, while the run goes on.
+	wsWriteTimeout time.Duration
 
 	executor  executor.Executor
 	cancelRun context.CancelFunc
@@ -61,6 +65,7 @@ func NewServer(ctx context.Context, address string, version string, ex executor.
 
 		startWaitDuration: 5 * time.Minute,
 		logsWaitDuration:  5 * time.Minute,
+		wsWriteTimeout:    30 * time.Second,
 
 		executor: ex,
 

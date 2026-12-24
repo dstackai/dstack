@@ -64,7 +64,9 @@ func parseRequestParams(r *http.Request) (logsWsRequestParams, error) {
 
 func (s *Server) streamJobLogs(ctx context.Context, conn *websocket.Conn, params logsWsRequestParams) {
 	defer func() {
-		_ = conn.WriteMessage(websocket.CloseMessage, nil)
+		// With a deadline of its own: the one set for the last message has long passed if the
+		// stream has been idle since
+		_ = conn.WriteControl(websocket.CloseMessage, nil, time.Now().Add(s.wsWriteTimeout))
 		_ = conn.Close()
 	}()
 	currentPos := 0
@@ -99,6 +101,11 @@ func (s *Server) streamJobLogs(ctx context.Context, conn *websocket.Conn, params
 			}
 		}
 		for currentPos < len(jobLogsWsHistory) {
+			// A client that has stopped reading, such as one whose network went away without
+			// closing the connection, would otherwise block the write until sshd drops its
+			// session. Meanwhile the stream holds the executor lock, which stalls the job's
+			// output, and keeps the shutdown waiting for it.
+			_ = conn.SetWriteDeadline(time.Now().Add(s.wsWriteTimeout))
 			if err := conn.WriteMessage(websocket.BinaryMessage, jobLogsWsHistory[currentPos].Message); err != nil {
 				s.executor.RUnlock()
 				log.Error(ctx, "failed to write message", "err", err)

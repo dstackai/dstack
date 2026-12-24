@@ -23,6 +23,7 @@ type fakeExecutor struct {
 	mu              sync.RWMutex
 	state           string
 	jobSubmissionId string
+	wsLogs          []schemas.LogEvent
 }
 
 func (e *fakeExecutor) SetJob(schemas.SubmitBody)                {}
@@ -34,7 +35,7 @@ func (e *fakeExecutor) Run(context.Context) error                { return nil }
 func (e *fakeExecutor) Finalize(context.Context)                 {}
 
 func (e *fakeExecutor) GetHistory(int64) *schemas.PullResponse  { return &schemas.PullResponse{} }
-func (e *fakeExecutor) GetJobWsLogsHistory() []schemas.LogEvent { return nil }
+func (e *fakeExecutor) GetJobWsLogsHistory() []schemas.LogEvent { return e.wsLogs }
 
 func (e *fakeExecutor) GetRunnerState() string      { return e.state }
 func (e *fakeExecutor) SetRunnerState(state string) { e.state = state }
@@ -162,6 +163,32 @@ func TestLogsWs_ShutdownWaitsForAttachedClients(t *testing.T) {
 
 	close(s.shutdownCh)
 	requireWsStreamsDone(t, done)
+}
+
+// A client that has stopped reading -- its network went away without the connection being
+// closed -- must be dropped rather than block its stream, and with it the executor lock and the
+// shutdown, until sshd gives up on the session. The deadline is on the socket, so only a real
+// connection whose buffers have filled up exercises it, at the cost of the deadline itself.
+func TestLogsWs_DropsClientThatStopsReading(t *testing.T) {
+	s := newTestServer(t, executor.ServeLogs)
+	s.wsWriteTimeout = 50 * time.Millisecond
+	// Far more than the loopback socket buffers take in. The events share one message, so the
+	// test only allocates that much.
+	message := make([]byte, 1<<20)
+	ex := s.executor.(*fakeExecutor)
+	for range 64 {
+		ex.wsLogs = append(ex.wsLogs, schemas.LogEvent{Message: message})
+	}
+	httpSrv := httptest.NewServer(s.srv.Handler)
+	defer httpSrv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(httpSrv.URL, "http") + "/logs_ws"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	// The client never reads.
+
+	requireWsStreamsDone(t, s.wsStreamsDone())
 }
 
 func requireWsStreamsWaiting(t *testing.T, done <-chan interface{}) {
