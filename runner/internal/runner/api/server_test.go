@@ -117,33 +117,34 @@ func TestPullGetHandler_NotFinishedKeepsPullDoneOpen(t *testing.T) {
 	}
 }
 
-// Nothing limits the number of concurrent /logs_ws connections, and each is drained by its
-// own goroutine.
-func TestCloseWsDone_Idempotent(t *testing.T) {
+// Most jobs finish with no client attached. The shutdown must not then sit out the whole
+// logsWaitDuration waiting for a stream that does not exist.
+func TestWsStreamsDone_NoStreams(t *testing.T) {
 	s := newTestServer(t, executor.WaitLogsFinished)
 
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.closeWsDone()
-		}()
-	}
-	wg.Wait()
+	requireWsStreamsDone(t, s.wsStreamsDone())
+}
 
-	select {
-	case <-s.wsDoneCh:
-	default:
-		t.Fatal("wsDoneCh must be closed")
-	}
+// The first stream to end must not release the wait while another client is still being sent
+// the final logs.
+func TestWsStreamsDone_WaitsForEveryStream(t *testing.T) {
+	s := newTestServer(t, executor.WaitLogsFinished)
+	releaseFirst := s.trackWsStream()
+	releaseSecond := s.trackWsStream()
+	done := s.wsStreamsDone()
+
+	releaseFirst()
+	requireWsStreamsWaiting(t, done)
+
+	releaseSecond()
+	requireWsStreamsDone(t, done)
 }
 
 // Two attached clients -- `dstack apply` in one terminal and `dstack attach` in another --
-// each open their own /logs_ws stream. Both drain, both see shutdownCh, and both reach the
-// close. Unlike the /api/pull handler, streamJobLogs runs in a bare goroutine, so an
-// unrecovered panic there takes down the whole runner.
-func TestLogsWs_TwoClientsBothDrain(t *testing.T) {
+// each open their own /logs_ws stream. Both are counted, and both are counted out once they
+// have drained after shutdown. streamJobLogs runs in a bare goroutine, so a panic in it, such
+// as counting a stream out twice, would take down the whole runner.
+func TestLogsWs_ShutdownWaitsForAttachedClients(t *testing.T) {
 	s := newTestServer(t, executor.ServeLogs)
 	httpSrv := httptest.NewServer(s.srv.Handler)
 	defer httpSrv.Close()
@@ -154,18 +155,31 @@ func TestLogsWs_TwoClientsBothDrain(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = conn.Close() }()
 	}
+	done := s.wsStreamsDone()
 
-	// Let both streams reach the drained-and-sleeping branch of their loop.
-	time.Sleep(300 * time.Millisecond)
+	// A stream whose client stays connected does not end before the shutdown.
+	requireWsStreamsWaiting(t, done)
+
 	close(s.shutdownCh)
+	requireWsStreamsDone(t, done)
+}
 
+func requireWsStreamsWaiting(t *testing.T, done <-chan interface{}) {
+	t.Helper()
 	select {
-	case <-s.wsDoneCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("wsDoneCh must be closed once a stream has drained after shutdown")
+	case <-done:
+		t.Fatal("the wait for /logs_ws streams must last while a counted stream is open")
+	default:
 	}
-	// Give the second stream time to reach its own close.
-	time.Sleep(500 * time.Millisecond)
+}
+
+func requireWsStreamsDone(t *testing.T, done <-chan interface{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wait for /logs_ws streams must end once every counted stream has ended")
+	}
 }
 
 // /api/stop must not turn the next pull into the final one. The job is still stopping -- the

@@ -21,8 +21,12 @@ type Server struct {
 	jobBarrierCh chan interface{} // only server listens on this chan
 	pullDoneCh   chan interface{} // Closed then /api/pull gave everything
 	pullDoneOnce sync.Once
-	wsDoneCh     chan interface{} // Closed then /logs_ws gave everything
-	wsDoneOnce   sync.Once
+
+	// /logs_ws streams the shutdown waits for, see trackWsStream
+	wsStreamsMu      sync.Mutex
+	wsStreams        int
+	wsStreamsWaiting bool             // the shutdown has begun waiting, later streams are not counted
+	wsStreamsDoneCh  chan interface{} // closed once waiting and no counted stream is left
 
 	startWaitDuration time.Duration
 	logsWaitDuration  time.Duration
@@ -52,7 +56,8 @@ func NewServer(ctx context.Context, address string, version string, ex executor.
 		shutdownCh:   make(chan interface{}),
 		jobBarrierCh: make(chan interface{}),
 		pullDoneCh:   make(chan interface{}),
-		wsDoneCh:     make(chan interface{}),
+
+		wsStreamsDoneCh: make(chan interface{}),
 
 		startWaitDuration: 5 * time.Minute,
 		logsWaitDuration:  5 * time.Minute,
@@ -109,7 +114,7 @@ func (s *Server) Run(ctx context.Context) error {
 		name string
 	}{
 		{s.pullDoneCh, "/api/pull"},
-		{s.wsDoneCh, "/logs_ws"},
+		{s.wsStreamsDone(), "/logs_ws"},
 	}
 	waitLogsDone := time.After(s.logsWaitDuration)
 loop:
@@ -135,12 +140,43 @@ func (s *Server) closePullDone() {
 	s.pullDoneOnce.Do(func() { close(s.pullDoneCh) })
 }
 
-// closeWsDone reports that a /logs_ws stream has sent the final logs.
+// trackWsStream counts a /logs_ws stream in, so that the shutdown waits for it to send the
+// final logs. The returned function counts the stream out and must be called once it ends.
 //
-// Nothing limits the number of concurrent connections, and each one is served by its own
-// goroutine, so more than one may drain. Closing must be idempotent.
-func (s *Server) closeWsDone() {
-	s.wsDoneOnce.Do(func() { close(s.wsDoneCh) })
+// Any number of clients may be attached at once -- `dstack apply` in one terminal and
+// `dstack attach` in another -- and the shutdown waits for each of them. With none attached,
+// there is nothing to wait for.
+//
+// A stream that starts after the shutdown has begun waiting is served but not counted: the
+// wait is only there for clients that were already attached when the job finished, and once
+// the count has dropped to zero the wait is over and cannot be extended.
+func (s *Server) trackWsStream() (release func()) {
+	s.wsStreamsMu.Lock()
+	defer s.wsStreamsMu.Unlock()
+	if s.wsStreamsWaiting {
+		return func() {}
+	}
+	s.wsStreams++
+	return func() {
+		s.wsStreamsMu.Lock()
+		defer s.wsStreamsMu.Unlock()
+		s.wsStreams--
+		if s.wsStreamsWaiting && s.wsStreams == 0 {
+			close(s.wsStreamsDoneCh)
+		}
+	}
+}
+
+// wsStreamsDone starts the shutdown's wait for /logs_ws streams. It returns a channel that is
+// closed once every counted stream has ended, right away if there is none. Call it only once.
+func (s *Server) wsStreamsDone() <-chan interface{} {
+	s.wsStreamsMu.Lock()
+	defer s.wsStreamsMu.Unlock()
+	s.wsStreamsWaiting = true
+	if s.wsStreams == 0 {
+		close(s.wsStreamsDoneCh)
+	}
+	return s.wsStreamsDoneCh
 }
 
 // stop asks the job to stop. The runner state is deliberately left alone: the executor sets

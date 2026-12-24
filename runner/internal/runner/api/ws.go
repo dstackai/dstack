@@ -22,8 +22,12 @@ var upgrader = websocket.Upgrader{
 }
 
 func (s *Server) logsWsGetHandler(w http.ResponseWriter, r *http.Request) (interface{}, error) {
+	// Counted before the upgrade: once the client sees the handshake complete, a shutdown that
+	// starts waiting after that waits for this stream too
+	release := s.trackWsStream()
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
+		release()
 		return nil, err
 	}
 	requestParams, err := parseRequestParams(r)
@@ -33,10 +37,14 @@ func (s *Server) logsWsGetHandler(w http.ResponseWriter, r *http.Request) (inter
 			websocket.FormatCloseMessage(websocket.CloseUnsupportedData, err.Error()),
 		)
 		_ = conn.Close()
+		release()
 		return nil, nil
 	}
 	// todo memorize clientId?
-	go s.streamJobLogs(r.Context(), conn, requestParams)
+	go func() {
+		defer release()
+		s.streamJobLogs(r.Context(), conn, requestParams)
+	}()
 	return nil, nil
 }
 
@@ -81,7 +89,6 @@ func (s *Server) streamJobLogs(ctx context.Context, conn *websocket.Conn, params
 		case <-s.shutdownCh:
 			if currentPos >= len(jobLogsWsHistory) {
 				s.executor.RUnlock()
-				s.closeWsDone()
 				return
 			}
 		default:
