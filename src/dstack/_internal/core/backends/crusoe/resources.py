@@ -9,6 +9,7 @@ import httpx2
 
 from dstack._internal.core.backends.crusoe.models import CrusoeAccessKeyCreds
 from dstack._internal.core.errors import BackendError, NoCapacityError, ProvisioningError
+from dstack._internal.core.models.common import CoreModel, validate_extra_ignore
 from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 
@@ -18,6 +19,12 @@ API_URL = "https://api.crusoecloud.com"
 API_VERSION = "/v1alpha5"
 SIGNATURE_VERSION = "1.0"
 REQUEST_TIMEOUT = 30
+
+
+class CrusoeImage(CoreModel):
+    name: str
+    tags: List[str]
+    created_at: datetime.datetime
 
 
 class CrusoeClient:
@@ -109,6 +116,11 @@ class CrusoeClient:
             "GET", self._project_path(f"/compute/vms/instances/operations/{operation_id}")
         )
         return resp.json()
+
+    def list_images(self, product_line: str) -> List[CrusoeImage]:
+        """Lists images compatible with the product line, e.g. `h100-80gb-sxm-ib`."""
+        resp = self._request("GET", "/compute/images", params={"product_line": product_line})
+        return [validate_extra_ignore(CrusoeImage, i) for i in resp.json().get("items", [])]
 
     # --- Disk operations ---
 
