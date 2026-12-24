@@ -1,10 +1,17 @@
+from collections import deque
 from unittest.mock import Mock
 
 import gpuhunt
 import pytest
 
 from dstack._internal.core.models.backends.base import BackendType
-from dstack._internal.core.models.instances import Disk, Gpu, InstanceType, Resources
+from dstack._internal.core.models.instances import (
+    Disk,
+    Gpu,
+    InstanceOfferWithAvailability,
+    InstanceType,
+    Resources,
+)
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import Requirements
@@ -12,6 +19,7 @@ from dstack._internal.core.models.volumes import DaytonaVolumeConfiguration
 from dstack._internal.server.services.offers import (
     get_offers_by_requirements,
     get_shared_instance_type,
+    pop_next_offer,
 )
 from dstack._internal.server.testing.common import (
     get_instance_offer_with_availability,
@@ -252,6 +260,50 @@ class TestGetOffersByRequirements:
             instance_mounts=True,
         )
         assert res == []
+
+
+def _get_offers(*prices: float, **kwargs) -> list[tuple[str, InstanceOfferWithAvailability]]:
+    return [
+        (f"offer-{number}", get_instance_offer_with_availability(price=price, **kwargs))
+        for number, price in enumerate(prices)
+    ]
+
+
+def _pop(offers: deque, deferred_offers: list, new_offers_allowed: bool = True):
+    backend_with_offer = pop_next_offer(offers, deferred_offers, new_offers_allowed)
+    if backend_with_offer is None:
+        return None
+    return backend_with_offer[0], backend_with_offer[1].price
+
+
+class TestPopNextOffer:
+    def test_pops_deferred_offer_once_next_offer_is_not_cheaper(self):
+        offers = deque(_get_offers(1, 2, 3, 4))
+        deferred_offers = _get_offers(3)
+
+        assert _pop(offers, deferred_offers) == ("offer-0", 1)
+        assert _pop(offers, deferred_offers) == ("offer-1", 2)
+        # Of two offers of the same price, the deferred one is first
+        assert _pop(offers, deferred_offers) == ("offer-0", 3)
+        assert _pop(offers, deferred_offers) == ("offer-2", 3)
+        assert _pop(offers, deferred_offers) == ("offer-3", 4)
+        assert _pop(offers, deferred_offers) is None
+
+    def test_pops_cheapest_deferred_offer_first(self):
+        deferred_offers = _get_offers(9, 5, 7)
+
+        assert _pop(deque(), deferred_offers) == ("offer-1", 5)
+        assert _pop(deque(), deferred_offers) == ("offer-2", 7)
+        assert _pop(deque(), deferred_offers) == ("offer-0", 9)
+        assert _pop(deque(), deferred_offers) is None
+
+    def test_pops_only_deferred_offers_if_new_offers_not_allowed(self):
+        offers = deque(_get_offers(1, 2))
+        deferred_offers = _get_offers(5)
+
+        assert _pop(offers, deferred_offers, new_offers_allowed=False) == ("offer-0", 5)
+        assert _pop(offers, deferred_offers, new_offers_allowed=False) is None
+        assert len(offers) == 2
 
 
 class TestGetSharedInstanceType:

@@ -1130,7 +1130,7 @@ def _get_job_plan(
         job_spec=job.job_spec,
         offers=job_offers[: (max_offers or _DEFAULT_MAX_OFFERS)],
         total_offers=len(job_offers),
-        max_price=max((offer.price for offer in job_offers), default=None),
+        max_price=max((offer.get_price_range()[1] for offer in job_offers), default=None),
     )
 
 

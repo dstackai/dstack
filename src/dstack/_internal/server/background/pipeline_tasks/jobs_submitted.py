@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import uuid
+from collections import deque
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import timedelta
@@ -10,6 +11,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, contains_eager, joinedload, load_only, selectinload
 
+from dstack._internal.core.backends.base.backend import Backend
 from dstack._internal.core.backends.base.compute import (
     ComputeWithGroupProvisioningSupport,
     ComputeWithPlacementGroupSupport,
@@ -20,7 +22,12 @@ from dstack._internal.core.backends.features import (
     BACKENDS_WITH_GROUP_PROVISIONING_SUPPORT,
     BACKENDS_WITH_PLACEMENT_GROUPS_SUPPORT,
 )
-from dstack._internal.core.errors import BackendError, ServerClientError, SkipOffer
+from dstack._internal.core.errors import (
+    BackendError,
+    NoCapacityAtPriceError,
+    ServerClientError,
+    SkipOffer,
+)
 from dstack._internal.core.models.backends.orphans import OwnerType
 from dstack._internal.core.models.common import NetworkMode, validate_extra_ignore
 from dstack._internal.core.models.compute_groups import (
@@ -123,6 +130,7 @@ from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.offers import (
     get_instance_offer_with_restricted_az,
     get_offers_by_requirements,
+    pop_next_offer,
 )
 from dstack._internal.server.services.orphan_cleanup import issue_provider_ref
 from dstack._internal.server.services.pipelines import PipelineHinterProtocol
@@ -2633,16 +2641,24 @@ async def _provision_new_capacity(
             ),
         )
         extra_authorized_keys = get_extra_authorized_keys(run.run_spec)
-        offers_iter = iter(offers)
+        offers_left = deque(offers)
+        # Offers to try again at a higher price, see `NoCapacityAtPriceError`.
+        deferred_offers: list[tuple[Backend, InstanceOfferWithAvailability]] = []
         offers_tried = 0
-        offers_taken = 0
         skip_reasons: list[str] = []
         offer_errors: list[_OfferAttemptError] = []
-        while offers_tried < settings.MAX_OFFERS_TRIED:
-            backend_with_offer = next(offers_iter, None)
+        while True:
+            backend_with_offer = pop_next_offer(
+                offers_left,
+                deferred_offers,
+                # Deferred offers were already passed to the backend at a lower price,
+                # so they count against the limit too.
+                new_offers_allowed=(
+                    offers_tried + len(deferred_offers) < settings.MAX_OFFERS_TRIED
+                ),
+            )
             if backend_with_offer is None:
                 break
-            offers_taken += 1
             backend, offer = backend_with_offer
             logger.debug(
                 "%s: trying %s in %s/%s for $%0.4f per hour",
@@ -2771,6 +2787,23 @@ async def _provision_new_capacity(
                 )
                 continue
             except BackendError as e:
+                if isinstance(e, NoCapacityAtPriceError) and e.price > offer.price:
+                    # The offer is tried again at `e.price` once no cheaper offer is left.
+                    # Until then it counts against the limit as a deferred offer,
+                    # not in `offers_tried`.
+                    offers_tried -= 1
+                    deferred_offers.append((backend, offer.model_copy(update={"price": e.price})))
+                    logger.debug(
+                        "%s: %s launch in %s/%s has no capacity for $%0.4f per hour,"
+                        " deferred to $%0.4f",
+                        fmt(job_model),
+                        offer.instance.name,
+                        offer.backend.value,
+                        offer.region,
+                        offer.price,
+                        e.price,
+                    )
+                    continue
                 offer_errors.append(_get_offer_attempt_error(offer=offer, error=e))
                 logger.warning(
                     "%s: %s launch in %s/%s failed: %s",
@@ -2800,7 +2833,7 @@ async def _provision_new_capacity(
                     skip_reasons=skip_reasons,
                     errors=offer_errors,
                     # Offers are left only if the attempt limit, not the offer list, ended the loop.
-                    limit_reached=offers_taken < len(offers),
+                    limit_reached=len(offers_left) > 0,
                 ),
             ),
             placement_group_cleanup=_build_placement_group_cleanup(

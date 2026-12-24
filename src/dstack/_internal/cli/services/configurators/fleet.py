@@ -19,6 +19,7 @@ from dstack._internal.cli.utils.common import (
     format_instance_availability,
 )
 from dstack._internal.cli.utils.fleet import get_fleets_table
+from dstack._internal.cli.utils.offers import format_offer_price
 from dstack._internal.cli.utils.rich import MultiItemStatus
 from dstack._internal.cli.utils.ssh import resolve_private_ssh_key
 from dstack._internal.core.errors import (
@@ -510,7 +511,7 @@ def _print_plan_header(plan: FleetPlan):
             offer.instance.name,
             resources.pretty_format(),
             "yes" if resources.spot else "no",
-            f"${offer.price:3f}".rstrip("0").rstrip("."),
+            format_offer_price(offer, decimals=6),
             format_instance_availability(offer.availability),
             style=None if index == 1 else "secondary",
         )
