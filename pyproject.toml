@@ -12,7 +12,6 @@ classifiers = [
 ]
 dependencies = [
     "pyyaml",
-    "requests",
     "httpx2>=2.16.2",
     "certifi",
     "typing-extensions>=4.0.0",
@@ -28,7 +27,7 @@ dependencies = [
     "websocket-client",
     "filelock",
     "psutil",
-    "gpuhunt==0.1.39",
+    "gpuhunt==0.1.40",
     "argcomplete>=3.5.0",
     "ignore-python>=0.2.0",
     "apscheduler<4",
@@ -185,7 +184,6 @@ test = [
     "pytest-env>=1.1.0",
     "pytest-unordered>=0.7.0",
     "pytest-xdist>=3.6.1",
-    "requests-mock>=1.12.1",
     "time-machine>=3.5.1",
     "httpbin>=0.10.2", # indirect to make compatible with Werkzeug 3
     "openai>=2.47.0",
@@ -235,6 +233,8 @@ server = [
     "alembic>=1.16.0",
     "aiosqlite",
     "python-dxf>=12.1.1",
+    # Used directly to handle python-dxf errors.
+    "requests",
     # sentry-sdk 3 removed APIs that the server uses (#4513).
     "sentry-sdk[fastapi]>=2.27.0,<3",
     "alembic-postgresql-enum",
