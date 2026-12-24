@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import uuid
+from collections import deque
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import timedelta
@@ -10,6 +11,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, contains_eager, joinedload, load_only, selectinload
 
+from dstack._internal.core.backends.base.backend import Backend
 from dstack._internal.core.backends.base.compute import (
     ComputeWithGroupProvisioningSupport,
     ComputeWithPlacementGroupSupport,
@@ -20,7 +22,12 @@ from dstack._internal.core.backends.features import (
     BACKENDS_WITH_GROUP_PROVISIONING_SUPPORT,
     BACKENDS_WITH_PLACEMENT_GROUPS_SUPPORT,
 )
-from dstack._internal.core.errors import BackendError, ServerClientError, SkipOffer
+from dstack._internal.core.errors import (
+    BackendError,
+    NoCapacityAtPriceError,
+    ServerClientError,
+    SkipOffer,
+)
 from dstack._internal.core.models.backends.orphans import OwnerType
 from dstack._internal.core.models.common import NetworkMode, validate_extra_ignore
 from dstack._internal.core.models.compute_groups import (
@@ -123,6 +130,7 @@ from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.offers import (
     get_instance_offer_with_restricted_az,
     get_offers_by_requirements,
+    pop_next_offer,
 )
 from dstack._internal.server.services.orphan_cleanup import issue_provider_ref
 from dstack._internal.server.services.pipelines import PipelineHinterProtocol
@@ -140,7 +148,12 @@ from dstack._internal.server.services.runs.plan import (
     get_run_candidate_fleet_models_filters,
     get_run_profile_and_requirements_in_fleet,
     get_targeted_instance_offers,
+    is_instance_offer_available,
     select_run_candidate_fleet_models_with_filters,
+)
+from dstack._internal.server.services.runs.priority import (
+    KeptBlocks,
+    get_blocks_kept_for_runs_before,
 )
 from dstack._internal.server.services.runs.spec import (
     check_run_spec_requires_instance_mounts,
@@ -437,11 +450,16 @@ class _ExistingInstanceAssignment:
     fleet_id: uuid.UUID
     master_job_provisioning_data: Optional[JobProvisioningData]
     volumes: list[list[Volume]]
+    recheck_kept_blocks: bool
+    """Whether blocks of the fleet may have to be kept for runs with a higher priority.
+    If set, apply computes the kept blocks again under the fleet lock."""
 
 
 @dataclass
 class _NewCapacityAssignment:
     fleet_id: uuid.UUID
+    kept_instances_message: Optional[str] = None
+    """Set if the job could take an idle instance that is kept for a run with a higher priority."""
 
 
 _AssignmentResult = Union[
@@ -533,17 +551,20 @@ async def _process_assignment(context: _SubmittedJobContext) -> _AssignmentResul
     if not isinstance(preconditions, _ProcessedPreconditions):
         return preconditions
 
+    candidate_fleet_models = await _load_assignment_candidate_fleets(context=context)
+    kept_blocks = await _load_kept_blocks(context=context, fleet_models=candidate_fleet_models)
     if context.run.run_spec.merged_profile.instances is not None:
         return await _select_targeted_instance_assignment(
             context=context,
             preconditions=preconditions,
+            kept_blocks=kept_blocks,
         )
 
-    candidate_fleet_models = await _load_assignment_candidate_fleets(context=context)
     return await _select_assignment(
         context=context,
         preconditions=preconditions,
         candidate_fleet_models=candidate_fleet_models,
+        kept_blocks=kept_blocks,
     )
 
 
@@ -551,6 +572,7 @@ async def _select_assignment(
     context: _SubmittedJobContext,
     preconditions: _ProcessedPreconditions,
     candidate_fleet_models: list[FleetModel],
+    kept_blocks: KeptBlocks,
 ) -> _AssignmentResult:
     creation_policy = context.run.run_spec.merged_profile.creation_policy
     # Getting backend offers can be slow, so fleet selection must happen outside the DB transaction.
@@ -565,9 +587,21 @@ async def _select_assignment(
         exclude_not_available=True,
         skip_backend_offers=creation_policy == CreationPolicy.REUSE,
         skip_backend_offers_on_pool_capacity=True,
+        kept_blocks=kept_blocks.blocks,
+    )
+    kept_instances_message = _get_kept_instances_message(
+        context=context,
+        preconditions=preconditions,
+        fleet_models=candidate_fleet_models,
+        kept_blocks=kept_blocks,
     )
 
     if fleet_model is None:
+        if kept_instances_message is not None:
+            return _TerminateSubmittedJobResult(
+                reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+                message=kept_instances_message,
+            )
         return _NoFleetAssignment()
 
     if fleet_instances_with_offers:
@@ -575,12 +609,13 @@ async def _select_assignment(
             fleet_id=fleet_model.id,
             master_job_provisioning_data=preconditions.master_job_provisioning_data,
             volumes=preconditions.prepared_job_volumes.volumes,
+            recheck_kept_blocks=fleet_model.id in kept_blocks.fleet_ids,
         )
 
     if creation_policy == CreationPolicy.REUSE:
         return _TerminateSubmittedJobResult(
             reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
-            message="Could not reuse any instance for this job",
+            message=kept_instances_message or "Could not reuse any instance for this job",
         )
 
     if preconditions.prepared_job_volumes.volumes and fleet_model.project_id != context.project.id:
@@ -589,13 +624,18 @@ async def _select_assignment(
             message="Cannot provision instances for jobs with volumes in imported fleets",
         )
 
-    return _NewCapacityAssignment(fleet_id=fleet_model.id)
+    return _NewCapacityAssignment(
+        fleet_id=fleet_model.id,
+        kept_instances_message=kept_instances_message,
+    )
 
 
 async def _select_targeted_instance_assignment(
     context: _SubmittedJobContext,
     preconditions: _ProcessedPreconditions,
+    kept_blocks: KeptBlocks,
 ) -> _AssignmentResult:
+    required_instance_offers = _get_required_targeted_instance_offers(context)
     async with get_session_ctx() as session:
         instance_offers = await get_targeted_instance_offers(
             session=session,
@@ -606,13 +646,32 @@ async def _select_targeted_instance_assignment(
             volumes=preconditions.prepared_job_volumes.volumes,
             exclude_not_available=True,
             fleet_id=context.run_model.fleet_id,
+            kept_blocks=kept_blocks.blocks,
         )
-    if len(instance_offers) < _get_required_targeted_instance_offers(context):
+        if len(instance_offers) < required_instance_offers and kept_blocks.blocks:
+            instance_offers_ignoring_kept_blocks = await get_targeted_instance_offers(
+                session=session,
+                project=context.project,
+                run_spec=context.run.run_spec,
+                job=context.job,
+                master_job_provisioning_data=preconditions.master_job_provisioning_data,
+                volumes=preconditions.prepared_job_volumes.volumes,
+                exclude_not_available=True,
+                fleet_id=context.run_model.fleet_id,
+            )
+            if len(instance_offers_ignoring_kept_blocks) >= required_instance_offers:
+                return _TerminateSubmittedJobResult(
+                    reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+                    message=_format_kept_instances_message(context, kept_blocks),
+                )
+    if len(instance_offers) < required_instance_offers:
         return _NoFleetAssignment()
+    fleet_id = get_or_error(instance_offers[0][0].fleet_id)
     return _ExistingInstanceAssignment(
-        fleet_id=get_or_error(instance_offers[0][0].fleet_id),
+        fleet_id=fleet_id,
         master_job_provisioning_data=preconditions.master_job_provisioning_data,
         volumes=preconditions.prepared_job_volumes.volumes,
+        recheck_kept_blocks=fleet_id in kept_blocks.fleet_ids,
     )
 
 
@@ -659,7 +718,7 @@ async def _apply_assignment_result(
             # masters that later fall back to run_job(). Compute groups still use the
             # old partial path: one placeholder does not reserve the full group.
             async with AsyncExitStack() as exit_stack:
-                fleet_model = await _lock_fleet_for_placeholder(
+                fleet_model = await _lock_fleet_with_instances(
                     exit_stack=exit_stack,
                     session=session,
                     fleet_id=assignment.fleet_id,
@@ -677,7 +736,7 @@ async def _apply_assignment_result(
                         session=session,
                         job_model=job_model,
                         reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
-                        message="Fleet is at capacity",
+                        message=assignment.kept_instances_message or "Fleet is at capacity",
                     )
                     return
                 instance_model = _create_placeholder_instance(
@@ -704,12 +763,29 @@ async def _apply_assignment_result(
             return
 
         async with AsyncExitStack() as exit_stack:
+            kept_blocks: Optional[dict[uuid.UUID, int]] = None
+            if assignment.recheck_kept_blocks:
+                kept_blocks = await _lock_fleet_and_get_kept_blocks(
+                    exit_stack=exit_stack,
+                    session=session,
+                    context=context,
+                    fleet_id=assignment.fleet_id,
+                )
+                if kept_blocks is None:
+                    logger.debug(
+                        "%s: failed to lock fleet for existing instance assignment",
+                        fmt(context.job_model),
+                    )
+                    await _reset_job_lock_for_retry(session=session, item=item)
+                    return
+
             if context.run.run_spec.merged_profile.instances is not None:
                 current_instance_offers = await _lock_targeted_instance_offers_for_assignment(
                     exit_stack=exit_stack,
                     session=session,
                     context=context,
                     assignment=assignment,
+                    kept_blocks=kept_blocks,
                 )
                 if len(current_instance_offers) < _get_required_targeted_instance_offers(context):
                     await _reset_job_lock_for_retry(session=session, item=item)
@@ -747,6 +823,7 @@ async def _apply_assignment_result(
                 context=context,
                 assignment=assignment,
                 fleet_model=fleet_model,
+                kept_blocks=kept_blocks,
             )
             if not current_instance_offers:
                 # If the reusable offers vanished under the fleet lock, retry full
@@ -1028,6 +1105,54 @@ async def _load_assignment_candidate_fleets(
         return fleets_with_instances + fleets_without_instances
 
 
+async def _load_kept_blocks(
+    context: _SubmittedJobContext,
+    fleet_models: list[FleetModel],
+) -> KeptBlocks:
+    async with get_session_ctx() as session:
+        return await get_blocks_kept_for_runs_before(
+            session=session,
+            fleet_models=fleet_models,
+            run_model=context.run_model,
+        )
+
+
+def _get_kept_instances_message(
+    context: _SubmittedJobContext,
+    preconditions: _ProcessedPreconditions,
+    fleet_models: list[FleetModel],
+    kept_blocks: KeptBlocks,
+) -> Optional[str]:
+    """
+    Returns a message if the job could take an idle instance
+    that is kept for a run with a higher priority.
+    """
+    if not kept_blocks.blocks:
+        return None
+    for fleet_model in fleet_models:
+        instance_offers = get_instance_offers_in_fleet(
+            fleet_model=fleet_model,
+            run_spec=context.run.run_spec,
+            job=context.job,
+            master_job_provisioning_data=preconditions.master_job_provisioning_data,
+            volumes=preconditions.prepared_job_volumes.volumes,
+            exclude_not_available=True,
+        )
+        if any(
+            not is_instance_offer_available(instance, offer, kept_blocks.blocks)
+            for instance, offer in instance_offers
+        ):
+            return _format_kept_instances_message(context, kept_blocks)
+    return None
+
+
+def _format_kept_instances_message(context: _SubmittedJobContext, kept_blocks: KeptBlocks) -> str:
+    run_model = get_or_error(kept_blocks.first_run_model)
+    if run_model.project_id != context.project.id:
+        return "Idle instances are kept for a run with a higher priority"
+    return f"Idle instances are kept for run {run_model.run_name} with a higher priority"
+
+
 async def _apply_no_fleet_selection(
     session: AsyncSession,
     job_model: JobModel,
@@ -1070,6 +1195,7 @@ async def _lock_targeted_instance_offers_for_assignment(
     session: AsyncSession,
     context: _SubmittedJobContext,
     assignment: _ExistingInstanceAssignment,
+    kept_blocks: Optional[dict[uuid.UUID, int]],
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     instance_offers = await get_targeted_instance_offers(
         session=session,
@@ -1081,6 +1207,7 @@ async def _lock_targeted_instance_offers_for_assignment(
         exclude_not_available=True,
         fleet_id=assignment.fleet_id,
         lock_instances=True,
+        kept_blocks=kept_blocks,
     )
     instance_ids = sorted(instance.id for instance, _ in instance_offers)
     if not instance_ids or not is_db_sqlite():
@@ -1101,6 +1228,7 @@ async def _lock_targeted_instance_offers_for_assignment(
         fleet_id=assignment.fleet_id,
         instance_ids=instance_ids,
         lock_instances=True,
+        kept_blocks=kept_blocks,
     )
 
 
@@ -1155,12 +1283,36 @@ async def _lock_assignment_fleet_for_existing_instance_assignment(
     return fleets_with_locked_instances[0]
 
 
-async def _lock_fleet_for_placeholder(
+async def _lock_fleet_and_get_kept_blocks(
+    exit_stack: AsyncExitStack,
+    session: AsyncSession,
+    context: _SubmittedJobContext,
+    fleet_id: uuid.UUID,
+) -> Optional[dict[uuid.UUID, int]]:
+    """
+    Returns `None` if the fleet cannot be locked.
+    """
+    fleet_model = await _lock_fleet_with_instances(
+        exit_stack=exit_stack,
+        session=session,
+        fleet_id=fleet_id,
+    )
+    if fleet_model is None:
+        return None
+    kept_blocks = await get_blocks_kept_for_runs_before(
+        session=session,
+        fleet_models=[fleet_model],
+        run_model=context.run_model,
+    )
+    return kept_blocks.blocks
+
+
+async def _lock_fleet_with_instances(
     exit_stack: AsyncExitStack,
     session: AsyncSession,
     fleet_id: uuid.UUID,
 ) -> Optional[FleetModel]:
-    """Lock a fleet and load its non-deleted instances for placeholder creation.
+    """Lock a fleet and load its non-deleted instances.
 
     Returns the fleet model with instances loaded, or None if the fleet
     cannot be locked (e.g. it is gone, deleted, or already locked by another pipeline).
@@ -1234,6 +1386,7 @@ def _get_current_reusable_instance_offers(
     context: _SubmittedJobContext,
     assignment: _ExistingInstanceAssignment,
     fleet_model: FleetModel,
+    kept_blocks: Optional[dict[uuid.UUID, int]],
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     return get_instance_offers_in_fleet(
         fleet_model=fleet_model,
@@ -1242,6 +1395,7 @@ def _get_current_reusable_instance_offers(
         master_job_provisioning_data=assignment.master_job_provisioning_data,
         volumes=assignment.volumes,
         exclude_not_available=True,
+        kept_blocks=kept_blocks,
     )
 
 
@@ -2487,16 +2641,24 @@ async def _provision_new_capacity(
             ),
         )
         extra_authorized_keys = get_extra_authorized_keys(run.run_spec)
-        offers_iter = iter(offers)
+        offers_left = deque(offers)
+        # Offers to try again at a higher price, see `NoCapacityAtPriceError`.
+        deferred_offers: list[tuple[Backend, InstanceOfferWithAvailability]] = []
         offers_tried = 0
-        offers_taken = 0
         skip_reasons: list[str] = []
         offer_errors: list[_OfferAttemptError] = []
-        while offers_tried < settings.MAX_OFFERS_TRIED:
-            backend_with_offer = next(offers_iter, None)
+        while True:
+            backend_with_offer = pop_next_offer(
+                offers_left,
+                deferred_offers,
+                # Deferred offers were already passed to the backend at a lower price,
+                # so they count against the limit too.
+                new_offers_allowed=(
+                    offers_tried + len(deferred_offers) < settings.MAX_OFFERS_TRIED
+                ),
+            )
             if backend_with_offer is None:
                 break
-            offers_taken += 1
             backend, offer = backend_with_offer
             logger.debug(
                 "%s: trying %s in %s/%s for $%0.4f per hour",
@@ -2625,6 +2787,23 @@ async def _provision_new_capacity(
                 )
                 continue
             except BackendError as e:
+                if isinstance(e, NoCapacityAtPriceError) and e.price > offer.price:
+                    # The offer is tried again at `e.price` once no cheaper offer is left.
+                    # Until then it counts against the limit as a deferred offer,
+                    # not in `offers_tried`.
+                    offers_tried -= 1
+                    deferred_offers.append((backend, offer.model_copy(update={"price": e.price})))
+                    logger.debug(
+                        "%s: %s launch in %s/%s has no capacity for $%0.4f per hour,"
+                        " deferred to $%0.4f",
+                        fmt(job_model),
+                        offer.instance.name,
+                        offer.backend.value,
+                        offer.region,
+                        offer.price,
+                        e.price,
+                    )
+                    continue
                 offer_errors.append(_get_offer_attempt_error(offer=offer, error=e))
                 logger.warning(
                     "%s: %s launch in %s/%s failed: %s",
@@ -2654,7 +2833,7 @@ async def _provision_new_capacity(
                     skip_reasons=skip_reasons,
                     errors=offer_errors,
                     # Offers are left only if the attempt limit, not the offer list, ended the loop.
-                    limit_reached=offers_taken < len(offers),
+                    limit_reached=len(offers_left) > 0,
                 ),
             ),
             placement_group_cleanup=_build_placement_group_cleanup(

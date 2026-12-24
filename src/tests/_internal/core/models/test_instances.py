@@ -1,6 +1,9 @@
 from gpuhunt import AcceleratorVendor
 
 from dstack._internal.core.models.instances import Gpu
+from dstack._internal.server.testing.common import (
+    get_instance_offer_with_zone_prices,
+)
 
 
 class TestGpu:
@@ -34,3 +37,14 @@ class TestGpu:
         )
         assert gpu.vendor == AcceleratorVendor.AMD
         assert gpu.name == "MI300X"
+
+
+class TestInstanceOfferWithAvailabilityGetPriceRange:
+    def test_returns_lowest_and_highest_zone_price(self):
+        offer = get_instance_offer_with_zone_prices({"a": 2.0, "b": 1.0, "c": 3.0})
+        assert offer.get_price_range() == (1.0, 3.0)
+
+    def test_returns_prices_of_the_zones_left_in_the_offer(self):
+        offer = get_instance_offer_with_zone_prices({"a": 2.0, "b": 1.0, "c": 3.0})
+        offer.availability_zones = ["a", "c"]
+        assert offer.get_price_range() == (2.0, 3.0)

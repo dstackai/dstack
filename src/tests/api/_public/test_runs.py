@@ -7,8 +7,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT
 from dstack._internal.core.errors import ConfigurationError
-from dstack._internal.core.models.configurations import TaskConfiguration
+from dstack._internal.core.models.configurations import PortMapping, TaskConfiguration
 from dstack._internal.core.models.logs import JobSubmissionLogs, LogEvent, LogEventSource
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import (
@@ -23,7 +24,7 @@ from dstack._internal.core.models.runs import (
 from dstack._internal.core.models.runs import Run as RunModel
 from dstack._internal.server.schemas.logs import PollLogsRequest
 from dstack.api import Client
-from dstack.api._public.runs import Run, RunCollection
+from dstack.api._public.runs import Run, RunCollection, _reserve_ports
 from tests._internal.utils.test_ssh import PRIVATE_KEY, PUBLIC_KEY
 
 
@@ -211,3 +212,15 @@ class TestRunCollectionGetRunPlan:
 
         with pytest.raises(ConfigurationError, match="Unsupported or invalid SSH key"):
             self._get_run_plan(key_path)
+
+
+class TestReservePorts:
+    def test_reserves_port_not_in_configuration(self):
+        job_spec = _get_job(replica_num=0, status=JobStatus.RUNNING).job_spec
+        assert not job_spec.app_specs
+
+        ports_lock = _reserve_ports(job_spec, [PortMapping.parse("*:9090")])
+        try:
+            assert set(ports_lock.dict()) == {DSTACK_RUNNER_HTTP_PORT, 9090}
+        finally:
+            ports_lock.release()

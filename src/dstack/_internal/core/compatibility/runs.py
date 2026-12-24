@@ -142,10 +142,21 @@ def get_job_submission_excludes(job_submissions: list[JobSubmission]) -> Include
         "instance_type": {"resources": {"description": True}}
     }
     submission_excludes["provider_ref"] = True
+    job_runtime_data_excludes: IncludeExcludeStrDictType = {}
     if all(
         s.job_runtime_data is None
         or (s.job_runtime_data.blocks is None and s.job_runtime_data.total_blocks is None)
         for s in job_submissions
     ):
-        submission_excludes["job_runtime_data"] = {"blocks": True, "total_blocks": True}
+        job_runtime_data_excludes["blocks"] = True
+        job_runtime_data_excludes["total_blocks"] = True
+    if all(
+        s.job_runtime_data is None
+        or s.job_runtime_data.offer is None
+        or s.job_runtime_data.offer.availability_zone_prices is None
+        for s in job_submissions
+    ):
+        job_runtime_data_excludes["offer"] = {"availability_zone_prices": True}
+    if job_runtime_data_excludes:
+        submission_excludes["job_runtime_data"] = job_runtime_data_excludes
     return submission_excludes

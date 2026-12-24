@@ -399,6 +399,15 @@ def get_subnets_ids_for_vpc(
 
 
 def get_availability_zones(ec2_client: botocore.client.BaseClient, region: str) -> List[str]:
+    return list(get_availability_zones_by_id(ec2_client=ec2_client, region=region).values())
+
+
+def get_availability_zones_by_id(
+    ec2_client: botocore.client.BaseClient, region: str
+) -> Dict[str, str]:
+    """
+    Returns zone names by zone ID. The name of a zone differs between accounts, the ID does not.
+    """
     response = ec2_client.describe_availability_zones(
         Filters=[
             {
@@ -407,8 +416,7 @@ def get_availability_zones(ec2_client: botocore.client.BaseClient, region: str) 
             }
         ]
     )
-    zone_names = [z["ZoneName"] for z in response["AvailabilityZones"]]
-    return zone_names
+    return {z["ZoneId"]: z["ZoneName"] for z in response["AvailabilityZones"]}
 
 
 def get_availability_zone_by_subnet_id(

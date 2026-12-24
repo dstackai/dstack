@@ -21,7 +21,7 @@ from dstack._internal.server.models import (
     RunModel,
     ServiceRouterWorkerSyncModel,
 )
-from dstack._internal.server.services.runs import router_worker_sync
+from dstack._internal.server.services.services.router_worker_sync import dynamo, smg
 from dstack._internal.server.testing.common import (
     create_instance,
     create_job,
@@ -57,6 +57,30 @@ def _router_service_run_spec(repo_id: str, run_name: str = "test-run"):
         }
     )
     return get_run_spec(repo_id=repo_id, run_name=run_name, configuration=conf)
+
+
+def _dynamo_service_run_spec(repo_id: str, *, worker_marked: bool = True):
+    worker_group: dict = {"name": "worker", "count": 2, "commands": ["worker"]}
+    if worker_marked:
+        worker_group["worker"] = True
+    conf = parse_run_configuration(
+        {
+            "type": "service",
+            "port": 8000,
+            "gateway": False,
+            "replicas": [
+                {
+                    "name": "router",
+                    "count": 1,
+                    "commands": ["python -m dynamo.frontend"],
+                    "router": {"type": "dynamo"},
+                },
+                {"name": "etcd", "count": 1, "commands": ["etcd"]},
+                worker_group,
+            ],
+        }
+    )
+    return get_run_spec(repo_id=repo_id, run_name="test-run", configuration=conf)
 
 
 async def _add_service_router_worker_sync_row(
@@ -392,22 +416,29 @@ class TestServiceRouterWorkerSyncWorker:
 
     # This can happen when a run previously had a router replica group (so a sync row was created),
     # but later its configuration/run_spec is updated (e.g. re-apply) to remove the router group.
+    @pytest.mark.parametrize("dynamo", [False, True], ids=["task", "dynamo-without-workers"])
     async def test_marks_sync_row_deleted_when_no_router_replica_group(
         self,
         test_db,
         session: AsyncSession,
         worker: ServiceRouterWorkerSyncWorker,
+        dynamo: bool,
     ):
         project = await create_project(session=session)
         user = await create_user(session=session)
         repo = await create_repo(session=session, project_id=project.id)
+        if dynamo:
+            # Dynamo runs are synced only if some group sets `worker`
+            run_spec = _dynamo_service_run_spec(repo.name, worker_marked=False)
+        else:
+            run_spec = get_run_spec(repo_id=repo.name, run_name="task-run")
         run = await create_run(
             session=session,
             project=project,
             repo=repo,
             user=user,
             status=RunStatus.RUNNING,
-            run_spec=get_run_spec(repo_id=repo.name, run_name="task-run"),
+            run_spec=run_spec,
         )
         sync_row = await _add_service_router_worker_sync_row(session, run.id)
         sync_row.lock_token = uuid.uuid4()
@@ -445,9 +476,9 @@ class TestServiceRouterWorkerSyncWorker:
         await session.commit()
         item = _sync_row_to_pipeline_item(sync_row)
 
-        with patch(
-            "dstack._internal.server.background.pipeline_tasks.service_router_worker_sync"
-            ".sync_router_workers_for_run_model",
+        with patch.object(
+            smg,
+            "sync_workers",
             new_callable=AsyncMock,
         ) as sync_mock:
             await worker.process(item)
@@ -532,9 +563,9 @@ class TestServiceRouterWorkerSyncWorker:
         await session.commit()
         item = _sync_row_to_pipeline_item(sync_row)
 
-        with patch(
-            "dstack._internal.server.background.pipeline_tasks.service_router_worker_sync"
-            ".sync_router_workers_for_run_model",
+        with patch.object(
+            smg,
+            "sync_workers",
             new_callable=AsyncMock,
         ) as sync_mock:
             await worker.process(item)
@@ -551,7 +582,7 @@ class TestServiceRouterWorkerSyncWorker:
         worker: ServiceRouterWorkerSyncWorker,
         caplog: pytest.LogCaptureFixture,
     ):
-        caplog.set_level(level=logging.WARNING, logger=router_worker_sync.__name__)
+        caplog.set_level(level=logging.WARNING, logger=smg.__name__)
         project = await create_project(session=session)
         user = await create_user(session=session)
         repo = await create_repo(session=session, project_id=project.id)
@@ -652,9 +683,9 @@ class TestServiceRouterWorkerSyncWorker:
         await session.commit()
         item = _sync_row_to_pipeline_item(sync_row)
 
-        with patch(
-            "dstack._internal.server.background.pipeline_tasks.service_router_worker_sync"
-            ".sync_router_workers_for_run_model",
+        with patch.object(
+            smg,
+            "sync_workers",
             new_callable=AsyncMock,
             return_value={routable_job.id, already_opened_job.id},
         ):
@@ -677,6 +708,70 @@ class TestServiceRouterWorkerSyncWorker:
         ]
         await session.refresh(sync_row)
         assert sync_row.lock_token is None
+
+    async def test_process_opens_dynamo_routable_gates_with_event_messages(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: ServiceRouterWorkerSyncWorker,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            status=RunStatus.RUNNING,
+            run_spec=_dynamo_service_run_spec(repo.name),
+        )
+        instance = await create_instance(session=session, project=project)
+        worker_jobs: list[JobModel] = []
+        for replica_num in range(1, 3):
+            worker_jobs.append(
+                await create_job(
+                    session=session,
+                    run=run,
+                    instance=instance,
+                    status=JobStatus.RUNNING,
+                    replica_num=replica_num,
+                    replica_group_name="worker",
+                    job_provisioning_data=make_job_provisioning_data(),
+                )
+            )
+        gates = [await create_readiness_gate(session=session, job=job) for job in worker_jobs]
+        sync_row = await _add_service_router_worker_sync_row(session, run.id)
+        sync_row.lock_token = uuid.uuid4()
+        sync_row.lock_expires_at = get_current_datetime() + timedelta(seconds=30)
+        sync_row.lock_owner = ServiceRouterWorkerSyncPipeline.__name__
+        await session.commit()
+        item = _sync_row_to_pipeline_item(sync_row)
+
+        with (
+            patch.object(
+                dynamo,
+                "get_routable_workers",
+                new_callable=AsyncMock,
+                return_value={worker_jobs[0].id: "Worker ready", worker_jobs[1].id: "Mismatch"},
+            ) as dynamo_mock,
+            patch.object(
+                smg,
+                "sync_workers",
+                new_callable=AsyncMock,
+            ) as smg_mock,
+        ):
+            await worker.process(item)
+
+        dynamo_mock.assert_awaited_once()
+        smg_mock.assert_not_awaited()
+        for gate in gates:
+            await session.refresh(gate)
+        assert all(gate.opened for gate in gates)
+        events = await list_events(session)
+        assert sorted((e.message, [t.entity_id for t in e.targets]) for e in events) == sorted(
+            [("Worker ready", [worker_jobs[0].id]), ("Mismatch", [worker_jobs[1].id])]
+        )
 
     async def test_process_does_not_open_gates_when_lock_token_changes_after_sync(
         self,
@@ -720,9 +815,9 @@ class TestServiceRouterWorkerSyncWorker:
             await session.commit()
             return {worker_job.id}
 
-        with patch(
-            "dstack._internal.server.background.pipeline_tasks.service_router_worker_sync"
-            ".sync_router_workers_for_run_model",
+        with patch.object(
+            smg,
+            "sync_workers",
             new_callable=AsyncMock,
             side_effect=sync,
         ):
@@ -761,9 +856,9 @@ class TestServiceRouterWorkerSyncWorker:
         await session.commit()
         item = _sync_row_to_pipeline_item(sync_row)
 
-        with patch(
-            "dstack._internal.server.background.pipeline_tasks.service_router_worker_sync"
-            ".sync_router_workers_for_run_model",
+        with patch.object(
+            smg,
+            "sync_workers",
             new_callable=AsyncMock,
             side_effect=RuntimeError("boom"),
         ):

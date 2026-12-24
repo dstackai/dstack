@@ -1073,9 +1073,11 @@ class ReplicaGroup(CoreModel):
         Optional[Literal[True]],
         Field(
             description=(
-                "Whether replicas in this group are workers that `dstack` registers with the"
-                " router. Only supported with the `smg` router. If no group sets `worker`,"
-                " all groups except the router group are workers"
+                "Whether replicas in this group are workers. A worker replica is ready only once"
+                " every router replica routes requests to it. With the `smg` router, `dstack`"
+                " registers workers with the router, and if no group sets `worker`, all groups"
+                " except the router group are workers. With the `dynamo` router, only the groups"
+                " that set `worker` are workers"
             ),
         ),
     ] = None
@@ -1575,11 +1577,6 @@ class ServiceConfigurationParams(CoreModel):
                 f"Replica group '{router_group.name}' specifies `router`, so it cannot set"
                 " `worker`."
             )
-        assert router_group.router is not None
-        if router_group.router.type != RouterType.SMG:
-            raise ValueError(
-                f"`worker` is not supported with the `{router_group.router.type.value}` router."
-            )
         return self
 
 
@@ -1610,13 +1607,19 @@ class ServiceConfiguration(
     def worker_replica_groups(self) -> List[ReplicaGroup]:
         """
         The groups whose replicas the router routes requests to: the groups that set `worker`,
-        or, if none does, all groups except the router group. Empty if there is no router group.
+        or, if none does and the router is not Dynamo, all groups except the router group.
+        Empty if there is no router group.
         """
         groups = self.replica_groups
-        if not any(g.router is not None for g in groups):
+        router_group = next((g for g in groups if g.router is not None), None)
+        if router_group is None or router_group.router is None:
             return []
         if any(g.worker for g in groups):
             return [g for g in groups if g.worker]
+        if router_group.router.type == RouterType.DYNAMO:
+            # Dynamo services also run etcd, which is not a worker, and were configured without
+            # `worker` before Dynamo workers could be gated. So Dynamo workers are opt-in.
+            return []
         return [g for g in groups if g.router is None]
 
 

@@ -19,7 +19,11 @@ from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import JobSpec, JobStatus, JobSubmission, Requirements
 from dstack._internal.server.schemas.runs import GetRunPlanRequest
-from dstack._internal.server.testing.common import get_job_runtime_data, get_run_spec
+from dstack._internal.server.testing.common import (
+    get_instance_offer_with_availability,
+    get_job_runtime_data,
+    get_run_spec,
+)
 
 
 class TestGetGetPlanExcludes:
@@ -137,3 +141,19 @@ class TestGetJobSubmissionExcludes:
         else:
             assert runtime_data["blocks"] == 2
             assert runtime_data["total_blocks"] == 4
+
+    def test_omits_unset_offer_zone_prices(self):
+        offer = get_instance_offer_with_availability()
+        submission = JobSubmission(
+            id=uuid.uuid4(),
+            submission_num=0,
+            submitted_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            last_processed_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            status=JobStatus.RUNNING,
+            job_runtime_data=get_job_runtime_data(offer=offer),
+        )
+
+        body = submission.model_dump(exclude=get_job_submission_excludes([submission]))
+
+        assert "availability_zone_prices" not in body["job_runtime_data"]["offer"]
+        assert body["job_runtime_data"]["offer"]["price"] == offer.price

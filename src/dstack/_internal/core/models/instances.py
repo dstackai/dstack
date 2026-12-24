@@ -214,9 +214,25 @@ class InstanceOffer(CoreModel):
 class InstanceOfferWithAvailability(InstanceOffer):
     availability: InstanceAvailability
     availability_zones: Optional[List[str]] = None
+    availability_zone_prices: Optional[Dict[str, float]] = None
+    """The price in each availability zone, if the price depends on the zone, e.g. AWS spot.
+    `price` is one of these prices, so code that changes `price` must change them the same way.
+    The server uses it only to show the price range, see `get_price_range()`.
+    """
     instance_runtime: InstanceRuntime = InstanceRuntime.SHIM
     blocks: int = 1
     total_blocks: int = 1
+
+    def get_price_range(self) -> tuple[float, float]:
+        """
+        Returns the lowest and the highest price the instance can cost: the prices of
+        `availability_zones` if the price depends on the zone, `price` otherwise.
+        """
+        zone_prices = self.availability_zone_prices or {}
+        prices = [zone_prices[z] for z in self.availability_zones or [] if z in zone_prices]
+        if len(prices) == 0:
+            return self.price, self.price
+        return min(prices), max(prices)
 
 
 class InstanceStatus(str, Enum):
