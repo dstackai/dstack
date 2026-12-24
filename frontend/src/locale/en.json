@@ -621,7 +621,6 @@
         "model": "Model",
         "api_key": "API key",
         "api_key_description": "Your token. Each project member can use their own.",
-        "code": "Code",
         "chat": "Chat",
         "active_only": "Active models",
         "empty_message_title": "No models",
