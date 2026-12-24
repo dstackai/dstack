@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 
 import pytest
@@ -290,7 +291,13 @@ class TestCreateOrUpdateSecret:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_updates_secret(self, test_db, session: AsyncSession, client: AsyncClient):
+    async def test_updates_secret(
+        self,
+        test_db,
+        session: AsyncSession,
+        client: AsyncClient,
+        caplog: pytest.LogCaptureFixture,
+    ):
         user = await create_user(session=session, global_role=GlobalRole.USER)
         project = await create_project(session=session, owner=user)
         await add_project_member(
@@ -300,7 +307,10 @@ class TestCreateOrUpdateSecret:
             secret = await create_secret(
                 session=session, project=project, name="secret1", value="old_value"
             )
-        with time_machine.travel(datetime(2023, 1, 3, 3, 4, tzinfo=timezone.utc), tick=False):
+        with (
+            time_machine.travel(datetime(2023, 1, 3, 3, 4, tzinfo=timezone.utc), tick=False),
+            caplog.at_level(logging.INFO, logger="dstack._internal.server.services.events"),
+        ):
             response = await client.post(
                 f"/api/project/{project.name}/secrets/create_or_update",
                 headers=get_auth_headers(user.token),
@@ -314,6 +324,8 @@ class TestCreateOrUpdateSecret:
         events = await list_events(session)
         assert len(events) == 1
         assert events[0].message == "Secret updated"
+        assert "Secret created" not in caplog.text
+        assert "Secret updated" in caplog.text
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)

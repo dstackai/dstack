@@ -203,14 +203,14 @@ async def create_secret(
     try:
         async with session.begin_nested():
             session.add(secret_model)
-            events.emit(
-                session,
-                "Secret created",
-                actor=events.UserActor.from_user(user),
-                targets=[events.Target.from_model(secret_model)],
-            )
     except sqlalchemy.exc.IntegrityError:
         raise ResourceExistsError()
+    events.emit(
+        session,
+        "Secret created",
+        actor=events.UserActor.from_user(user),
+        targets=[events.Target.from_model(secret_model)],
+    )
     await session.commit()
     return secret_model
 
