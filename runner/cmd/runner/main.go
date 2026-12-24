@@ -131,7 +131,7 @@ func start(
 	logLevel int, tempDir string,
 	httpAddress string, httpPort int,
 	sshPort int, sshAuthorizedKeys []string, sshLogLevel string,
-) error {
+) (err error) {
 	if err := os.MkdirAll(tempDir, 0o755); err != nil {
 		return fmt.Errorf("create temp directory: %w", err)
 	}
@@ -140,13 +140,27 @@ func start(
 	if err != nil {
 		return fmt.Errorf("create default log file: %w", err)
 	}
+	originalLogOutput := log.DefaultEntry.Logger.Out
 	defer func() {
+		// Restored first, so that nothing logged later, such as the error that mainInner logs
+		// again, is written to the closed file
+		log.DefaultEntry.Logger.SetOutput(originalLogOutput)
 		if err := defaultLogFile.Close(); err != nil {
 			log.Error(ctx, "Failed to close default log file", "err", err)
 		}
 	}()
 	log.DefaultEntry.Logger.SetOutput(io.MultiWriter(os.Stdout, defaultLogFile))
 	log.DefaultEntry.Logger.SetLevel(logrus.Level(logLevel))
+	defer func() {
+		// Called before defaultLogFile is closed, so that the outcome is the last line in the
+		// file as well. mainInner logs the error again, which also covers errors returned before
+		// the log file is set up
+		if err != nil {
+			log.Error(ctx, err.Error())
+			return
+		}
+		log.Info(ctx, "Exiting")
+	}()
 
 	currentUser, err := linuxuser.FromCurrentProcess()
 	if err != nil {
