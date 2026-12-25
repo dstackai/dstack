@@ -144,6 +144,13 @@ except ImportError:
     pass
 
 try:
+    from dstack._internal.core.backends.runcrate.configurator import RuncrateConfigurator
+
+    _CONFIGURATOR_CLASSES.append(RuncrateConfigurator)
+except ImportError:
+    pass
+
+try:
     from dstack._internal.core.backends.runpod.configurator import RunpodConfigurator
 
     _CONFIGURATOR_CLASSES.append(RunpodConfigurator)

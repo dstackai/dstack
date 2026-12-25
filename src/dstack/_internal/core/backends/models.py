@@ -76,6 +76,10 @@ from dstack._internal.core.backends.oci.models import (
     OCIBackendConfig,
     OCIBackendConfigWithCreds,
 )
+from dstack._internal.core.backends.runcrate.models import (
+    RuncrateBackendConfig,
+    RuncrateBackendConfigWithCreds,
+)
 from dstack._internal.core.backends.runpod.models import (
     RunpodBackendConfig,
     RunpodBackendConfigWithCreds,
@@ -125,6 +129,7 @@ AnyBackendConfigWithoutCreds = Union[
     MassedComputeBackendConfig,
     NebiusBackendConfig,
     OCIBackendConfig,
+    RuncrateBackendConfig,
     RunpodBackendConfig,
     SeewebBackendConfig,
     TensorDockBackendConfig,
@@ -157,6 +162,7 @@ AnyBackendConfigWithCreds = Union[
     MassedComputeBackendConfigWithCreds,
     OCIBackendConfigWithCreds,
     NebiusBackendConfigWithCreds,
+    RuncrateBackendConfigWithCreds,
     RunpodBackendConfigWithCreds,
     SeewebBackendConfigWithCreds,
     TensorDockBackendConfigWithCreds,
@@ -204,6 +210,7 @@ AnyBackendFileConfigWithCreds = Union[
     MassedComputeBackendConfigWithCreds,
     OCIBackendConfigWithCreds,
     NebiusBackendFileConfigWithCreds,
+    RuncrateBackendConfigWithCreds,
     RunpodBackendConfigWithCreds,
     SeewebBackendConfigWithCreds,
     TensorDockBackendConfigWithCreds,

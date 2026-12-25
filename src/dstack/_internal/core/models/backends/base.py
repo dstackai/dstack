@@ -23,6 +23,7 @@ class BackendType(str, enum.Enum):
         MASSEDCOMPUTE (BackendType): MassedCompute
         NEBIUS (BackendType): Nebius AI Cloud
         OCI (BackendType): Oracle Cloud Infrastructure
+        RUNCRATE (BackendType): Runcrate
         RUNPOD (BackendType): Runpod Cloud
         SEEWEB (BackendType): Seeweb Cloud Server GPU
         TENSORDOCK (BackendType): TensorDock Marketplace
@@ -53,6 +54,7 @@ class BackendType(str, enum.Enum):
     REMOTE = "remote"
     NEBIUS = "nebius"
     OCI = "oci"
+    RUNCRATE = "runcrate"
     RUNPOD = "runpod"
     SEEWEB = "seeweb"
     TENSORDOCK = "tensordock"
