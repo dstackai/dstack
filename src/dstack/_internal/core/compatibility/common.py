@@ -10,6 +10,8 @@ def get_profile_excludes(profile: Optional[ProfileParams]) -> IncludeExcludeStrD
     excludes: IncludeExcludeStrDictType = {}
     if profile is None:
         return excludes
+    if profile.volume_detach_duration is None:
+        excludes["volume_detach_duration"] = True
     backend_options_excludes = get_backend_options_excludes(profile.backend_options or [])
     if backend_options_excludes:
         excludes["backend_options"] = backend_options_excludes

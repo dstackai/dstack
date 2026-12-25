@@ -93,6 +93,7 @@ declare type TBaseConfiguration = {
     retry?: ProfileRetryRequest | string;
     max_duration?: number | string | boolean;
     stop_duration?: number | string | boolean;
+    volume_detach_duration?: number | string | boolean;
     max_price?: number;
     creation_policy?: 'reuse' | 'reuse-or-create';
     idle_duration?: number | string;

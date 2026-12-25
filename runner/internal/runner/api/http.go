@@ -9,7 +9,9 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/dstackai/dstack/runner/internal/common/api"
 	"github.com/dstackai/dstack/runner/internal/common/log"
@@ -205,8 +207,30 @@ func (s *Server) pullGetHandler(w http.ResponseWriter, r *http.Request) (interfa
 }
 
 func (s *Server) stopPostHandler(w http.ResponseWriter, r *http.Request) (interface{}, error) {
-	s.stop()
+	stopDuration, err := parseStopDuration(r.URL.Query())
+	if err != nil {
+		return nil, &api.Error{Status: http.StatusBadRequest, Err: err}
+	}
+	s.stop(stopDuration)
 	return nil, nil
+}
+
+// parseStopDuration reads the `stop_duration` query parameter: whole seconds, or `off` for no
+// limit. Servers that predate it don't send it, and their jobs get the default.
+func parseStopDuration(query url.Values) (time.Duration, error) {
+	if !query.Has("stop_duration") {
+		return executor.DefaultStopDuration, nil
+	}
+	value := query.Get("stop_duration")
+	if value == "off" {
+		return executor.UnlimitedStopDuration, nil
+	}
+	// 32 bits keep any value well within time.Duration's range
+	seconds, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("invalid stop_duration %q: %w", value, err)
+	}
+	return time.Duration(seconds) * time.Second, nil
 }
 
 // jobSubmissionScoped refuses a request meant for another job submission than the runner's own,

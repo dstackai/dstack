@@ -177,6 +177,24 @@ class TestJobSpecUpdatableInPlace:
 
         assert not job_spec_updatable_in_place(old_job_spec, new_job_spec)
 
+    def test_volume_detach_duration_ignored(self):
+        # A job submitted by an older server that derived it from `stop_duration`
+        old_job_spec = self._job_spec()
+        old_job_spec.volume_detach_duration = 120
+        new_job_spec = self._job_spec()
+        new_job_spec.volume_detach_duration = 300
+
+        assert job_spec_updatable_in_place(old_job_spec, new_job_spec)
+
+    def test_volume_detach_duration_ignored_with_another_change(self):
+        old_job_spec = self._job_spec()
+        old_job_spec.volume_detach_duration = 120
+        new_job_spec = self._job_spec()
+        new_job_spec.volume_detach_duration = 300
+        new_job_spec.commands = ["sleep 10"]
+
+        assert not job_spec_updatable_in_place(old_job_spec, new_job_spec)
+
     def test_does_not_mutate_the_new_spec(self):
         old_job_spec = self._job_spec(cpu={"arch": gpuhunt.CPUArchitecture.X86, "count": 2})
         new_job_spec = self._job_spec(cpu={"arch": None, "count": 2})

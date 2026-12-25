@@ -233,7 +233,7 @@ and its contents will persist across runs.
 !!! info "Force detach"
     In some clouds such as AWS a volume may stuck in the detaching state.
     To fix this, you can abort the run, and `dstack` will force detach the volume.
-    `dstack` will also force detach the stuck volume automatically after `stop_duration`.
+    `dstack` will also force detach the stuck volume automatically after [`volume_detach_duration`](../reference/dstack.yml/dev-environment.md#volume_detach_duration) (5 minutes by default).
     
     Note that force detaching a volume is a last resort measure and may corrupt the file system.
     Contact your cloud support if you experience volumes getting stuck in the detaching state.
