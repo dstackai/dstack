@@ -3,6 +3,7 @@ from collections import defaultdict
 from collections.abc import Container, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from decimal import ROUND_CEILING, Decimal
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -153,9 +154,11 @@ class AWSCompute(
         config: AWSConfig,
         quotas_cache: Optional[ComputeTTLCache] = None,
         zones_cache: Optional[ComputeCache] = None,
+        spot_price_margin: Optional[float] = None,
     ):
         super().__init__()
         self.config = config
+        self._spot_price_margin = spot_price_margin
         if isinstance(config.creds, AWSAccessKeyCreds):
             self.session = boto3.Session(
                 aws_access_key_id=config.creds.access_key,
@@ -197,6 +200,9 @@ class AWSCompute(
 
         availability_offers = []
         for offer in offers:
+            spot_price_margin = None
+            if offer.instance.resources.spot:
+                spot_price_margin = self._spot_price_margin
             availability = InstanceAvailability.UNKNOWN
             quota = _has_quota(regions_to_quotas[offer.region], offer.instance.name)
             if quota is not None and not quota:
@@ -208,12 +214,17 @@ class AWSCompute(
                     offer.with_availability(
                         availability=availability,
                         availability_zones=list(zone_ids_to_names.values()),
+                        price=_add_price_margin(offer.price, spot_price_margin),
                     )
                 )
                 continue
             if len(zone_prices) == 0:
                 # No spot price in the account's zones, so no offer.
                 continue
+            zone_prices = {
+                zone: _add_price_margin(price, spot_price_margin)
+                for zone, price in zone_prices.items()
+            }
             # The spot price is set per zone: the offer costs `price` in its cheapest zone.
             availability_offers.append(
                 offer.with_availability(
@@ -466,6 +477,9 @@ class AWSCompute(
                         reservation_id=instance_config.reservation,
                         is_capacity_block=is_capacity_block,
                         tenancy=reservation_tenancy,
+                        spot_max_price=(
+                            instance_offer.price if self._spot_price_margin is not None else None
+                        ),
                     )
                 )
             except botocore.exceptions.ClientError as e:
@@ -1507,6 +1521,15 @@ def _get_zone_prices(
         for zone_id, zone_name in zone_ids_to_names.items()
         if zone_id in zone_id_prices
     }
+
+
+def _add_price_margin(price: float, margin: Optional[float]) -> float:
+    if margin is None:
+        return price
+    # AWS spot prices have 4 decimal places. Round upward so that the result is never
+    # below the AWS price.
+    price_with_margin = Decimal(str(price)) * (1 + Decimal(str(margin)))
+    return float(price_with_margin.quantize(Decimal("0.0001"), rounding=ROUND_CEILING))
 
 
 def _restrict_offer_zones_to_max_price(
