@@ -1521,7 +1521,7 @@ Both systems support fault tolerance for long-running training jobs that may be 
 | | Slurm | dstack |
 |---|-------|--------|
 | **Retry** | `--requeue` flag requeues jobs on node failure (hardware crash) or preemption, not application failures (software crashes); all nodes requeued together (all-or-nothing) | `retry` property with `on_events` (`error`, `interruption`) and `duration`; all jobs stopped and run resubmitted if any job fails (all-or-nothing) |
-| **Graceful stop** | Grace period with `SIGTERM` before `SIGKILL`; `--signal` sends signal before time limit (e.g., `--signal=B:USR1@300`) | `dstack stop` sends `SIGINT`, then `SIGHUP` after 5 seconds and `SIGKILL` after 10 seconds |
+| **Graceful stop** | Grace period with `SIGTERM` before `SIGKILL`; `--signal` sends signal before time limit (e.g., `--signal=B:USR1@300`) | `dstack stop` sends `SIGINT`, then `SIGKILL` once `stop_duration` (10 seconds by default) elapses, with `SIGHUP` 5 seconds before |
 | **Checkpointing** | Application-based; save to shared filesystem | Application-based; save to persistent volumes |
 | **Instance health** | `HealthCheckProgram` in `slurm.conf` runs custom scripts (DCGM/RVS); non-zero exit drains node (excludes from new scheduling, running jobs continue) | Automatic GPU health monitoring via DCGM; unhealthy instances excluded from scheduling |
 

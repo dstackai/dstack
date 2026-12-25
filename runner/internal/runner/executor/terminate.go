@@ -17,7 +17,11 @@ import (
 // empty out between termination stages.
 const sessionPollInterval = 100 * time.Millisecond
 
-// terminateSession stops whatever is left of the job, in stages.
+// terminateSession stops whatever is left of the job, in stages: it gives the session
+// stopDuration to empty out, warns it with SIGHUP hupLead before the end, and sends SIGKILL at
+// the end. A stop duration shorter than twice hupLead leaves no room for the warning, so SIGHUP
+// is skipped; a zero one kills the job right away, without the interrupt (see cancelJob); a
+// negative one means the job is never killed.
 //
 // The job has already been interrupted through the terminal by interruptJob, which the line
 // discipline delivers to the terminal's foreground process group alone. Anything the job moved
@@ -25,29 +29,54 @@ const sessionPollInterval = 100 * time.Millisecond
 // sees that interrupt, and neither does the SIGHUP the kernel sends to the foreground group
 // when the session leader exits.
 func (ex *RunExecutor) terminateSession(ctx context.Context, sid int) {
-	if ex.waitForSessionExit(sid, ex.hupDelay) {
+	ex.mu.RLock()
+	stopDuration, hupLead := ex.stopDuration, ex.hupLead
+	ex.mu.RUnlock()
+
+	if stopDuration < 0 {
+		log.Info(ctx, "Stopping the job", "stop_duration", "off")
+		ex.waitForSessionExit(sid, noDeadline)
 		return
 	}
-	if pids := hangUpSession(sid); len(pids) > 0 {
-		log.Warning(ctx, "Processes still running after the interrupt, sent SIGHUP", "pids", pids)
+	if stopDuration == 0 {
+		pids := signalSession(sid, unix.SIGKILL)
+		log.Info(ctx, "Killing the job, sent SIGKILL", "stop_duration", stopDuration, "pids", pids)
+		return
+	}
+	log.Info(ctx, "Stopping the job", "stop_duration", stopDuration)
+
+	var waited time.Duration
+	if stopDuration >= 2*hupLead {
+		hupDelay := stopDuration - hupLead
+		if ex.waitForSessionExit(sid, hupDelay) {
+			return
+		}
+		if pids := hangUpSession(sid); len(pids) > 0 {
+			log.Warning(ctx, "Processes still running after the interrupt, sent SIGHUP", "pids", pids)
+		}
+		waited = hupDelay
 	}
 
-	if ex.waitForSessionExit(sid, ex.killDelay-ex.hupDelay) {
+	if ex.waitForSessionExit(sid, stopDuration-waited) {
 		return
 	}
 	if pids := signalSession(sid, unix.SIGKILL); len(pids) > 0 {
-		log.Error(ctx, "Processes still running after SIGHUP, sent SIGKILL", "pids", pids)
+		log.Error(ctx, "Processes still running after the stop duration, sent SIGKILL", "pids", pids)
 	}
 }
 
-// waitForSessionExit reports whether the session emptied out within d.
+// noDeadline makes waitForSessionExit wait for as long as the session takes to empty out.
+const noDeadline time.Duration = -1
+
+// waitForSessionExit reports whether the session emptied out within d, or waits until it does
+// if d is noDeadline.
 func (ex *RunExecutor) waitForSessionExit(sid int, d time.Duration) bool {
 	deadline := time.Now().Add(d)
 	for {
 		if len(sessionPids(sid)) == 0 {
 			return true
 		}
-		if !time.Now().Before(deadline) {
+		if d != noDeadline && !time.Now().Before(deadline) {
 			return false
 		}
 		time.Sleep(sessionPollInterval)

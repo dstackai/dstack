@@ -31,8 +31,9 @@ MAX_TUNNEL_RECONNECT_DELAY = 30
 # requests to a removed replica for a short while after a reload.
 REPLICA_DRAIN_GRACE_PERIOD = 5
 REPLICA_DRAIN_POLL_INTERVAL = 1
-# Upper bound for draining, e.g. if a WebSocket connection keeps the replica busy.
-# Matches the default `stop_duration`, the time a job is given to stop gracefully.
+# Upper bound for draining, e.g. if a WebSocket connection keeps the replica busy. The gateway
+# doesn't know the service's `stop_duration`, so requests still in flight to a replica given
+# longer than this to stop are cut here.
 REPLICA_DRAIN_TIMEOUT = 300
 
 

@@ -1,3 +1,4 @@
+import json
 from typing import cast
 
 import pytest
@@ -14,9 +15,12 @@ from dstack._internal.core.models.profiles import (
     Profile,
     SpotPolicy,
 )
+from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import (
+    JobSpec,
     JobStatus,
     JobTerminationReason,
+    Requirements,
     RunSpec,
     RunStatus,
     RunTerminationReason,
@@ -168,6 +172,30 @@ class TestRunSpec:
         )
         assert spec.merged_profile.spot_policy == SpotPolicy.SPOT
         assert profile.spot_policy == SpotPolicy.ONDEMAND
+
+
+class TestJobSpec:
+    def test_volume_detach_duration_keeps_stop_duration_json_name(self):
+        """
+        The DB, the runner, the API and the clients that send job specs back only know the field
+        as `stop_duration`.
+        """
+        job_spec = JobSpec(
+            job_num=0,
+            job_name="test-run-0-0",
+            commands=["sleep infinity"],
+            env={},
+            image_name="ubuntu",
+            requirements=Requirements(resources=ResourcesSpec()),
+            volume_detach_duration=120,
+        )
+
+        data = json.loads(job_spec.model_dump_json())
+
+        assert data["stop_duration"] == 120
+        assert "volume_detach_duration" not in data
+        assert JobSpec.model_validate(data).volume_detach_duration == 120
+        assert validate_extra_ignore(JobSpec, data).volume_detach_duration == 120
 
 
 class TestGetJobBlocks:

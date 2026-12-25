@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Union
 
 import pytest
 
@@ -63,6 +63,26 @@ class TestGetRunSpecExcludes:
                 assert "min_inet_down" not in options
             else:
                 assert options["min_inet_down"] == min_inet_down
+
+    @pytest.mark.parametrize("volume_detach_duration", [None, 600, "off"])
+    def test_omits_unset_volume_detach_duration(
+        self, volume_detach_duration: Optional[Union[int, str]]
+    ):
+        run_spec = get_run_spec(
+            repo_id="test-repo",
+            profile=Profile(name="default", volume_detach_duration=volume_detach_duration),
+            configuration=TaskConfiguration(
+                commands=["echo"], volume_detach_duration=volume_detach_duration
+            ),
+        )
+
+        body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
+
+        for params in [body["profile"], body["configuration"]]:
+            if volume_detach_duration is None:
+                assert "volume_detach_duration" not in params
+            else:
+                assert params["volume_detach_duration"] == volume_detach_duration
 
     @pytest.mark.parametrize("worker", [None, True])
     def test_omits_unset_replica_group_worker(self, worker: Optional[bool]):

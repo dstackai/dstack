@@ -328,10 +328,18 @@ class RunnerClient:
         self._raise_for_job_submission_status(resp)
         return self._response(PullResponse, resp)
 
-    def stop(self, job_submission_id: uuid.UUID):
+    def stop(self, job_submission_id: uuid.UUID, stop_duration: Optional[int]):
+        """
+        Asks the runner to stop the job, giving it `stop_duration` seconds to exit before it is
+        killed, or as long as it takes if `None`. Runners that predate `stop_duration` ignore
+        it and give the job 10 seconds.
+        """
         resp = self._client.post(
             "/api/stop",
-            params={"job_submission_id": str(job_submission_id)},
+            params={
+                "job_submission_id": str(job_submission_id),
+                "stop_duration": "off" if stop_duration is None else str(stop_duration),
+            },
         )
         self._raise_for_job_submission_status(resp)
 

@@ -24,6 +24,7 @@ type fakeExecutor struct {
 	state           string
 	jobSubmissionId string
 	wsLogs          []schemas.LogEvent
+	stopDuration    time.Duration
 }
 
 func (e *fakeExecutor) SetJob(schemas.SubmitBody)                {}
@@ -40,6 +41,8 @@ func (e *fakeExecutor) GetJobWsLogsHistory() []schemas.LogEvent { return e.wsLog
 func (e *fakeExecutor) GetRunnerState() string      { return e.state }
 func (e *fakeExecutor) SetRunnerState(state string) { e.state = state }
 func (e *fakeExecutor) GetJobSubmissionId() string  { return e.jobSubmissionId }
+
+func (e *fakeExecutor) SetStopDuration(d time.Duration) { e.stopDuration = d }
 
 func (e *fakeExecutor) SetJobState(context.Context, schemas.JobState) {}
 func (e *fakeExecutor) SetJobStateWithTerminationReason(
@@ -210,8 +213,8 @@ func requireWsStreamsDone(t *testing.T, done <-chan interface{}) {
 }
 
 // /api/stop must not turn the next pull into the final one. The job is still stopping -- the
-// runner has up to killDelay before the command is killed -- and the state it will report does
-// not exist yet. Treating that pull as final lets the runner exit before handing the state
+// runner gives it the stop duration before the command is killed -- and the state it will
+// report does not exist yet. Treating that pull as final lets the runner exit before handing the state
 // over, and the server ends the job as unreachable instead.
 func TestStop_DoesNotMarkLogsFinished(t *testing.T) {
 	s := newTestServer(t, executor.ServeLogs)
@@ -269,6 +272,38 @@ func TestStop_JobSubmissionScoped(t *testing.T) {
 
 			require.Equal(t, tc.status, rec.Code)
 			require.Equal(t, tc.stopped, stopped)
+		})
+	}
+}
+
+// The server says how long the job has to exit. Servers that predate `stop_duration` don't, and
+// their jobs keep the default.
+func TestStop_StopDuration(t *testing.T) {
+	cases := []struct {
+		name         string
+		query        string
+		status       int
+		stopDuration time.Duration
+	}{
+		{"seconds", "?stop_duration=60", http.StatusOK, time.Minute},
+		{"zero", "?stop_duration=0", http.StatusOK, 0},
+		{"off", "?stop_duration=off", http.StatusOK, executor.UnlimitedStopDuration},
+		{"not sent", "", http.StatusOK, executor.DefaultStopDuration},
+		{"negative", "?stop_duration=-1", http.StatusBadRequest, 0},
+		{"not a number", "?stop_duration=1m", http.StatusBadRequest, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestServer(t, executor.ServeLogs)
+			stopped := false
+			s.cancelRun = func() { stopped = true }
+
+			rec := httptest.NewRecorder()
+			s.srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/stop"+tc.query, nil))
+
+			require.Equal(t, tc.status, rec.Code)
+			require.Equal(t, tc.status == http.StatusOK, stopped)
+			require.Equal(t, tc.stopDuration, s.executor.(*fakeExecutor).stopDuration)
 		})
 	}
 }
