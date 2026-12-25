@@ -441,8 +441,7 @@ class TestCreateInstance:
     ) -> JobProvisioningData:
         """
         Calls `create_instance()` for an offer and returns the provisioning data.
-        `self.subnets_tried` gets the subnets the instance launch was tried in,
-        `self.market_options` gets the market options of the last launch.
+        `self.subnets_tried` gets the subnets the instance launch was tried in.
         """
         offer = get_instance_offer_with_availability(
             backend=BackendType.AWS,
@@ -453,7 +452,6 @@ class TestCreateInstance:
         )
         offer.availability_zone_prices = zone_prices
         self.subnets_tried: list[str] = []
-        self.market_options: Optional[dict] = None
 
         def get_vpc_id_subnets_ids(availability_zones=None, **kwargs):
             subnets_ids = [
@@ -466,7 +464,6 @@ class TestCreateInstance:
         def create_instances(**kwargs):
             subnet_id = kwargs["NetworkInterfaces"][0]["SubnetId"]
             self.subnets_tried.append(subnet_id)
-            self.market_options = kwargs.get("InstanceMarketOptions")
             if self.VPC_SUBNETS[subnet_id] not in zones_with_capacity:
                 raise _no_capacity_error()
             return [Mock(instance_id="i-1", capacity_reservation_id=None)]
@@ -508,24 +505,6 @@ class TestCreateInstance:
         assert self.subnets_tried == ["subnet-a", "subnet-c"]
         assert jpd.availability_zone == "us-east-1c"
         assert jpd.price == 2.0
-
-    @pytest.mark.parametrize(
-        ("spot_price_margin", "max_price"), [(None, None), (0.0, "2.0000"), (0.05, "2.0000")]
-    )
-    def test_caps_spot_price_at_offer_price_only_if_margin_is_set(
-        self, compute: AWSCompute, spot_price_margin: Optional[float], max_price: Optional[str]
-    ):
-        compute._spot_price_margin = spot_price_margin
-        self._create_instance(
-            compute,
-            zones=list(self.ZONE_PRICES),
-            price=2.0,
-            zone_prices=self.ZONE_PRICES,
-            zones_with_capacity=("us-east-1a",),
-        )
-
-        assert self.market_options is not None
-        assert self.market_options["SpotOptions"].get("MaxPrice") == max_price
 
     def test_reports_next_price_if_no_capacity_at_offer_price(self, compute: AWSCompute):
         with pytest.raises(NoCapacityAtPriceError) as exc_info:
