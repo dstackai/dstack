@@ -435,6 +435,59 @@ class TestChatCompletionsPassthrough:
             )
         ]
 
+    async def test_reads_large_requests_one_at_a_time(self, mock_service) -> None:
+        reading, sent = [], []
+        is_first_uploaded, is_answered, are_both_sent = (asyncio.Event() for _ in range(3))
+
+        async def upload(name: str, is_uploaded: asyncio.Event) -> AsyncIterator[bytes]:
+            # Sent without `Content-Length`, so it counts as large.
+            reading.append(name)
+            yield b'{"model": "test-model", "messages": [], '
+            await is_uploaded.wait()
+            yield f'"user": "{name}"}}'.encode()
+
+        async def handle(request: httpx2.Request) -> httpx2.Response:
+            sent.append(json.loads(request.content)["user"])
+            if len(sent) == 2:
+                are_both_sent.set()
+            await is_answered.wait()
+            return httpx2.Response(200, json={})
+
+        mock_service(handle)
+        client = make_http_client(
+            await make_repo(), ProxyTestAuthProvider({"test-proj": {"token"}})
+        )
+        is_second_uploaded = asyncio.Event()
+        is_second_uploaded.set()
+        requests = [
+            asyncio.create_task(
+                client.post(CHAT_COMPLETIONS_URL, content=content, headers=AUTH_HEADERS)
+            )
+            for content in (
+                upload("first", is_first_uploaded),
+                upload("second", is_second_uploaded),
+            )
+        ]
+        for _ in range(100):
+            await asyncio.sleep(0)
+        assert reading == ["first"]
+
+        # The second request waits until the first one is sent, not until it is answered.
+        is_first_uploaded.set()
+        await asyncio.wait_for(are_both_sent.wait(), timeout=10)
+        assert sent == ["first", "second"]
+        is_answered.set()
+        assert [resp.status_code for resp in await asyncio.gather(*requests)] == [200, 200]
+
+    @pytest.mark.parametrize("content", [b'{"model": ', b'{"messages": []}'])
+    async def test_rejects_invalid_request(self, mock_service, content: bytes) -> None:
+        client = make_http_client(
+            await make_repo(), ProxyTestAuthProvider({"test-proj": {"token"}})
+        )
+        resp = await client.post(CHAT_COMPLETIONS_URL, content=content, headers=AUTH_HEADERS)
+        assert resp.status_code == 422
+        assert resp.json()["detail"][0]["loc"][0] == "body"
+
     async def test_passes_service_errors_through(self, mock_service) -> None:
         error = b'{"error": {"message": "Too many requests"}}'
         mock_service(

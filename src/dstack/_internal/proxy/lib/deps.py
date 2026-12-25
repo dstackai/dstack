@@ -1,3 +1,4 @@
+import asyncio
 from abc import ABC, abstractmethod
 from typing import Annotated, AsyncGenerator, Optional
 
@@ -45,6 +46,13 @@ class ProxyDependencyInjector(ABC):
     async def get_service_connection_pool(self) -> ServiceConnectionPool:
         return self._service_conn_pool
 
+    def get_large_request_lock(self) -> Optional[asyncio.Lock]:
+        """
+        The lock that a large request to a model holds until it is sent to the service.
+        `None` if large requests do not wait for each other.
+        """
+        return None
+
 
 def get_injector_from_app(app: FastAPI) -> ProxyDependencyInjector:
     injector = app.state.proxy_dependency_injector
@@ -87,6 +95,12 @@ async def get_service_connection_pool(
     injector: Annotated[ProxyDependencyInjector, Depends(get_injector)],
 ) -> ServiceConnectionPool:
     return await injector.get_service_connection_pool()
+
+
+async def get_large_request_lock(
+    injector: Annotated[ProxyDependencyInjector, Depends(get_injector)],
+) -> Optional[asyncio.Lock]:
+    return injector.get_large_request_lock()
 
 
 class ProxyAuthContext:

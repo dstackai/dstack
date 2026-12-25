@@ -5,12 +5,13 @@ models are checked and counted against the quotas of the importer project.
 """
 
 import asyncio
-from typing import Annotated, Any, AsyncIterator, Coroutine, Optional, TypeVar
+from typing import Annotated, Any, AsyncIterator, Callable, Coroutine, Optional, TypeVar
 
 import httpx2
 from fastapi import Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic_core import to_json
 from starlette.types import Receive, Scope, Send
 
 from dstack._internal.proxy.lib.auth import ProxyCaller
@@ -49,6 +50,7 @@ async def forward_chat_completions(
     service_conn_pool: ServiceConnectionPool,
     meter: BaseProxyMeter,
     quotas: BaseProxyQuotas,
+    on_request_sent: Callable[[], None] = lambda: None,
 ) -> Response:
     """
     Forwards the request to the service and returns the service's response, whatever its status.
@@ -60,7 +62,11 @@ async def forward_chat_completions(
 
     `service` must have at least one replica. `export_id` is the export that the request
     comes through, `None` for a request to the project's own model.
+
+    `body` is emptied: once it is serialized for the service, no copy of the request is kept.
+    `on_request_sent` is called when the service has been sent the request.
     """
+    parsed_bodies = [body]
     if export_id is not None:
         # A project imports a model under the name that it has in the exporter project.
         quotas.check_request(
@@ -77,11 +83,20 @@ async def forward_chat_completions(
                 )
             }
         )
+        parsed_bodies.append(body)
     request_meter = _RequestMeter(meter, quotas, caller, service, export_id, body.model)
     client = await get_service_replica_client(service, repo, service_conn_pool)
+    content = to_json(body.model_dump(exclude_unset=True))
+    for parsed_body in parsed_bodies:
+        if parsed_body.__pydantic_extra__ is not None:
+            parsed_body.__pydantic_extra__.clear()
     upstream_request = client.build_request(
-        "POST", f"{prefix}/chat/completions", json=body.model_dump(exclude_unset=True)
+        "POST",
+        f"{prefix}/chat/completions",
+        content=_send_once([content], on_request_sent),
+        headers={"Content-Type": "application/json", "Content-Length": str(len(content))},
     )
+    del content
     try:
         upstream_response = await _run_until_disconnect(
             request, client.send(upstream_request, stream=True)
@@ -115,6 +130,16 @@ async def forward_chat_completions(
     if "retry-after" in upstream_response.headers:
         response.headers["Retry-After"] = upstream_response.headers["retry-after"]
     return response
+
+
+async def _send_once(content: list[bytes], on_sent: Callable[[], None]) -> AsyncIterator[bytes]:
+    """
+    Yields the request once and drops it, so that it is not kept while the response is streamed.
+    """
+    try:
+        yield content.pop()
+    finally:
+        on_sent()
 
 
 class _UpstreamStreamingResponse(StreamingResponse):

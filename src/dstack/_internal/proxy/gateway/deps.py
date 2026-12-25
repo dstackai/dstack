@@ -1,3 +1,4 @@
+import asyncio
 from typing import Annotated, AsyncGenerator
 
 from fastapi import Depends, FastAPI, Request
@@ -34,6 +35,7 @@ class GatewayDependencyInjector(ProxyDependencyInjector):
         self._stats_collector = stats_collector
         self._meter = meter
         self._quotas = quotas
+        self._large_request_lock = asyncio.Lock()
 
     async def get_repo(self) -> AsyncGenerator[BaseProxyRepo, None]:
         yield self._repo
@@ -52,6 +54,11 @@ class GatewayDependencyInjector(ProxyDependencyInjector):
 
     def get_quotas(self) -> GatewayProxyQuotas:
         return self._quotas
+
+    def get_large_request_lock(self) -> asyncio.Lock:
+        # A request that waits for the lock is buffered by Nginx, not by the app. So the app's
+        # memory does not grow with the number of requests, and a slow client delays no one.
+        return self._large_request_lock
 
 
 def get_gateway_injector_from_app(app: FastAPI) -> GatewayDependencyInjector:

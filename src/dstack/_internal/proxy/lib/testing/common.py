@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from typing import AsyncGenerator, Optional
 
@@ -24,6 +25,7 @@ class ProxyTestDependencyInjector(ProxyDependencyInjector):
         self._auth = auth
         self._meter = meter or ProxyTestMeter()
         self._quotas = quotas or ProxyTestQuotas()
+        self._large_request_lock = asyncio.Lock()
 
     async def get_repo(self) -> AsyncGenerator[BaseProxyRepo, None]:
         yield self._repo
@@ -36,6 +38,9 @@ class ProxyTestDependencyInjector(ProxyDependencyInjector):
 
     def get_quotas(self) -> BaseProxyQuotas:
         return self._quotas
+
+    def get_large_request_lock(self) -> asyncio.Lock:
+        return self._large_request_lock
 
 
 def make_project(name: str) -> Project:
