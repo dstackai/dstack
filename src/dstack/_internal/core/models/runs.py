@@ -260,6 +260,12 @@ class ProbeSpec(CoreModel):
 
 
 class JobSpec(CoreModel):
+    # Fields renamed in Python keep their old names in JSON, which is what the DB, the runner,
+    # and the API see
+    model_config = ConfigDict(
+        serialize_by_alias=True, validate_by_name=True, validate_by_alias=True
+    )
+
     replica_num: int = 0
     """`replica_num` uses a default value for backward compatibility."""
     job_num: int
@@ -277,7 +283,19 @@ class JobSpec(CoreModel):
     privileged: bool = False
     single_branch: Optional[bool] = None
     max_duration: Optional[int] = None
-    stop_duration: Optional[int] = None
+    volume_detach_duration: Annotated[
+        Optional[int],
+        Field(
+            alias="stop_duration",
+            description=(
+                "The maximum duration of detaching the job's volumes, in seconds."
+                " After it elapses, volumes that are still attached are force detached."
+                " `null` means never."
+                " Named `stop_duration` for compatibility: it is unrelated to the run's"
+                " `stop_duration`"
+            ),
+        ),
+    ] = None
     utilization_policy: Optional[UtilizationPolicy] = None
     registry_auth: Optional[RegistryAuth] = None
     requirements: Requirements

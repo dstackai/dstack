@@ -31,7 +31,8 @@ DEFAULT_RETRY_DURATION = Duration(3600)
 DEFAULT_RUN_TERMINATION_IDLE_TIME = 5 * 60  # 5 minutes
 DEFAULT_FLEET_TERMINATION_IDLE_TIME = 72 * 60 * 60  # 3 days
 
-DEFAULT_STOP_DURATION = 300
+DEFAULT_STOP_DURATION = 10
+DEFAULT_VOLUME_DETACH_DURATION = 300
 
 
 class SpotPolicy(str, Enum):
@@ -294,10 +295,21 @@ class ProfileParams(CoreModel):
         OptionalOffableDuration,
         Field(
             description=(
-                "The maximum duration of a run graceful stopping."
-                " After it elapses, the run is automatically forced stopped."
-                " This includes force detaching volumes used by the run."
-                " Use `off` for unlimited duration. Defaults to `5m`"
+                "The maximum duration of a graceful stop: how long the run's jobs have to exit"
+                " after they get `SIGINT`, before they are killed with `SIGKILL`."
+                " Use `0` to kill them right away, or `off` to wait until they exit."
+                " Defaults to `10s`"
+            )
+        ),
+    ] = None
+    volume_detach_duration: Annotated[
+        OptionalOffableDuration,
+        Field(
+            description=(
+                "The maximum duration of detaching the run's volumes once its jobs stop."
+                " After it elapses, volumes that are still attached are force detached,"
+                " which may corrupt their file systems."
+                " Use `off` to never force detach. Defaults to `5m`"
             )
         ),
     ] = None

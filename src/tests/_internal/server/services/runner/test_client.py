@@ -228,13 +228,33 @@ class TestRunnerClientResponseErrors(BaseShimClientTest):
             client.healthcheck()
 
 
+class TestRunnerClientStop(BaseShimClientTest):
+    @pytest.mark.parametrize(
+        ("stop_duration", "expected_param"),
+        [
+            pytest.param(60, "60", id="seconds"),
+            pytest.param(None, "off", id="unlimited"),
+        ],
+    )
+    def test_sends_stop_duration(
+        self, http_mock: HTTPMock, stop_duration: Optional[int], expected_param: str
+    ):
+        http_mock.post(f"{RUNNER_URL}/api/stop", json={})
+        client = RunnerClient(port=DSTACK_RUNNER_HTTP_PORT)
+
+        client.stop(uuid.uuid4(), stop_duration)
+
+        assert http_mock.last_request is not None
+        assert http_mock.last_request.qs["stop_duration"] == [expected_param]
+
+
 class TestRunnerClientJobSubmissionScoped(BaseShimClientTest):
     @pytest.mark.parametrize(
         ("method", "path", "call"),
         [
             pytest.param("GET", "/api/pull", lambda c, id_: c.pull(id_, 0), id="pull"),
             pytest.param("GET", "/api/metrics", lambda c, id_: c.get_metrics(id_), id="metrics"),
-            pytest.param("POST", "/api/stop", lambda c, id_: c.stop(id_), id="stop"),
+            pytest.param("POST", "/api/stop", lambda c, id_: c.stop(id_, 10), id="stop"),
         ],
     )
     def test_raises_mismatch_error_on_conflict(

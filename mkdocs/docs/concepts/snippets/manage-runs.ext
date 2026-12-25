@@ -5,6 +5,9 @@
 * [`dstack ps`](../reference/cli/dstack/ps.md) – Lists all running jobs and their statuses.
   Use `--watch` (or `-w`) to monitor the live status of runs.
 * [`dstack stop`](../reference/cli/dstack/stop.md) – Stops a run gracefully.
+  The run's jobs get `SIGINT`, and those still running when
+  [`stop_duration`](../reference/dstack.yml/dev-environment.md#stop_duration) (10 seconds by default) elapses get `SIGKILL`.
+  If `stop_duration` is at least 10 seconds, `SIGHUP` comes 5 seconds before `SIGKILL`.
 Pass `--abort` or `-x` to stop it immediately without waiting for a graceful shutdown. By default, a run
   runs until you stop it or its lifetime exceeds the value of [`max_duration`](../reference/dstack.yml/dev-environment.md#max_duration).
 * [`dstack attach`](../reference/cli/dstack/attach.md) – By default, `dstack apply` runs in attached mode,
