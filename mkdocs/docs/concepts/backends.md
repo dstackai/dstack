@@ -1166,6 +1166,29 @@ projects:
 By default, `dstack` uses all Seeweb regions. To limit them, specify `regions`
 (for example, `it-fr2`).
 
+### Runcrate
+
+[Runcrate](https://www.runcrate.ai) is an AI cloud offering on-demand GPU and CPU virtual machines.
+Create an API key in your Runcrate dashboard settings and configure the backend in the server configuration.
+
+<div editor-title="~/.dstack/server/config.yml">
+
+```yaml
+projects:
+  - name: main
+    backends:
+      - type: runcrate
+        creds:
+          type: api_key
+          api_key: rc_live_YOUR_RUNCRATE_API_KEY
+```
+
+</div>
+
+By default, `dstack` uses all Runcrate regions (including `global`). To limit them, specify `regions`
+using region codes from `GET /api/v1/instances/types` (for example, `helsinki-finland-5` or `desmoines-usa-1`).
+The backend supports single-node, on-demand CPU and GPU VMs.
+
 ### OCI
 
 There are two ways to configure OCI: using client credentials or using the default credentials.
