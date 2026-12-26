@@ -120,6 +120,13 @@ test('Sky keeps its terms with GitHub login', () => {
     expect(view.findByProps({ href: 'https://dstack.ai/terms/' })).toBeDefined();
 });
 
+test('Sky keeps its terms with token login', () => {
+    Object.assign(product, getProductConfig('sky'));
+    const view = renderLogin(true);
+    expect(view.findByType('form').children).toEqual(['Token']);
+    expect(view.findByProps({ href: 'https://dstack.ai/terms/' })).toBeDefined();
+});
+
 test.each([
     { data: [], isLoading: false },
     { data: [{ name: 'github', enabled: false }], isLoading: false },

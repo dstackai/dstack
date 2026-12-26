@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { TableProps } from 'components';
-import { Alert, DateRangePicker, Header, ListEmptyMessage, PropertyFilter, SegmentedControl, Table } from 'components';
+import { Alert, Button, DateRangePicker, Header, ListEmptyMessage, PropertyFilter, SegmentedControl, Table } from 'components';
 
 import { useCollection } from 'hooks';
 import { getServerError } from 'libs';
@@ -41,7 +41,7 @@ export const ModelMetering: React.FC<{ model: IModelExtended }> = ({ model }) =>
         return [getMeteringRequestParams(request), getUserOptionsRequestParams(request)];
     }, [model, timeRange, period, filteringRequestParams]);
 
-    const { currentData, isFetching, error } = useGetMeteringQuery(requestParams);
+    const { currentData, isFetching, error, refetch } = useGetMeteringQuery(requestParams);
 
     // A failed request shows its error, not the rows of an earlier answer
     const rows = useMemo(() => (error ? [] : (currentData ?? [])), [currentData, error]);
@@ -106,7 +106,15 @@ export const ModelMetering: React.FC<{ model: IModelExtended }> = ({ model }) =>
             items={rows.length ? [...items, total] : items}
             loading={isFetching}
             loadingText={t('common.loading')}
-            header={<Header>{t('models.metering.tokens')}</Header>}
+            header={
+                <Header
+                    actions={
+                        <Button iconName="refresh" disabled={isFetching} ariaLabel={t('common.refresh')} onClick={refetch} />
+                    }
+                >
+                    {t('models.metering.tokens')}
+                </Header>
+            }
             filter={
                 <div className={styles.selectFilters}>
                     <div className={styles.propertyFilter}>
