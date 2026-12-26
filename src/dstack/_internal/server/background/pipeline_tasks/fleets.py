@@ -714,16 +714,19 @@ def _maintain_fleet_nodes_in_min_max_range(
                 _NewInstanceCreate(id=uuid.uuid4(), instance_num=instance_num)
             )
         return result
+    # Terminating instances don't count toward nodes.max, as in
+    # `can_create_new_cloud_instance_in_fleet()`, which may have created their replacements.
+    max_counted_instances_num = sum(1 for i in active_instances if i.status.is_active())
     if (
         fleet_spec.configuration.nodes.max is None
-        or active_instances_num <= fleet_spec.configuration.nodes.max
+        or max_counted_instances_num <= fleet_spec.configuration.nodes.max
     ):
         return result
     # Fleet has more instances than allowed by nodes.max.
     # This is possible due to race conditions (e.g. provisioning jobs in a fleet concurrently)
     # or if nodes.max is updated.
     result.changes_required = True
-    nodes_redundant = active_instances_num - fleet_spec.configuration.nodes.max
+    nodes_redundant = max_counted_instances_num - fleet_spec.configuration.nodes.max
     for instance in instances:
         if nodes_redundant == 0:
             break
