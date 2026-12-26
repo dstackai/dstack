@@ -1,4 +1,3 @@
-import asyncio
 from typing import Annotated, AsyncGenerator
 
 from fastapi import Depends, FastAPI, Request
@@ -10,6 +9,7 @@ from dstack._internal.proxy.gateway.services.quotas import GatewayProxyQuotas
 from dstack._internal.proxy.gateway.services.stats import StatsCollector
 from dstack._internal.proxy.lib.auth import BaseProxyAuthProvider
 from dstack._internal.proxy.lib.deps import (
+    LargeRequestSlots,
     ProxyDependencyInjector,
     get_injector_from_app,
     get_proxy_repo,
@@ -35,7 +35,7 @@ class GatewayDependencyInjector(ProxyDependencyInjector):
         self._stats_collector = stats_collector
         self._meter = meter
         self._quotas = quotas
-        self._large_request_lock = asyncio.Lock()
+        self._large_request_slots = LargeRequestSlots()
 
     async def get_repo(self) -> AsyncGenerator[BaseProxyRepo, None]:
         yield self._repo
@@ -55,10 +55,10 @@ class GatewayDependencyInjector(ProxyDependencyInjector):
     def get_quotas(self) -> GatewayProxyQuotas:
         return self._quotas
 
-    def get_large_request_lock(self) -> asyncio.Lock:
-        # A request that waits for the lock is buffered by Nginx, not by the app. So the app's
+    def get_large_request_slots(self) -> LargeRequestSlots:
+        # A request that waits for slots is buffered by Nginx, not by the app. So the app's
         # memory does not grow with the number of requests, and a slow client delays no one.
-        return self._large_request_lock
+        return self._large_request_slots
 
 
 def get_gateway_injector_from_app(app: FastAPI) -> GatewayDependencyInjector:

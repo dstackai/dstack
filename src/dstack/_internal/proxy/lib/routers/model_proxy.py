@@ -1,4 +1,5 @@
 import asyncio
+import math
 from typing import Annotated, AsyncIterator, Callable, Optional
 
 from fastapi import APIRouter, Depends, Request, status
@@ -8,7 +9,9 @@ from pydantic import ValidationError
 
 from dstack._internal.proxy.lib.auth import ProxyCaller
 from dstack._internal.proxy.lib.deps import (
-    get_large_request_lock,
+    MAX_LARGE_REQUEST_SLOTS,
+    LargeRequestSlots,
+    get_large_request_slots,
     get_proxy_caller,
     get_proxy_meter,
     get_proxy_quotas,
@@ -37,6 +40,9 @@ from dstack._internal.proxy.lib.services.service_connection import (
 router = APIRouter(dependencies=[Depends(get_proxy_caller)])
 
 LARGE_REQUEST_SIZE = 2**20
+# Nginx has the whole request before it sends it to the app, so a longer pause means that it gave
+# up on the request. The app may not be told, since it does not read a request that waits.
+LARGE_REQUEST_STALL_TIMEOUT = 30
 
 
 @router.get("/{project_name}/models")
@@ -80,13 +86,15 @@ async def post_chat_completions(
     service_conn_pool: Annotated[ServiceConnectionPool, Depends(get_service_connection_pool)],
     meter: Annotated[BaseProxyMeter, Depends(get_proxy_meter)],
     quotas: Annotated[BaseProxyQuotas, Depends(get_proxy_quotas)],
-    large_request_lock: Annotated[Optional[asyncio.Lock], Depends(get_large_request_lock)],
+    large_request_slots: Annotated[Optional[LargeRequestSlots], Depends(get_large_request_slots)],
 ):
     # The body is not a parameter, since FastAPI would read it before the request can wait
     # for its turn, and would keep it while the response is streamed.
-    let_next_large_request_in = await _wait_for_large_request_turn(request, large_request_lock)
+    let_next_large_request_in = await _wait_for_large_request_turn(request, large_request_slots)
     try:
-        body = await _read_chat_completions_request(request)
+        body = await _read_chat_completions_request(
+            request, None if large_request_slots is None else LARGE_REQUEST_STALL_TIMEOUT
+        )
         model = await repo.get_model(project_name, body.model)
         if model is None:
             raise ProxyError(
@@ -133,37 +141,54 @@ async def post_chat_completions(
 
 
 async def _wait_for_large_request_turn(
-    request: Request, lock: Optional[asyncio.Lock]
+    request: Request, slots: Optional[LargeRequestSlots]
 ) -> Callable[[], None]:
     """
-    With a lock, requests with a large body are read, parsed, and sent to the service
-    one at a time, so that their memory does not grow with the number of requests in flight.
+    With slots, requests with a large body are read, parsed, and sent to the service together
+    only while their total size fits in the slots, so that their memory does not grow with
+    the number of requests in flight.
 
-    Returns the function that lets the next large request in. It can be called more than once.
+    Returns the function that lets the next large requests in. It can be called more than once.
     """
     content_length = request.headers.get("content-length", "")
-    if lock is None or (content_length.isdigit() and int(content_length) <= LARGE_REQUEST_SIZE):
+    size = int(content_length) if content_length.isdigit() else math.inf
+    if slots is None or size <= LARGE_REQUEST_SIZE:
         return lambda: None
-    await lock.acquire()
-    is_released = False
+    taken = 0
 
     def release() -> None:
-        nonlocal is_released
-        if not is_released:
-            is_released = True
-            lock.release()
+        nonlocal taken
+        while taken > 0:
+            taken -= 1
+            slots.free.release()
 
+    try:
+        async with slots.turn:
+            while taken < min(size / LARGE_REQUEST_SIZE, MAX_LARGE_REQUEST_SLOTS):
+                await slots.free.acquire()
+                taken += 1
+    except BaseException:
+        release()
+        raise
     return release
 
 
-async def _read_chat_completions_request(request: Request) -> ChatCompletionsPassthroughRequest:
+async def _read_chat_completions_request(
+    request: Request, stall_timeout: Optional[float]
+) -> ChatCompletionsPassthroughRequest:
     """
     Reads the request from the stream, so that the request object keeps no copy of it
     while the response is streamed.
     """
     data = bytearray()
-    async for chunk in request.stream():
-        data += chunk
+    try:
+        async with asyncio.timeout(stall_timeout) as timeout:
+            async for chunk in request.stream():
+                data += chunk
+                if stall_timeout is not None:
+                    timeout.reschedule(asyncio.get_running_loop().time() + stall_timeout)
+    except TimeoutError:
+        raise ProxyError("The request was not received in time", status.HTTP_408_REQUEST_TIMEOUT)
     try:
         return ChatCompletionsPassthroughRequest.model_validate_json(data)
     except ValidationError as e:

@@ -435,21 +435,20 @@ class TestChatCompletionsPassthrough:
             )
         ]
 
-    async def test_reads_large_requests_one_at_a_time(self, mock_service) -> None:
+    async def test_reads_large_requests_while_they_fit_in_memory_limit(self, mock_service) -> None:
         reading, sent = [], []
-        is_first_uploaded, is_answered, are_both_sent = (asyncio.Event() for _ in range(3))
+        are_uploaded, is_answered, are_all_sent = (asyncio.Event() for _ in range(3))
 
-        async def upload(name: str, is_uploaded: asyncio.Event) -> AsyncIterator[bytes]:
-            # Sent without `Content-Length`, so it counts as large.
+        async def upload(name: str) -> AsyncIterator[bytes]:
             reading.append(name)
             yield b'{"model": "test-model", "messages": [], '
-            await is_uploaded.wait()
+            await are_uploaded.wait()
             yield f'"user": "{name}"}}'.encode()
 
         async def handle(request: httpx2.Request) -> httpx2.Response:
             sent.append(json.loads(request.content)["user"])
-            if len(sent) == 2:
-                are_both_sent.set()
+            if len(sent) == 3:
+                are_all_sent.set()
             await is_answered.wait()
             return httpx2.Response(200, json={})
 
@@ -457,27 +456,52 @@ class TestChatCompletionsPassthrough:
         client = make_http_client(
             await make_repo(), ProxyTestAuthProvider({"test-proj": {"token"}})
         )
-        is_second_uploaded = asyncio.Event()
-        is_second_uploaded.set()
         requests = [
             asyncio.create_task(
-                client.post(CHAT_COMPLETIONS_URL, content=content, headers=AUTH_HEADERS)
+                client.post(
+                    CHAT_COMPLETIONS_URL,
+                    content=upload(f"{size} MiB"),
+                    headers={**AUTH_HEADERS, "Content-Length": str(size * 2**20)},
+                )
             )
-            for content in (
-                upload("first", is_first_uploaded),
-                upload("second", is_second_uploaded),
-            )
+            for size in (40, 24, 64)
         ]
         for _ in range(100):
             await asyncio.sleep(0)
-        assert reading == ["first"]
+        assert reading == ["40 MiB", "24 MiB"]
 
-        # The second request waits until the first one is sent, not until it is answered.
-        is_first_uploaded.set()
-        await asyncio.wait_for(are_both_sent.wait(), timeout=10)
-        assert sent == ["first", "second"]
+        # The last request waits until the others are sent, not until they are answered.
+        are_uploaded.set()
+        await asyncio.wait_for(are_all_sent.wait(), timeout=10)
+        assert sent == ["40 MiB", "24 MiB", "64 MiB"]
         is_answered.set()
-        assert [resp.status_code for resp in await asyncio.gather(*requests)] == [200, 200]
+        assert [resp.status_code for resp in await asyncio.gather(*requests)] == [200] * 3
+
+    @patch("dstack._internal.proxy.lib.routers.model_proxy.LARGE_REQUEST_STALL_TIMEOUT", 0)
+    async def test_dead_upload_does_not_block_large_requests(self, mock_service) -> None:
+        async def upload(is_dead: bool) -> AsyncIterator[bytes]:
+            # Sent without `Content-Length`, so it takes all slots.
+            yield b'{"model": "test-model", '
+            if is_dead:
+                await asyncio.Event().wait()
+            yield b'"messages": []}'
+
+        mock_service(lambda request: httpx2.Response(200, json={}))
+        client = make_http_client(
+            await make_repo(), ProxyTestAuthProvider({"test-proj": {"token"}})
+        )
+        responses = await asyncio.wait_for(
+            asyncio.gather(
+                *(
+                    client.post(
+                        CHAT_COMPLETIONS_URL, content=upload(is_dead), headers=AUTH_HEADERS
+                    )
+                    for is_dead in (True, False)
+                )
+            ),
+            timeout=10,
+        )
+        assert [resp.status_code for resp in responses] == [408, 200]
 
     @pytest.mark.parametrize("content", [b'{"model": ', b'{"messages": []}'])
     async def test_rejects_invalid_request(self, mock_service, content: bytes) -> None:

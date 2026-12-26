@@ -1,9 +1,8 @@
-import asyncio
 import uuid
 from typing import AsyncGenerator, Optional
 
 from dstack._internal.proxy.lib.auth import BaseProxyAuthProvider
-from dstack._internal.proxy.lib.deps import ProxyDependencyInjector
+from dstack._internal.proxy.lib.deps import LargeRequestSlots, ProxyDependencyInjector
 from dstack._internal.proxy.lib.metering import BaseProxyMeter
 from dstack._internal.proxy.lib.models import Project, Replica, Service
 from dstack._internal.proxy.lib.quotas import BaseProxyQuotas
@@ -25,7 +24,7 @@ class ProxyTestDependencyInjector(ProxyDependencyInjector):
         self._auth = auth
         self._meter = meter or ProxyTestMeter()
         self._quotas = quotas or ProxyTestQuotas()
-        self._large_request_lock = asyncio.Lock()
+        self._large_request_slots = LargeRequestSlots()
 
     async def get_repo(self) -> AsyncGenerator[BaseProxyRepo, None]:
         yield self._repo
@@ -39,8 +38,8 @@ class ProxyTestDependencyInjector(ProxyDependencyInjector):
     def get_quotas(self) -> BaseProxyQuotas:
         return self._quotas
 
-    def get_large_request_lock(self) -> asyncio.Lock:
-        return self._large_request_lock
+    def get_large_request_slots(self) -> LargeRequestSlots:
+        return self._large_request_slots
 
 
 def make_project(name: str) -> Project:
