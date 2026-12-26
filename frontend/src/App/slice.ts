@@ -1,3 +1,4 @@
+import { product } from 'product';
 import type { RootState } from 'store';
 import { applyMode, Mode } from '@cloudscape-design/global-styles';
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
@@ -14,6 +15,8 @@ const getInitialState = (): IAppState => {
     let activeMode = getThemeMode();
 
     try {
+        // The sign-in stored before the key changed.
+        if (product.isSky) localStorage.removeItem('authData');
         storageData = localStorage.getItem(AUTH_DATA_STORAGE_KEY);
     } catch (e) {
         console.log(e);
