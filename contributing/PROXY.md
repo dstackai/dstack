@@ -48,7 +48,7 @@ sequenceDiagram
     dstack server->>Service replica: http+unix:///path/to/ssh/socket
 ```
 
-The gateway uses Nginx to forward requests so they are included in access logs and service stats. The project is part of the URL path, so one domain serves the models of every project on the gateway.
+The gateway uses Nginx to forward requests so they are included in access logs and service stats. The project is part of the URL path, so one domain serves the models of every project on the gateway. The gateway app reads, parses, and forwards requests over 1 MiB one at a time, so its memory doesn't grow with the number of requests in flight. A waiting request stays buffered in Nginx.
 
 ```mermaid
 sequenceDiagram

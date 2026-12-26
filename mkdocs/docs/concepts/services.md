@@ -845,8 +845,8 @@ In this case, `dstack` will use the service's `/v1/chat/completions` service.
 If you have a [gateway](gateways.md) created, the model is also accessible at the project's OpenAI-compatible model endpoint, `https://gateway.<gateway domain>/<project name>`, with a `dstack` user token as the API key.
 
 ??? info "Limitations"
-    The model endpoint supports only `/models` and `/chat/completions`, and requests of up to 1MB.
-    For other routes or larger requests (e.g. with images), use the service endpoint.
+    The model endpoint supports only `/models` and `/chat/completions`, and requests of up to 64MB.
+    For other routes, use the service endpoint.
 
 When `model` is set, `dstack` automatically configures [`probes`](#probes) to verify model health.
 To customize or disable this, set `probes` explicitly.
