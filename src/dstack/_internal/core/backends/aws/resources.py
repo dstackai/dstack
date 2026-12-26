@@ -175,6 +175,7 @@ def create_instances_struct(
     reservation_id: Optional[str] = None,
     is_capacity_block: bool = False,
     tenancy: Optional[str] = None,
+    spot_max_price: Optional[float] = None,
 ) -> Dict[str, Any]:
     struct: Dict[str, Any] = dict(
         BlockDeviceMappings=[
@@ -208,6 +209,8 @@ def create_instances_struct(
                 "InstanceInterruptionBehavior": "terminate",
             },
         }
+        if spot_max_price is not None:
+            struct["InstanceMarketOptions"]["SpotOptions"]["MaxPrice"] = f"{spot_max_price:.4f}"
 
     if is_capacity_block:
         struct["InstanceMarketOptions"] = {"MarketType": "capacity-block"}

@@ -338,6 +338,25 @@ class TestGetAllOffersWithAvailability:
         assert on_demand_offer.availability_zones == ["us-east-1a", "us-east-1b"]
         assert on_demand_offer.availability_zone_prices is None
 
+    def test_adds_spot_price_margin_to_spot_offers_only(self, compute: AWSCompute):
+        compute._spot_price_margin = 0.05
+        zone_prices = {"use1-az1": 1.2345, "use1-az4": 1.0}
+
+        offers = self._get_offers(
+            compute,
+            [
+                _get_catalog_offer(
+                    price=1.0, spot=True, backend_data={"zone_prices": zone_prices}
+                ),
+                _get_catalog_offer(price=1.01, spot=False, backend_data={}),
+                _get_catalog_offer(price=2.0, spot=True, backend_data={}),
+            ],
+        )
+
+        assert [o.price for o in offers] == [1.01, 1.05, 2.1]
+        # 1.296225 is rounded upward
+        assert offers[1].availability_zone_prices == {"us-east-1a": 1.2963, "us-east-1b": 1.05}
+
     def test_spot_offer_has_catalog_price_if_catalog_has_no_zone_prices(self, compute: AWSCompute):
         offers = self._get_offers(
             compute, [_get_catalog_offer(price=1.0, spot=True, backend_data={})]
