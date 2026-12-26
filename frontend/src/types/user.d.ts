@@ -50,6 +50,8 @@ declare interface IAutoTopUp {
 declare interface IBillingCard {
     brand: string;
     last4: string;
+    // Whether the bank confirmed the card for automatic top-up.
+    confirmed: boolean;
 }
 
 declare interface IUserBillingInfo {

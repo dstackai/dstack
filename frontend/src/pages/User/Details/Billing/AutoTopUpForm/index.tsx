@@ -2,10 +2,10 @@ import React, { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 
-import { Box, Button, ConfirmationDialog, Container, FormField, FormToggle, Header, SpaceBetween } from 'components';
+import { Alert, Box, Button, ConfirmationDialog, Container, FormField, FormToggle, Header, SpaceBetween } from 'components';
 
 import { useNotifications } from 'hooks';
-import { getServerError } from 'libs';
+import { capitalize, getServerError, goToUrl } from 'libs';
 import { useUserBillingSetAutoTopUpMutation } from 'services/user';
 
 import { AmountField } from '../components/AmountField';
@@ -17,7 +17,7 @@ import { FormValues, IProps } from './types';
 const MAXIMAL_AMOUNT = 5000;
 const NBSP = '\u00A0';
 
-export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAmount, hasPaymentMethod, readOnly }) => {
+export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAmount, card, readOnly }) => {
     const { t } = useTranslation();
     const [pushNotification] = useNotifications();
     const [valuesToConfirm, setValuesToConfirm] = useState<FormValues | null>(null);
@@ -28,6 +28,7 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
         handleSubmit,
         control,
         reset,
+        resetField,
         formState: { isDirty },
     } = useForm<FormValues>({
         // The form follows the saved settings, also when they are refetched.
@@ -44,13 +45,17 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
     });
 
     // Without a payment method, automatic top-up can only be switched off.
-    const isToggleDisabled = !readOnly && (isLoading || (!hasPaymentMethod && !autoTopUp?.enabled));
-    const isAmountDisabled = !readOnly && (isLoading || !hasPaymentMethod);
+    const isToggleDisabled = !readOnly && (isLoading || (!card && !autoTopUp?.enabled));
+    const isAmountDisabled = !readOnly && (isLoading || !card);
+
+    // The bank confirms one card and up to one amount.
+    const isBankMessageShown =
+        !card?.confirmed || !autoTopUp || Math.round(Number(valuesToConfirm?.amount ?? 0) * 100) > autoTopUp.amount;
 
     const pushError = (error: unknown) => {
         pushNotification({
             type: 'error',
-            content: t('common.server_error', { error: getServerError(error) }),
+            content: getServerError(error),
         });
     };
 
@@ -65,7 +70,13 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
             amount: Math.round(amount * 100),
         })
             .unwrap()
-            .then(() => {
+            .then(({ confirmation_url }) => {
+                if (confirmation_url) {
+                    // The settings are saved when the user returns from the bank's page.
+                    goToUrl(confirmation_url);
+                    return;
+                }
+
                 // The saved values become the defaults, so Save waits for the next change.
                 reset({ enabled, threshold, amount });
 
@@ -74,7 +85,11 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                     content: t('billing.auto_top_up_saved_message'),
                 });
             })
-            .catch(pushError);
+            .catch((error) => {
+                // So that the toggle doesn't show automatic top-up as enabled.
+                resetField('enabled');
+                pushError(error);
+            });
     };
 
     const onSubmit = (values: FormValues) => {
@@ -94,7 +109,7 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                             variant="h2"
                             actions={
                                 <FormToggle
-                                    toggleLabel={t('billing.auto_top_up_enable')}
+                                    toggleLabel={t('billing.auto_top_up_enabled')}
                                     control={control}
                                     name="enabled"
                                     disabled={isToggleDisabled}
@@ -166,6 +181,27 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                             </FormField>
                         )}
                     </SpaceBetween>
+
+                    {!readOnly && autoTopUp?.enabled && card && !card.confirmed && (
+                        <Box margin={{ top: 's' }}>
+                            <Alert
+                                type="warning"
+                                action={
+                                    <Button
+                                        formAction="none"
+                                        disabled={isLoading}
+                                        onClick={() =>
+                                            handleSubmit((values) => setValuesToConfirm({ ...values, enabled: true }))()
+                                        }
+                                    >
+                                        {t('billing.auto_top_up_confirm_card')}
+                                    </Button>
+                                }
+                            >
+                                {t('billing.auto_top_up_card_not_confirmed')}
+                            </Alert>
+                        </Box>
+                    )}
                 </Container>
             </form>
 
@@ -177,7 +213,10 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                         {t('billing.auto_top_up_confirm_message', {
                             threshold: Number(valuesToConfirm?.threshold ?? 0).toFixed(2),
                             amount: Number(valuesToConfirm?.amount ?? 0).toFixed(2),
-                        })}
+                            card:
+                                card && t('billing.payment_method_card', { brand: capitalize(card.brand), last4: card.last4 }),
+                        })}{' '}
+                        {isBankMessageShown && t('billing.auto_top_up_bank_message')}
                     </Box>
                 }
                 confirmButtonLabel={t('billing.auto_top_up_confirm_button')}
