@@ -30,7 +30,7 @@ Support for [exports](../concepts/exports.md) and the global `Events` page has m
 
 ### `DSTACK_ROUTER_INTERNAL_IP`
 
-Starting with `0.22.8`, `dstack` no longer sets the `DSTACK_ROUTER_INTERNAL_IP` environment variable. Use [`${{ groups[i].replicas[j].IP_ADDRESS }}`](../concepts/services.md#replica-groups) instead, e.g. to point Dynamo workers at a dedicated `etcd` replica group as shown in the [NVIDIA Dynamo example](../examples/inference/dynamo.md).
+Starting with `0.22.8`, `dstack` no longer sets the `DSTACK_ROUTER_INTERNAL_IP` environment variable. Use [`${{ groups[i].replicas[j].IP_ADDRESS }}`](../concepts/services.md#replica-groups) instead, e.g. to point Dynamo workers at a dedicated `etcd` replica group as shown in the [Dynamo example](../concepts/services.md#router).
 
 ## 0.21.* { #0_21 }
 
