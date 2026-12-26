@@ -8,25 +8,20 @@ hide:
 
 **Last updated:** December 25, 2026
 
-## 1. About these Terms
+## 1. What these Terms cover
 
-These Terms of Service ("**Terms**") form a binding agreement between you, whether on your own behalf or on behalf of an entity ("**you**" or "**Customer**"), and **dstack GmbH**, a German limited liability company with offices at Franz-Joseph-Straße 11, 80801 Munich, Germany ("**dstack**," "**we**," "**us**"). dstack GmbH is the contracting party under these Terms.
+These Terms of Service ("**Terms**") apply only to **dstack Sky**, our hosted service, including its Bring Your Own Cloud (BYOC) and GPU Marketplace modes (the "**Service**").
 
-By accessing or using the Service (defined below), you accept these Terms. If you do not accept them, do not use the Service.
-
-## 2. What these Terms cover
-
-These Terms govern your access to and use of:
-
-- the dstack website at dstack.ai; and
-- the hosted service offered as **dstack Sky**, including its Bring Your Own Cloud (BYOC) and GPU Marketplace modes
-
-(together, the "**Service**").
-
-These Terms **do not** cover:
+These Terms **do not** apply to:
 
 - **dstack OSS** — the open-source dstack project is licensed under the Mozilla Public License 2.0. Your use of dstack OSS is governed solely by that license, which is included in the [project repository](https://github.com/dstackai/dstack).
-- **dstack Factory** (formerly dstack Enterprise) — commercial deployments of dstack Factory are governed by a separate written agreement between you and dstack. These Terms do not apply to dstack Factory.
+- **dstack Factory** (formerly dstack Enterprise) — your use of dstack Factory is governed solely by a separate written agreement between you and dstack.
+
+## 2. About these Terms
+
+These Terms form a binding agreement between you, whether on your own behalf or on behalf of an entity ("**you**" or "**Customer**"), and **dstack GmbH**, a German limited liability company with offices at Franz-Joseph-Straße 11, 80801 Munich, Germany ("**dstack**," "**we**," "**us**"). dstack GmbH is the contracting party under these Terms.
+
+By accessing or using the Service, you accept these Terms. If you do not accept them, do not use the Service.
 
 ## 3. The Service
 
@@ -62,7 +57,7 @@ We may suspend or terminate accounts that contain materially inaccurate informat
 
 **Taxes.** Prices are exclusive of taxes. You are responsible for any sales, use, value-added, or similar taxes, other than taxes on dstack's net income, and we may add such taxes to invoices where required by law.
 
-**No refunds.** All payments are final. Credits and any other amounts you pay to dstack are **non-refundable**, are not redeemable for cash, and have no monetary value outside the Service. You agree that we do not refund credits for any reason, including unused balances at account closure, termination of your account for breach of these Terms or applicable law, and marketplace price changes. The same applies to service interruptions and to any act, omission, outage, or other issue caused by or attributable to an upstream cloud provider. Unused credits are forfeited upon account closure or termination (see Section 8).
+**No refunds.** All payments for dstack Sky are final. Credits and any other amounts you pay for dstack Sky are **non-refundable**, are not redeemable for cash, and have no monetary value outside the Service. You agree that we do not refund credits for any reason, including unused balances at account closure, termination of your account for breach of these Terms or applicable law, and marketplace price changes. The same applies to service interruptions and to any act, omission, outage, or other issue caused by or attributable to an upstream cloud provider. Unused credits are forfeited upon account closure or termination (see Section 8).
 
 **BYOC.** dstack does not currently charge for use of dstack Sky in BYOC mode.
 
@@ -74,11 +69,11 @@ We may suspend or terminate accounts that contain materially inaccurate informat
 
 **Feedback.** If you provide us with suggestions, ideas, bug reports, or other feedback about the Service ("**Feedback**"), you grant dstack a perpetual, irrevocable, royalty-free, worldwide license to use, modify, and incorporate the Feedback into our products and services without compensation. Feedback **does not include** Customer Content, code you author, configurations you create, datasets you upload, or model artifacts; dstack does not claim any right to any of these.
 
-**Our IP.** Except for dstack OSS (which is governed by its open-source license), the dstack Sky platform, the dstack website, the dstack name and logos, and all related software and documentation are owned by dstack or its licensors. We grant you a limited, non-exclusive, non-transferable, revocable right to use the Service in accordance with these Terms; no other rights are granted, whether by implication, estoppel, or otherwise.
+**Our IP.** Except for dstack OSS (which is governed by its open-source license), the dstack Sky platform, the dstack name and logos, and all related software and documentation are owned by dstack or its licensors. We grant you a limited, non-exclusive, non-transferable, revocable right to use the Service in accordance with these Terms; these Terms grant no other rights, whether by implication, estoppel, or otherwise.
 
 ## 7. Acceptable use
 
-You may not, and may not permit or enable others to:
+In connection with the Service, you may not, and may not permit or enable others to:
 
 - use the Service in violation of any applicable law or regulation;
 - infringe the intellectual property, privacy, publicity, or other rights of any third party;
@@ -98,7 +93,7 @@ You may not, and may not permit or enable others to:
 
 **By you.** You may stop using the Service and close your account at any time through the console or by contacting hello@dstack.ai.
 
-**By us.** We may suspend or terminate any account at any time, with or without notice, including if: (a) you breach, or we reasonably suspect you have breached, these Terms or applicable law; (b) we reasonably believe your use or payments pose a security, legal, financial, or operational risk to dstack, to other customers, or to any upstream provider; (c) your credit balance is insufficient to cover usage, or a payment for your account is disputed or reversed; (d) required by law; or (e) we discontinue the Service or any material part of it. Suspension or termination does not entitle you to a refund.
+**By us.** We may suspend or terminate any dstack Sky account at any time, with or without notice, including if: (a) you breach, or we reasonably suspect you have breached, these Terms or applicable law; (b) we reasonably believe your use or payments pose a security, legal, financial, or operational risk to dstack, to other customers, or to any upstream provider; (c) your credit balance is insufficient to cover usage, or a payment for your account is disputed or reversed; (d) required by law; or (e) we discontinue the Service or any material part of it. Suspension or termination does not entitle you to a refund.
 
 We may suspend your access to the Service while we investigate any suspected breach of these Terms, and we are not obligated to share the results of any such investigation.
 
@@ -123,13 +118,13 @@ WITHOUT LIMITING THE ABOVE, DSTACK DOES NOT WARRANT THAT:
 - ANY PARTICULAR COMPUTE CAPACITY, GPU TYPE, REGION, OR PRICE WILL BE AVAILABLE FROM ANY UPSTREAM CLOUD PROVIDER; OR
 - WORKLOADS WILL PRODUCE ANY PARTICULAR RESULT, INCLUDING WITH RESPECT TO MACHINE-LEARNING TRAINING OR INFERENCE OUTPUTS.
 
-DSTACK DOES NOT OFFER A SERVICE-LEVEL AGREEMENT OR UPTIME COMMITMENT UNDER THESE TERMS. ANY SLA OR SERVICE COMMITMENT MUST BE SEPARATELY AGREED IN WRITING (FOR EXAMPLE, UNDER A SEPARATE WRITTEN AGREEMENT FOR DSTACK FACTORY).
+DSTACK DOES NOT OFFER A SERVICE-LEVEL AGREEMENT OR UPTIME COMMITMENT UNDER THESE TERMS. ANY SLA OR SERVICE COMMITMENT MUST BE SEPARATELY AGREED IN WRITING.
 
 **Not tailored to industry-specific regulations.** The Service is not designed or tailored to comply with industry-specific laws or regulations such as the Health Insurance Portability and Accountability Act (HIPAA), the Federal Information Security Management Act (FISMA), or the Gramm-Leach-Bliley Act (GLBA). You must not use the Service to process data subject to these or similar regulations unless we have separately agreed in writing to support your specific compliance requirements.
 
 ## 10. Limitation of liability
 
-**Liability.** Our liability for damages is governed only by this Section, notwithstanding any other Section. We are liable without limit for damage caused intentionally or by gross negligence by us, our legal representatives, or persons we use to perform our obligations, for injury to life, limb, or health, and under the German Product Liability Act. As BYOC mode is provided free of charge, our liability in BYOC mode, including for charges on your cloud accounts, is limited to the cases set out in the preceding sentence. Otherwise, for slight negligence, we are liable only for breach of an obligation whose fulfilment makes the proper performance of these Terms possible in the first place and on whose observance you may regularly rely, and only up to the damage that is foreseeable and typical for this type of contract. Our liability without fault for defects that exist when the contract is concluded (Section 536a (1) of the German Civil Code) is excluded. Any other liability is excluded.
+**Liability.** Our liability for damages in connection with the Service is governed only by this Section, notwithstanding any other Section. We are liable without limit for damage caused intentionally or by gross negligence by us, our legal representatives, or persons we use to perform our obligations, for injury to life, limb, or health, and under the German Product Liability Act. As BYOC mode is provided free of charge, our liability in BYOC mode, including for charges on your cloud accounts, is limited to the cases set out in the preceding sentence. Otherwise, for slight negligence, we are liable only for breach of an obligation whose fulfilment makes the proper performance of these Terms possible in the first place and on whose observance you may regularly rely, and only up to the damage that is foreseeable and typical for this type of contract. Our liability without fault for defects that exist when the contract is concluded (Section 536a (1) of the German Civil Code) is excluded. Any other liability is excluded.
 
 ## 11. Indemnification
 
@@ -138,7 +133,7 @@ You will defend, indemnify, and hold harmless dstack and its affiliates, and the
 - your Customer Content;
 - your use of the Service;
 - your breach of these Terms (including the Acceptable Use section); or
-- your violation of any law or any rights of any third party.
+- your violation of any law or any rights of any third party in connection with the Service.
 
 This obligation does not apply where you are not responsible for the claim.
 
@@ -164,7 +159,7 @@ Changes to dstack Sky pricing are governed by Section 5 (Pricing, credits, and p
 
 **Jurisdiction.** The courts of Munich, Germany, have exclusive jurisdiction over any dispute arising out of or relating to these Terms or the Service, unless you are a consumer resident in the European Union.
 
-**Class-action waiver.** You may bring claims against us only in your individual capacity, and not as part of any class, consolidated, or representative action.
+**Class-action waiver.** You may bring claims against us relating to these Terms or the Service only in your individual capacity, and not as part of any class, consolidated, or representative action.
 
 ## 16. Miscellaneous
 
@@ -180,7 +175,7 @@ Changes to dstack Sky pricing are governed by Section 5 (Pricing, credits, and p
 
 **Force majeure.** We are not liable for any failure or delay in performance caused by circumstances beyond our reasonable control.
 
-**Electronic communications.** You consent to receive communications from us electronically. Agreements, notices, disclosures, and other communications that we provide electronically satisfy any legal requirement that they be in writing.
+**Electronic communications.** You consent to receive communications from us about the Service electronically. Agreements, notices, disclosures, and other communications about the Service that we provide electronically satisfy any legal requirement that they be in writing.
 
 **Contact.** You can contact us about these Terms at **hello@dstack.ai** or at:
 

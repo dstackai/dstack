@@ -15,7 +15,7 @@ const getInitialState = (): IAppState => {
     let activeMode = getThemeMode();
 
     try {
-        // The sign-in stored before the key changed.
+        // Deletes the token still stored under the old key.
         if (product.isSky) localStorage.removeItem('authData');
         storageData = localStorage.getItem(AUTH_DATA_STORAGE_KEY);
     } catch (e) {

@@ -113,7 +113,7 @@ export function SiteFooter({
           </nav>
         </div>
         <div className="footer-bar">
-          <span className="footer-copyright">© 2026, dstack Inc. All rights reserved.</span>
+          <span className="footer-copyright">© 2026, dstack GmbH. All rights reserved.</span>
           {/* After the copyright; shown only on tablet/mobile (on large screens the toggle lives in
               the header nav). */}
           <ThemeToggle theme={theme} onToggle={onToggleTheme} className="theme-toggle--footer" />
