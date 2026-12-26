@@ -8,8 +8,8 @@ export interface IProps {
     username: string;
     autoTopUp: IAutoTopUp | null;
     defaultAmount: number;
-    // Without a payment method, automatic top-up can only be switched off.
-    hasPaymentMethod: boolean;
+    // Without a card, automatic top-up can only be switched off.
+    card: IBillingCard | null | undefined;
     // Shows the settings without letting them be changed.
     readOnly?: boolean;
 }

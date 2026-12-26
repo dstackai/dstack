@@ -1,13 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, useSearchParams } from 'react-router-dom';
 
 import {
+    Alert,
     Box,
     Button,
     ColumnLayout,
     Container,
-    FormField,
     Header,
     Hotspot,
     Loader,
@@ -25,6 +25,7 @@ import {
     useGetUserBillingCardQuery,
     useGetUserBillingInfoQuery,
     useUserBillingCheckoutSessionMutation,
+    useUserBillingConfirmAutoTopUpMutation,
     useUserBillingPortalSessionMutation,
     useUserBillingSetAutoTopUpMutation,
 } from 'services/user';
@@ -50,22 +51,21 @@ export const Billing: React.FC = () => {
 
     const isCurrentUser = userName === paramUserName;
 
-    const { data, isLoading } = useGetUserBillingInfoQuery({ username: paramUserName });
+    const [confirmAutoTopUp, { isLoading: isLoadingConfirmation }] = useUserBillingConfirmAutoTopUpMutation();
+    const confirmationStarted = useRef(false);
+    // The page loads after the confirmation. A request that started before it would show the old settings.
+    const isConfirming = searchParams.has('setup_intent') || isLoadingConfirmation;
+
+    const { data, isLoading } = useGetUserBillingInfoQuery({ username: paramUserName }, { skip: isConfirming });
     const [billingCheckout, { isLoading: isLoadingBillingCheckout }] = useUserBillingCheckoutSessionMutation();
     // The card is null if there is no saved card.
-    const { data: card, isLoading: isLoadingCard, error: cardError } = useGetUserBillingCardQuery({ username: paramUserName });
+    const {
+        data: card,
+        isLoading: isLoadingCard,
+        error: cardError,
+    } = useGetUserBillingCardQuery({ username: paramUserName }, { skip: isConfirming });
     const [billingPortal, { isLoading: isLoadingBillingPortal }] = useUserBillingPortalSessionMutation();
-    const [setAutoTopUp, { isLoading: isDismissing }] = useUserBillingSetAutoTopUpMutation();
-
-    // Shown under the payment method.
-    const paymentMethodErrors: string[] = [];
-    if (card === undefined && cardError) {
-        paymentMethodErrors.push(t('common.server_error', { error: getServerError(cardError) }));
-    }
-    // Set when automatic top-up was disabled by the server.
-    if (data?.auto_top_up?.status_message) {
-        paymentMethodErrors.push(t('billing.auto_top_up_disabled_message', { message: data.auto_top_up.status_message }));
-    }
+    const [setAutoTopUp] = useUserBillingSetAutoTopUpMutation();
 
     useBreadcrumbs([
         {
@@ -85,6 +85,29 @@ export const Billing: React.FC = () => {
                 content: t('billing.payment_success_message'),
             });
             setSearchParams({});
+        }
+
+        // Stripe adds it when it returns the user from the bank's page, also if the bank refused.
+        const setupIntent = searchParams.get('setup_intent');
+
+        // A confirmation is single-use, including when StrictMode replays this effect.
+        if (setupIntent && !confirmationStarted.current) {
+            confirmationStarted.current = true;
+            confirmAutoTopUp({ username: paramUserName, setup_intent: setupIntent })
+                .unwrap()
+                .then(() => {
+                    pushNotification({
+                        type: 'success',
+                        content: t('billing.auto_top_up_saved_message'),
+                    });
+                })
+                .catch((error) => {
+                    pushNotification({
+                        type: 'error',
+                        content: getServerError(error),
+                    });
+                });
+            setSearchParams({}, { replace: true });
         }
     }, []);
 
@@ -143,6 +166,14 @@ export const Billing: React.FC = () => {
         setShowPaymentModal(false);
     };
 
+    if (isConfirming) {
+        return (
+            <Container>
+                <Loader />
+            </Container>
+        );
+    }
+
     return (
         <SpaceBetween size="l">
             <Container>
@@ -187,26 +218,7 @@ export const Billing: React.FC = () => {
                         {isLoadingCard && <StatusIndicator type="loading">{t('common.loading')}</StatusIndicator>}
 
                         {!isLoadingCard && (
-                            <FormField
-                                errorText={
-                                    paymentMethodErrors.length > 0 ? (
-                                        <>
-                                            {paymentMethodErrors.join(' ')}{' '}
-                                            {isCurrentUser && data?.auto_top_up?.status_message && (
-                                                <Button
-                                                    variant="inline-link"
-                                                    formAction="none"
-                                                    loading={isDismissing}
-                                                    onClick={dismissStatusMessage}
-                                                >
-                                                    {t('common.dismiss')}
-                                                </Button>
-                                            )}
-                                        </>
-                                    ) : undefined
-                                }
-                                stretch
-                            >
+                            <SpaceBetween size="xs">
                                 {card && (
                                     <Box>
                                         {t('billing.payment_method_card', { brand: capitalize(card.brand), last4: card.last4 })}
@@ -216,7 +228,24 @@ export const Billing: React.FC = () => {
                                 {card === null && (
                                     <Box color="text-status-inactive">{t('billing.payment_method_not_added')}</Box>
                                 )}
-                            </FormField>
+
+                                {card === undefined && cardError && (
+                                    <Alert type="error">{t('common.server_error', { error: getServerError(cardError) })}</Alert>
+                                )}
+
+                                {data?.auto_top_up?.status_message && (
+                                    <Alert
+                                        type="error"
+                                        dismissible={isCurrentUser}
+                                        dismissAriaLabel={t('common.dismiss')}
+                                        onDismiss={dismissStatusMessage}
+                                    >
+                                        {t('billing.auto_top_up_disabled_message', {
+                                            message: data.auto_top_up.status_message,
+                                        })}
+                                    </Alert>
+                                )}
+                            </SpaceBetween>
                         )}
                     </div>
                 </ColumnLayout>
@@ -227,7 +256,7 @@ export const Billing: React.FC = () => {
                     username={paramUserName}
                     autoTopUp={data.auto_top_up}
                     defaultAmount={data.default_payment_amount}
-                    hasPaymentMethod={!!card}
+                    card={card}
                     readOnly={!isCurrentUser}
                 />
             )}

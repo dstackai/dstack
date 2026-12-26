@@ -904,13 +904,13 @@
         "top_up_balance": "Top up balance",
         "payment_amount": "Payment amount",
         "top_up_amount": "Top up amount",
-        "amount_description": "Minimum: ${{value}}",
+        "amount_description": "You pay this amount (non-refundable), plus tax if applicable. Minimum: ${{value}}.",
         "make_payment": "Make a payment",
         "min_amount_error_message": "The amount is allowed to be more than {{value}}",
         "max_amount_error_message": "The amount can't be more than {{value}}",
         "payment_success_message": "Payment succeeded. There can be a short delay before the balance is updated.",
         "auto_top_up": "Automatic top-up",
-        "auto_top_up_enable": "Enable",
+        "auto_top_up_enabled": "Enabled",
         "threshold": "Threshold",
         "threshold_description": "A payment is made when the balance falls below it",
         "auto_top_up_saved_message": "Automatic top-up settings saved.",
@@ -919,7 +919,11 @@
         "auto_top_up_confirm_button": "Enable",
         "auto_top_up_amount_description": "From ${{min}} to ${{max}}",
         "auto_top_up_amount_below_threshold_error_message": "The amount must be at least the threshold",
-        "auto_top_up_confirm_message": "When your balance falls below ${{threshold}}, ${{amount}} plus tax is charged to your payment method, at most once per hour. If the balance is already below ${{threshold}}, the first payment is made at once."
+        "auto_top_up_confirm_message": "Your {{card}} is charged ${{amount}} (non-refundable), plus tax if applicable, whenever your balance is below ${{threshold}}.",
+        "auto_top_up_bank_message": "Your bank may ask you to confirm.",
+        "auto_top_up_card_not_confirmed": "Confirm this card with your bank.",
+        "auto_top_up_card_changed": "Automatic top-up is off until you confirm this card with your bank.",
+        "auto_top_up_confirm_card": "Confirm"
     },
     "validation": {
         "required": "This is required field"
