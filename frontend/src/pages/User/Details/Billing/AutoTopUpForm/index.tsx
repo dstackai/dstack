@@ -33,7 +33,8 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
     } = useForm<FormValues>({
         // The form follows the saved settings, also when they are refetched.
         values: {
-            enabled: autoTopUp?.enabled ?? false,
+            // Another card isn't charged until the bank confirms it.
+            enabled: (autoTopUp?.enabled ?? false) && !card?.changed,
             // eslint-disable-next-line @typescript-eslint/ban-ts-comment
             // @ts-ignore
             threshold: autoTopUp ? (autoTopUp.threshold / 100).toFixed(2) : '',
@@ -182,7 +183,7 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                         )}
                     </SpaceBetween>
 
-                    {!readOnly && autoTopUp?.enabled && card && !card.confirmed && (
+                    {!readOnly && !isDirty && autoTopUp?.enabled && card && !card.confirmed && (
                         <Box margin={{ top: 's' }}>
                             <Alert
                                 type="warning"
@@ -198,7 +199,11 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                                     </Button>
                                 }
                             >
-                                {t('billing.auto_top_up_card_not_confirmed')}
+                                {t(
+                                    card.changed
+                                        ? 'billing.auto_top_up_card_changed'
+                                        : 'billing.auto_top_up_card_not_confirmed',
+                                )}
                             </Alert>
                         </Box>
                     )}
