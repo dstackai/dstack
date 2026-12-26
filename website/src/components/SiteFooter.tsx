@@ -2,7 +2,7 @@ import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { ThemeToggle } from './ThemeToggle';
 import { asset } from '../asset';
-import { BLOG_URL, DOCS_URL, docsUrl, PRIVACY_URL, TERMS_URL } from '../routes';
+import { BLOG_URL, DOCS_URL, docsUrl, IMPRINT_URL, PRIVACY_URL, TERMS_URL } from '../routes';
 import { ThemeMode } from '../theme';
 
 type FooterLinkItem = { label: string; href: string; external?: boolean };
@@ -58,6 +58,7 @@ const footerColumns: FooterColumn[] = [
       { label: 'Book a demo', href: 'https://calendly.com/dstackai/discovery-call', external: true },
       { label: 'Terms of service', href: TERMS_URL },
       { label: 'Privacy policy', href: PRIVACY_URL },
+      { label: 'Imprint', href: IMPRINT_URL },
     ],
   },
 ];
@@ -112,7 +113,7 @@ export function SiteFooter({
           </nav>
         </div>
         <div className="footer-bar">
-          <span className="footer-copyright">© 2026, dstack Inc. All rights reserved.</span>
+          <span className="footer-copyright">© 2026, dstack GmbH. All rights reserved.</span>
           {/* After the copyright; shown only on tablet/mobile (on large screens the toggle lives in
               the header nav). */}
           <ThemeToggle theme={theme} onToggle={onToggleTheme} className="theme-toggle--footer" />

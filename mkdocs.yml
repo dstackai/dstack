@@ -11,7 +11,7 @@ repo_name: dstackai/dstack
 edit_uri: edit/master/mkdocs/
 
 #Copyright
-copyright: © 2026, dstack Inc. All rights reserved.
+copyright: © 2026, dstack GmbH. All rights reserved.
 
 # Source directory for site content
 docs_dir: mkdocs

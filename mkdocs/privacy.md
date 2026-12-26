@@ -9,6 +9,8 @@ hide:
 
 At dstack.ai, accessible from [https://dstack.ai](https://dstack.ai), one of our main priorities is the privacy of our visitors. This Privacy Policy document contains types of information that is collected and recorded by dstack.ai and how we use it. If you have additional questions or require more information about our Privacy Policy, do not hesitate to contact us. This Privacy Policy applies only to our online activities and is valid for visitors to our website with regards to the information that they shared and/or collect in dstack.ai. This policy is not applicable to any information collected offline or via channels other than this website.
 
+The controller responsible for processing your personal data is dstack GmbH, Franz-Joseph-Straße 11, 80801 Munich, Germany. You can reach us at [hello@dstack.ai](mailto:hello@dstack.ai).
+
 ## Consent
 
 By using our website, you hereby consent to our Privacy Policy and agree to its terms.
