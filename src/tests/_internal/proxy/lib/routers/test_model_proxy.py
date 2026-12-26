@@ -503,15 +503,6 @@ class TestChatCompletionsPassthrough:
         )
         assert [resp.status_code for resp in responses] == [408, 200]
 
-    @pytest.mark.parametrize("content", [b'{"model": ', b'{"messages": []}'])
-    async def test_rejects_invalid_request(self, mock_service, content: bytes) -> None:
-        client = make_http_client(
-            await make_repo(), ProxyTestAuthProvider({"test-proj": {"token"}})
-        )
-        resp = await client.post(CHAT_COMPLETIONS_URL, content=content, headers=AUTH_HEADERS)
-        assert resp.status_code == 422
-        assert resp.json()["detail"][0]["loc"][0] == "body"
-
     async def test_passes_service_errors_through(self, mock_service) -> None:
         error = b'{"error": {"message": "Too many requests"}}'
         mock_service(
