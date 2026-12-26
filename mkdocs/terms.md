@@ -56,7 +56,7 @@ We may suspend or terminate accounts that contain materially inaccurate informat
 
 **Payment.** We accept payment by major credit and debit cards through our third-party payment processor (currently Stripe). We may change accepted payment methods and payment processors at any time. By providing payment information, you authorize us and our payment processor to charge your selected method for credits you purchase. All amounts are in US dollars unless otherwise stated.
 
-**Automatic top-up.** While automatic top-up is enabled on your dstack Sky account, you authorize us to charge your saved payment method the amount you set, plus any applicable taxes, whenever your credit balance falls below the threshold you set.
+**Automatic top-up.** While automatic top-up is enabled on your dstack Sky account, you authorize us to charge your saved payment method the amount you set, plus taxes, if applicable, whenever your credit balance falls below the threshold you set.
 
 **Chargebacks.** If a bank, card issuer, or payment provider reverses a payment for your dstack Sky account, whenever made and including an automatic top-up, your obligation to pay for the credits purchased with that payment is reinstated. You are also liable for any dispute fees, unless you are not responsible for the reversal. We may deduct these amounts from your credit balance.
 
