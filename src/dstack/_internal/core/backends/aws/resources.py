@@ -1,7 +1,7 @@
 import re
 from collections import defaultdict
 from collections.abc import Collection
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import ROUND_FLOOR, Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -212,7 +212,6 @@ def create_instances_struct(
             "InstanceInterruptionBehavior": "terminate",
         }
         if max_price is not None:
-            # AWS interrupts the instance when the spot price grows above the max price.
             # Spot prices have 6 decimal places. Round downward.
             spot_max_price = Decimal(str(max_price)).quantize(
                 Decimal("0.000001"), rounding=ROUND_FLOOR
@@ -267,13 +266,11 @@ def get_spot_price_history(
     end_time: datetime,
 ) -> dict[str, list[SpotPrice]]:
     """
-    Returns the Linux spot prices of `instance_types` in `availability_zone` that were in effect
-    at `start_time` or took effect before `end_time`, by instance type, ordered by `timestamp`.
-    Reads all pages.
+    Returns the Linux spot prices by instance type, ordered by `timestamp`.
+    Each list starts with the price in effect at `start_time`, if AWS still has it.
     """
     paginator = ec2_client.get_paginator("describe_spot_price_history")
-    # With both a start and an end time, AWS also returns the last price change
-    # before the start time, that is, the price in effect at the start time.
+    # AWS returns the last price change before the start time only if the end time is set too
     pages = paginator.paginate(
         AvailabilityZone=availability_zone,
         InstanceTypes=sorted(instance_types),
@@ -285,10 +282,7 @@ def get_spot_price_history(
     for page in pages:
         for item in page["SpotPriceHistory"]:
             spot_prices[item["InstanceType"]].append(
-                SpotPrice(
-                    timestamp=item["Timestamp"].astimezone(timezone.utc),
-                    price=float(item["SpotPrice"]),
-                )
+                SpotPrice(timestamp=item["Timestamp"], price=float(item["SpotPrice"]))
             )
     for instance_type_spot_prices in spot_prices.values():
         instance_type_spot_prices.sort(key=lambda spot_price: spot_price.timestamp)

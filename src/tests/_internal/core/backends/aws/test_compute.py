@@ -1,12 +1,11 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Iterator, Optional, cast
 from unittest.mock import Mock, patch
 
 import boto3
 import botocore.exceptions
 import pytest
-import time_machine
 from botocore.stub import Stubber
 
 from dstack._internal.core.backends.aws.compute import AWSCompute
@@ -15,7 +14,11 @@ from dstack._internal.core.backends.aws.resources import allocate_and_associate_
 from dstack._internal.core.errors import ComputeError, NoCapacityAtPriceError, NoCapacityError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
-from dstack._internal.core.models.backends.spot_prices import SpotInstancePeriod, SpotPrice
+from dstack._internal.core.models.backends.spot_prices import (
+    SpotInstancePeriod,
+    SpotPrice,
+    SpotPriceHistory,
+)
 from dstack._internal.core.models.instances import InstanceOffer
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import JobProvisioningData, Requirements
@@ -569,12 +572,14 @@ def _get_spot_instance_period(
     started_at: datetime,
     start: datetime,
     end: datetime,
+    instance_id: str = "i-1",
     availability_zone: str = "us-east-1a",
     instance_type: str = "g6e.2xlarge",
 ) -> SpotInstancePeriod:
     provisioning_data = get_job_provisioning_data(
         region=REGION, availability_zone=availability_zone, spot=True
     )
+    provisioning_data.instance_id = instance_id
     provisioning_data.instance_type.name = instance_type
     return SpotInstancePeriod(
         provisioning_data=provisioning_data, started_at=started_at, start=start, end=end
@@ -590,11 +595,6 @@ def _dt(hour: int, minute: int = 0) -> datetime:
 
 
 class TestGetSpotPriceHistory:
-    @pytest.fixture(autouse=True)
-    def now(self) -> Iterator[None]:
-        with time_machine.travel(_dt(14, 15), tick=False):
-            yield
-
     def test_charges_each_hour_at_the_price_in_effect_at_its_beginning(
         self, compute: AWSCompute, ec2_client: Stubber
     ):
@@ -604,7 +604,7 @@ class TestGetSpotPriceHistory:
                 "SpotPriceHistory": [
                     # AWS returns the newest first
                     _get_spot_price_item("g6e.2xlarge", _dt(12), "1.2400"),
-                    # Changes within an hour, so applies from 12:00
+                    # Changes within an hour, so never applies
                     _get_spot_price_item("g6e.2xlarge", _dt(11, 30), "1.3000"),
                     _get_spot_price_item("g6e.2xlarge", _dt(10, 30), "1.2500"),
                     _get_spot_price_item("g6e.2xlarge", _dt(9), "1.2000"),
@@ -614,40 +614,25 @@ class TestGetSpotPriceHistory:
                 "AvailabilityZone": "us-east-1a",
                 "InstanceTypes": ["g6e.2xlarge"],
                 "ProductDescriptions": ["Linux/UNIX"],
-                "StartTime": _dt(10, 40),
+                "StartTime": _dt(10),
                 "EndTime": _dt(14),
             },
         )
-        period = _get_spot_instance_period(started_at=_dt(10, 40), start=_dt(10, 40), end=_dt(14))
+        period = _get_spot_instance_period(started_at=_dt(10, 40), start=_dt(10, 20), end=_dt(14))
         assert compute.get_spot_price_history([period]) == [
-            [
-                # The price in effect at the instance's start, for its first hour
-                SpotPrice(timestamp=_dt(10, 40), price=1.25),
-                SpotPrice(timestamp=_dt(12), price=1.24),
-            ]
+            SpotPriceHistory(
+                instance_id="i-1",
+                prices=[
+                    # The price in effect at the instance's start, for its first hour
+                    SpotPrice(timestamp=_dt(10, 20), price=1.25),
+                    SpotPrice(timestamp=_dt(11), price=1.25),
+                    SpotPrice(timestamp=_dt(12), price=1.24),
+                    SpotPrice(timestamp=_dt(13), price=1.24),
+                ],
+            )
         ]
 
-    def test_continues_a_period_within_an_hour_at_the_price_of_that_hour(
-        self, compute: AWSCompute, ec2_client: Stubber
-    ):
-        ec2_client.add_response(
-            "describe_spot_price_history",
-            {
-                "SpotPriceHistory": [
-                    _get_spot_price_item("g6e.2xlarge", _dt(11, 30), "1.3000"),
-                    _get_spot_price_item("g6e.2xlarge", _dt(9), "1.2000"),
-                ]
-            },
-        )
-        period = _get_spot_instance_period(started_at=_dt(10, 40), start=_dt(11, 45), end=_dt(13))
-        assert compute.get_spot_price_history([period]) == [
-            [
-                SpotPrice(timestamp=_dt(11, 45), price=1.2),
-                SpotPrice(timestamp=_dt(12), price=1.3),
-            ]
-        ]
-
-    def test_requests_each_availability_zone_once_and_skips_a_failed_one(
+    def test_requests_each_availability_zone_once_and_leaves_out_a_failed_one(
         self, compute: AWSCompute, ec2_client: Stubber
     ):
         ec2_client.add_response(
@@ -670,38 +655,33 @@ class TestGetSpotPriceHistory:
         periods = [
             _get_spot_instance_period(started_at=_dt(10), start=_dt(13), end=_dt(14)),
             _get_spot_instance_period(
-                started_at=_dt(10), start=_dt(13), end=_dt(14), availability_zone="us-east-1b"
+                started_at=_dt(10),
+                start=_dt(13),
+                end=_dt(14),
+                instance_id="i-2",
+                availability_zone="us-east-1b",
             ),
             _get_spot_instance_period(
-                started_at=_dt(10), start=_dt(12), end=_dt(14), instance_type="g7e.2xlarge"
+                started_at=_dt(10),
+                start=_dt(12, 30),
+                end=_dt(13),
+                instance_id="i-3",
+                instance_type="g7e.2xlarge",
             ),
         ]
         assert compute.get_spot_price_history(periods) == [
-            [SpotPrice(timestamp=_dt(13), price=1.2)],
-            None,
-            [SpotPrice(timestamp=_dt(12), price=2.5)],
+            SpotPriceHistory(instance_id="i-1", prices=[SpotPrice(timestamp=_dt(13), price=1.2)]),
+            SpotPriceHistory(
+                instance_id="i-3", prices=[SpotPrice(timestamp=_dt(12, 30), price=2.5)]
+            ),
         ]
 
-    def test_leaves_the_period_to_a_later_call_if_aws_returns_no_price_at_its_start(
-        self, compute: AWSCompute, ec2_client: Stubber
-    ):
+    def test_returns_the_prices_aws_still_has(self, compute: AWSCompute, ec2_client: Stubber):
         ec2_client.add_response(
             "describe_spot_price_history",
             {"SpotPriceHistory": [_get_spot_price_item("g6e.2xlarge", _dt(12), "1.2400")]},
         )
-        period = _get_spot_instance_period(started_at=_dt(10), start=_dt(11), end=_dt(14))
-        assert compute.get_spot_price_history([period]) == [None]
-
-    def test_returns_the_prices_aws_still_has_if_the_period_starts_before_its_history(
-        self, compute: AWSCompute, ec2_client: Stubber
-    ):
-        timestamp = _dt(12) - timedelta(days=80)
-        ec2_client.add_response(
-            "describe_spot_price_history",
-            {"SpotPriceHistory": [_get_spot_price_item("g6e.2xlarge", timestamp, "1.2400")]},
-        )
-        started_at = _dt(10) - timedelta(days=100)
-        period = _get_spot_instance_period(started_at=started_at, start=started_at, end=_dt(14))
+        period = _get_spot_instance_period(started_at=_dt(10), start=_dt(10), end=_dt(13))
         assert compute.get_spot_price_history([period]) == [
-            [SpotPrice(timestamp=timestamp, price=1.24)]
+            SpotPriceHistory(instance_id="i-1", prices=[SpotPrice(timestamp=_dt(12), price=1.24)])
         ]

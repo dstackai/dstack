@@ -5,19 +5,23 @@ from dstack._internal.core.models.runs import JobProvisioningData
 
 
 class SpotInstancePeriod(CoreModel):
-    """
-    A part of a spot instance's life to get the spot prices of.
-    """
-
     provisioning_data: JobProvisioningData
     started_at: datetime
-    """When the instance started. Providers that fix a price at the instance's start need it."""
+    """`started_at` is when the provider started the instance, not the start of the period."""
     start: datetime
     end: datetime
 
 
 class SpotPrice(CoreModel):
     timestamp: datetime
-    """The price applies from this time."""
+    """`timestamp` is when the price starts to apply."""
     price: float
-    """In dollars per hour."""
+    """`price` is per hour for the whole instance, in dollars."""
+
+
+class SpotPriceHistory(CoreModel):
+    instance_id: str
+    prices: list[SpotPrice]
+    """`prices` are ordered by `timestamp`. The first one applies from the period's `start`,
+    or from later if the provider no longer has the earlier prices.
+    """

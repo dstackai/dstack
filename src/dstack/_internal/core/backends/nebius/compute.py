@@ -5,7 +5,7 @@ import time
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from functools import cached_property
 from typing import List, Optional
@@ -15,6 +15,7 @@ from cachetools.keys import hashkey
 from grpc import StatusCode
 from nebius.aio.service_error import RequestError
 from nebius.api.nebius.billing.v1 import PricingPolicy, PricingPolicyStatus
+from nebius.api.nebius.billing.v1alpha1 import SpotPriceSeries
 from nebius.api.nebius.capacity.v1 import ResourceAdvice, ResourceAdviceStatus
 from nebius.api.nebius.common.v1 import ResourceMetadata
 from nebius.api.nebius.compute.v1 import Disk, DiskStatus, Instance, InstanceStatus
@@ -59,7 +60,11 @@ from dstack._internal.core.models.backends.orphans import (
     ResourceListing,
     ResourceListingFailure,
 )
-from dstack._internal.core.models.backends.spot_prices import SpotInstancePeriod, SpotPrice
+from dstack._internal.core.models.backends.spot_prices import (
+    SpotInstancePeriod,
+    SpotPrice,
+    SpotPriceHistory,
+)
 from dstack._internal.core.models.common import (
     CoreModel,
     validate_extra_ignore,
@@ -70,6 +75,7 @@ from dstack._internal.core.models.instances import (
     InstanceConfiguration,
     InstanceOffer,
     InstanceOfferWithAvailability,
+    InstanceType,
 )
 from dstack._internal.core.models.placement import (
     PlacementGroup,
@@ -130,19 +136,11 @@ The name prefix of pricing policies that spot instances share. Their names have 
 """
 UNUSED_PRICING_POLICY_MIN_AGE = timedelta(hours=1)
 """
-How long a pricing policy is kept after its creation even if no instance references it.
-Instances are launched with different max prices, and a policy is not referenced until
-its instance is created, so a launch that creates a policy would delete the policy
-another launch still needs.
+How long a pricing policy is kept after its creation even if no instance references it:
+a policy is created before the instance that will reference it.
 """
-SPOT_PRICE_STEP = timedelta(minutes=15)
-"""
-Nebius's price history has one price for each quarter of an hour.
-"""
-SPOT_PRICE_REQUEST_PERIOD = timedelta(days=7)
-"""
-Nebius returns the spot prices of at most 7 days per request.
-"""
+PRICING_POLICY_MAX_PRICE_LIMIT = Decimal("89.999")
+"""The highest max price per GPU that Nebius accepts in a pricing policy."""
 SPOT_PRICE_HISTORY_PERIOD = timedelta(days=30) - timedelta(hours=1)
 """
 Nebius keeps the spot prices of the last 30 days and rejects a request that starts earlier.
@@ -329,12 +327,9 @@ class NebiusCompute(
                 self._sdk,
                 project_id=project_id,
                 platform=platform,
-                # Nebius stops the instance when the spot price grows above the max price
                 max_price=pricing_policy_max_price,
             )
-            max_price = float(
-                pricing_policy_max_price * _get_pricing_policy_price_units(instance_offer)
-            )
+            max_price = float(pricing_policy_max_price * _get_price_units(instance_offer.instance))
         create_instance_op = resources.create_instance(
             sdk=self._sdk,
             name=instance_name,
@@ -457,25 +452,28 @@ class NebiusCompute(
         except RequestError as e:
             raise ComputeError(f"Failed to delete resource group {group.provider_ref}: {e}") from e
 
-    def get_spot_price_history(
-        self, periods: list[SpotInstancePeriod]
-    ) -> list[Optional[list[SpotPrice]]]:
+    def get_spot_price_history(self, periods: list[SpotInstancePeriod]) -> list[SpotPriceHistory]:
         if len(periods) == 0:
             return []
         history_start_time = _get_quarter_start(get_current_datetime() - SPOT_PRICE_HISTORY_PERIOD)
-        start_time = max(
-            _get_quarter_start(min(period.start for period in periods)), history_start_time
-        )
-        end_time = _get_quarter_end(max(period.end for period in periods))
+        start_time = _get_quarter_start(min(period.start for period in periods))
+        end_time = _get_quarter_start(max(period.end for period in periods))
         try:
-            platform_spot_prices = _get_platform_spot_prices(self._sdk, start_time, end_time)
+            series = resources.list_spot_price_series(
+                self._sdk,
+                start_time=max(start_time, history_start_time),
+                end_time=end_time + resources.SPOT_PRICE_STEP,
+            )
         except RequestError as e:
             logger.warning("Failed to get spot prices: %s", e)
-            return [None for _ in periods]
-        return [
-            _get_instance_spot_prices(period, platform_spot_prices, history_start_time)
-            for period in periods
-        ]
+            return []
+        history: list[SpotPriceHistory] = []
+        for period in periods:
+            prices = _get_instance_spot_prices(period, series, history_start_time)
+            if prices is not None:
+                instance_id = period.provisioning_data.instance_id
+                history.append(SpotPriceHistory(instance_id=instance_id, prices=prices))
+        return history
 
     def create_placement_group(
         self,
@@ -564,8 +562,7 @@ class NebiusInstanceBackendData(CoreModel):
     """The create instance operation. If the instance fails to start, the operation
     tells whether Nebius had no capacity."""
     is_preemptible_flat_rate: bool = False
-    """`NebiusOfferBackendData.is_preemptible_flat_rate` of the instance's offer.
-    Not set for instances created before the spot price history was added."""
+    """`NebiusOfferBackendData.is_preemptible_flat_rate` of the instance's offer."""
 
     @classmethod
     def load(cls, raw: Optional[str]) -> "NebiusInstanceBackendData":
@@ -780,7 +777,6 @@ def _get_or_create_pricing_policy(
             pricing_policy = resources.get_pricing_policy(sdk, op.resource_id)
     pricing_policy = _wait_for_pricing_policy(sdk, pricing_policy)
     if not _is_shared_pricing_policy(pricing_policy, platform):
-        # The max price keeps the spot price from growing above the instance's `max_price`
         raise BackendError(
             f"Pricing policy {name} was changed: its platform or max price doesn't match its name"
         )
@@ -1138,90 +1134,47 @@ def _get_quarter_start(timestamp: datetime) -> datetime:
     return timestamp.replace(minute=timestamp.minute // 15 * 15, second=0, microsecond=0)
 
 
-def _get_quarter_end(timestamp: datetime) -> datetime:
-    quarter_start = _get_quarter_start(timestamp)
-    return quarter_start if quarter_start == timestamp else quarter_start + SPOT_PRICE_STEP
-
-
-def _get_platform_spot_prices(
-    sdk: SDK, start_time: datetime, end_time: datetime
-) -> dict[tuple[str, str], dict[datetime, float]]:
-    """
-    Returns the spot prices per GPU hour in effect at each quarter of an hour
-    from `start_time` to `end_time`, by region and platform.
-    """
-    platform_spot_prices: dict[tuple[str, str], dict[datetime, float]] = defaultdict(dict)
-    platform_sku_ids: dict[tuple[str, str], set[str]] = defaultdict(set)
-    # A point's timestamp is the end of its step
-    request_start_time = start_time - SPOT_PRICE_STEP
-    while request_start_time < end_time:
-        request_end_time = min(request_start_time + SPOT_PRICE_REQUEST_PERIOD, end_time)
-        # A request returns the prices of all platforms in all regions
-        for series in resources.list_spot_price_series(
-            sdk, start_time=request_start_time, end_time=request_end_time
-        ):
-            platform = (series.region, series.compute_instance.platform)
-            platform_sku_ids[platform].add(series.sku_id)
-            for point in series.points:
-                timestamp = get_or_error(point.timestamp).astimezone(timezone.utc)
-                platform_spot_prices[platform][timestamp] = float(point.value)
-        request_start_time = request_end_time
-    for (region, platform), sku_ids in platform_sku_ids.items():
-        if len(sku_ids) > 1:
-            # Which of the series its instances are charged by is not known
-            logger.warning(
-                "Nebius returned %s spot price series of %s in %s", len(sku_ids), platform, region
-            )
-            platform_spot_prices.pop((region, platform), None)
-    return dict(platform_spot_prices)
-
-
 def _get_instance_spot_prices(
-    period: SpotInstancePeriod,
-    platform_spot_prices: dict[tuple[str, str], dict[datetime, float]],
-    history_start_time: datetime,
+    period: SpotInstancePeriod, series: list[SpotPriceSeries], history_start_time: datetime
 ) -> Optional[list[SpotPrice]]:
     """
-    Returns the prices of the instance in `period`, or `None`
-    if `platform_spot_prices` lack some of them. `platform_spot_prices` are the spot prices
-    per GPU hour in effect at each quarter of an hour since `history_start_time`,
-    by region and platform.
-
-    Nebius charges a running instance a new spot price from the minute the price changes.
-    The history has no such minute, only the price at each quarter of an hour, so the instance's
-    time within a quarter is priced at the higher of the prices at the quarter's start and end.
+    Nebius charges a new spot price from the minute it changes, but its history has only
+    the price at each quarter of an hour. So a quarter is priced at the higher of the prices
+    at its start and end. Returns `None` if the history lacks one of them.
     """
     provisioning_data = period.provisioning_data
     backend_data = NebiusInstanceBackendData.load(provisioning_data.backend_data)
     if backend_data.is_preemptible_flat_rate:
         return [SpotPrice(timestamp=period.start, price=provisioning_data.price)]
+    region = provisioning_data.region
     platform, _ = provisioning_data.instance_type.name.split()
-    spot_prices = platform_spot_prices.get((provisioning_data.region, platform), {})
-    gpus = len(provisioning_data.instance_type.resources.gpus) or 1
+    platform_series = [
+        s for s in series if s.region == region and s.compute_instance.platform == platform
+    ]
+    if len({s.sku_id for s in platform_series}) > 1:
+        logger.warning("Several spot price SKUs of %s in %s", platform, region)
+        # It is not known which SKU the instance is charged by
+        platform_series = []
+    price_units = _get_price_units(provisioning_data.instance_type)
+    prices = {
+        get_or_error(p.timestamp): float(p.value) * price_units
+        for s in platform_series
+        for p in s.points
+    }
     instance_spot_prices: list[SpotPrice] = []
     quarter_start = max(_get_quarter_start(period.start), history_start_time)
     while quarter_start < period.end:
-        quarter_end = quarter_start + SPOT_PRICE_STEP
-        if quarter_start not in spot_prices or quarter_end not in spot_prices:
-            logger.warning(
-                "Nebius returned no spot price of %s in %s at %s or %s",
-                platform,
-                provisioning_data.region,
-                quarter_start,
-                quarter_end,
-            )
+        quarter_end = quarter_start + resources.SPOT_PRICE_STEP
+        if quarter_start not in prices or quarter_end not in prices:
+            logger.warning("No spot prices of %s in %s from %s", platform, region, quarter_start)
             return None
-        prices = [spot_prices[quarter_start] * gpus, spot_prices[quarter_end] * gpus]
-        price = max(prices)
-        max_price = provisioning_data.max_price
-        if max_price is not None and price > max_price:
-            # Nebius stops the instance when the spot price grows above the max price,
-            # so the instance was not charged the higher price
-            price = min(prices)
-        if len(instance_spot_prices) == 0 or instance_spot_prices[-1].price != price:
-            instance_spot_prices.append(
-                SpotPrice(timestamp=max(quarter_start, period.start), price=price)
-            )
+        price = max(prices[quarter_start], prices[quarter_end])
+        if provisioning_data.max_price is not None and price > provisioning_data.max_price:
+            # The instance was interrupted before it was charged the higher price
+            price = min(prices[quarter_start], prices[quarter_end])
+        instance_spot_prices.append(
+            SpotPrice(timestamp=max(quarter_start, period.start), price=price)
+        )
         quarter_start = quarter_end
     return instance_spot_prices
 
@@ -1232,14 +1185,12 @@ def _supported_instances(offer: InstanceOffer) -> bool:
 
 
 def _get_pricing_policy_max_price(offer: InstanceOffer, max_price: float) -> Decimal:
-    """
-    Returns the max price of a pricing policy that keeps the price per hour of an instance
-    of `offer` within `max_price`.
-    """
+    price = Decimal(str(max_price)) / _get_price_units(offer.instance)
     # Pricing policies allow at most 3 decimal places. Round downward.
-    price = Decimal(str(max_price)) / _get_pricing_policy_price_units(offer)
-    return price.quantize(Decimal("0.001"), rounding=ROUND_FLOOR)
+    return min(price, PRICING_POLICY_MAX_PRICE_LIMIT).quantize(
+        Decimal("0.001"), rounding=ROUND_FLOOR
+    )
 
 
-def _get_pricing_policy_price_units(offer: InstanceOffer) -> int:
-    return len(offer.instance.resources.gpus) or 1
+def _get_price_units(instance_type: InstanceType) -> int:
+    return len(instance_type.resources.gpus) or 1

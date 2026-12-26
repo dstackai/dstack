@@ -165,10 +165,8 @@ class InstanceConfiguration(CoreModel):
     instance_id: Optional[str] = None
     reservation: Optional[str] = None
     max_price: Optional[float] = None
-    """`max_price` is the max price per hour the instance is requested with. A backend that
-    can limit the price of a running spot instance requests the instance so that the provider
-    interrupts it when its spot price grows above `max_price`, and returns the limit as
-    `JobProvisioningData.max_price`.
+    """`max_price` is the price per hour above which the provider should interrupt a spot instance.
+    Backends that support it return the limit they set as `JobProvisioningData.max_price`.
     """
     volumes: Optional[List[Volume]] = None
     tags: Optional[Dict[str, str]] = None

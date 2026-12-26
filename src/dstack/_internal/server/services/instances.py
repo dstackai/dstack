@@ -636,9 +636,8 @@ def instance_matches_constraints(
     the effective offer (see `get_instance_effective_offer()`). To check the offer the instance
     was provisioned from, match it with `get_instance_offer()` instead of passing `offer_matcher`.
 
-    `max_price` is checked against the price limit of a spot instance
-    (`JobProvisioningData.max_price`): the instance does not match if its price can grow
-    above `max_price`. An instance without a known limit matches.
+    `max_price` is checked against the instance's price limit (`JobProvisioningData.max_price`),
+    not against its price.
     """
     jpd = _get_provisioning_data(instance, instance_data_cache)
     if jpd is not None:
@@ -656,9 +655,7 @@ def instance_matches_constraints(
             and jpd.availability_zone.lower() not in [z.lower() for z in zones]
         ):
             return False
-        # TODO: An instance without a known price limit matches any `max_price`, so the price
-        # of a spot instance provisioned without `max_price` can grow above the `max_price`
-        # of the run that reuses it.
+        # TODO: The price of a spot instance without a limit can grow above `max_price`
         if max_price is not None and jpd.max_price is not None and jpd.max_price > max_price:
             return False
 
