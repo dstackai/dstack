@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import Dict, Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -11,6 +12,7 @@ from dstack._internal.core.backends.verda.compute import (
     _create_startup_script,
     _get_vm_image_id,
 )
+from dstack._internal.core.backends.verda.models import VerdaConfig, VerdaCreds
 from dstack._internal.core.errors import BackendError, NoCapacityError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.instances import (
@@ -23,6 +25,20 @@ from dstack._internal.core.models.instances import (
     Resources,
     SSHKey,
 )
+from dstack._internal.core.models.resources import ResourcesSpec
+from dstack._internal.core.models.runs import Requirements
+
+PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINOmx0T+hBRaJ6jCi21ZYe2NW3EZS8e0Mdwl+yZJt+kD"
+
+
+def _compute(os_volume_ids: Optional[Dict[str, str]] = None) -> VerdaCompute:
+    config = VerdaConfig(
+        type="verda",
+        creds=VerdaCreds(client_id="client-id", client_secret="client-secret"),
+        os_volume_ids=os_volume_ids,
+    )
+    with patch("dstack._internal.core.backends.verda.compute.VerdaClient"):
+        return VerdaCompute(config, BackendType.VERDA)
 
 
 def _offer(spot: bool, name: str = "SOME.INSTANCE", region: str = "FIN-01") -> InstanceOffer:
@@ -142,8 +158,7 @@ class TestGetVMImageId:
 
 class TestCreateInstance:
     def test_cleans_up_created_ssh_keys_if_later_ssh_key_create_fails(self):
-        compute = VerdaCompute.__new__(VerdaCompute)
-        compute.client = MagicMock()
+        compute = _compute()
 
         instance_offer = _instance_offer()
         instance_config = _instance_config(["ssh-rsa test-1", "ssh-rsa test-2"])
@@ -175,8 +190,7 @@ class TestCreateInstance:
         delete_ssh_keys.assert_called_once_with(compute.client, ["ssh-key-id-1"])
 
     def test_cleans_up_ssh_keys_if_startup_script_create_fails(self):
-        compute = VerdaCompute.__new__(VerdaCompute)
-        compute.client = MagicMock()
+        compute = _compute()
 
         instance_offer = _instance_offer()
         instance_config = _instance_config(["ssh-rsa test-1", "ssh-rsa test-2"])
@@ -208,8 +222,7 @@ class TestCreateInstance:
         delete_ssh_keys.assert_called_once_with(compute.client, ["ssh-key-id-1", "ssh-key-id-2"])
 
     def test_cleans_up_startup_script_if_deploy_fails(self):
-        compute = VerdaCompute.__new__(VerdaCompute)
-        compute.client = MagicMock()
+        compute = _compute()
 
         instance_offer = _instance_offer()
         instance_config = _instance_config(["ssh-rsa test"])
@@ -249,8 +262,7 @@ class TestCreateInstance:
         delete_ssh_keys.assert_called_once_with(compute.client, ["ssh-key-id"])
 
     def test_stores_ssh_key_ids_in_backend_data(self):
-        compute = VerdaCompute.__new__(VerdaCompute)
-        compute.client = MagicMock()
+        compute = _compute()
 
         instance_offer = _instance_offer()
         instance_config = _instance_config(["ssh-rsa test-1", "ssh-rsa test-2"])
@@ -287,6 +299,104 @@ class TestCreateInstance:
         backend_data = VerdaInstanceBackendData.load(jpd.backend_data)
         assert backend_data.startup_script_id == "startup-script-id"
         assert backend_data.ssh_key_ids == ["ssh-key-id-1", "ssh-key-id-2"]
+
+    def test_boots_from_os_volume_clone(self):
+        compute = _compute(
+            os_volume_ids={"FIN-01": "os-volume-id", "FIN-03": "other-os-volume-id"}
+        )
+        compute.client = MagicMock()
+        compute.client.volumes.clone.return_value = SimpleNamespace(id="clone-id")
+        compute.client.volumes.get_by_id.return_value = SimpleNamespace(status="detached")
+        provider_instance = SimpleNamespace(id="provider-instance-id", location="FIN-01")
+
+        with (
+            patch(
+                "dstack._internal.core.backends.verda.compute.generate_unique_instance_name",
+                return_value="verda-one-node-0",
+            ),
+            patch(
+                "dstack._internal.core.backends.verda.compute.get_shim_commands",
+                return_value=["echo ready"],
+            ),
+            patch(
+                "dstack._internal.core.backends.verda.compute._create_ssh_key"
+            ) as create_ssh_key,
+            patch(
+                "dstack._internal.core.backends.verda.compute._create_startup_script",
+                return_value="startup-script-id",
+            ) as create_startup_script,
+            patch(
+                "dstack._internal.core.backends.verda.compute._deploy_instance",
+                return_value=provider_instance,
+            ) as deploy_instance,
+        ):
+            compute.create_instance(_instance_offer(), _instance_config([PUBLIC_KEY]), None)
+
+        compute.client.volumes.clone.assert_called_once_with(
+            "os-volume-id", name="verda-one-node-0"
+        )
+        # Verda rejects new SSH keys for existing OS volumes, so the startup script adds them.
+        create_ssh_key.assert_not_called()
+        assert PUBLIC_KEY in create_startup_script.call_args.kwargs["script"]
+        deploy_kwargs = deploy_instance.call_args.kwargs
+        assert deploy_kwargs["image"] == "clone-id"
+        assert deploy_kwargs["ssh_key_ids"] == []
+        assert deploy_kwargs["disk_size"] is None
+
+    def test_deletes_os_volume_clone_if_deploy_fails(self):
+        compute = _compute(os_volume_ids={"FIN-01": "os-volume-id"})
+        compute.client = MagicMock()
+        compute.client.volumes.clone.return_value = SimpleNamespace(id="clone-id")
+        compute.client.volumes.get_by_id.return_value = SimpleNamespace(status="detached")
+
+        with (
+            patch(
+                "dstack._internal.core.backends.verda.compute.get_shim_commands",
+                return_value=["echo ready"],
+            ),
+            patch(
+                "dstack._internal.core.backends.verda.compute._create_startup_script",
+                return_value="startup-script-id",
+            ),
+            patch(
+                "dstack._internal.core.backends.verda.compute._deploy_instance",
+                side_effect=NoCapacityError("no capacity"),
+            ),
+        ):
+            with pytest.raises(NoCapacityError):
+                compute.create_instance(_instance_offer(), _instance_config([PUBLIC_KEY]), None)
+
+        compute.client.volumes.delete.assert_called_once_with("clone-id", is_permanent=True)
+
+
+class TestGetOffers:
+    def test_os_volumes_fix_offer_regions_and_disk(self):
+        compute = _compute(os_volume_ids={"FIN-01": "volume-200gb", "FIN-03": "volume-100gb"})
+        compute.client = MagicMock()
+        volume_sizes = {"volume-200gb": 200, "volume-100gb": 100}
+        compute.client.volumes.get_by_id.side_effect = lambda volume_id: SimpleNamespace(
+            size=volume_sizes[volume_id]
+        )
+        compute.client.instances.get_availabilities.return_value = []
+
+        with patch(
+            "dstack._internal.core.backends.verda.compute.get_catalog_offers",
+            return_value=[
+                _offer(spot=False, region="FIN-01"),
+                _offer(spot=False, region="FIN-02"),
+                _offer(spot=False, region="FIN-03"),
+            ],
+        ):
+            offers = compute.get_offers(
+                Requirements(resources=ResourcesSpec()),
+                full_offers=False,
+                unallocated_resources=False,
+            )
+
+        assert [(o.region, o.instance.resources.disk.size_mib) for o in offers] == [
+            ("FIN-01", 200 * 1024),
+            ("FIN-03", 100 * 1024),
+        ]
 
 
 class TestGetOffersWithAvailability:

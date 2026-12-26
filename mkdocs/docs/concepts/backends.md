@@ -940,6 +940,38 @@ projects:
 
 </div>
 
+??? info "OS volume"
+    By default, `dstack` creates instances from a Verda OS image with Docker and NVIDIA drivers.
+    To boot instances from your own OS volumes, e.g. ones with Docker images already pulled, set the `os_volume_ids` property to the mapping from regions to OS volume IDs:
+
+    ```yaml
+    projects:
+      - name: main
+        backends:
+          - type: verda
+            creds:
+              type: api_key
+              client_id: xfaHBqYEsArqhKWX-e52x3HH7w8T
+              client_secret: B5ZU5Qx9Nt8oGMlmMhNI3iglK8bjMhagTbylZy4WzncZe39995f7Vxh8
+
+            os_volume_ids:
+              FIN-01: 12345678-1234-1234-1234-123456789abc
+              FIN-03: 87654321-4321-4321-4321-cba987654321
+    ```
+
+    Each instance boots from its own clone of the volume in its region. The clone is deleted along with the instance, and the volume itself is never modified.
+    `dstack` waits for the clone to be ready before creating the instance, for up to 2 minutes.
+    Instances are provisioned only in the regions with an OS volume, and their disk size is the size of the volume.
+
+    !!! info "Volume requirements"
+        * The volume is detached
+        * SSH server listening on port 22 that allows the `root` user to log in with a key
+        * Docker is installed
+        * (For NVIDIA instances) NVIDIA/CUDA drivers and NVIDIA Container Toolkit are installed
+        * The volume size meets the `disk` requirement of runs (`100GB..` by default)
+
+    SSH keys already authorized on the volume stay authorized on every instance.
+
 ### AMD Developer Cloud
 Log into your [AMD Developer Cloud](https://amd.digitalocean.com/login) account. Click `API` in the sidebar and click the button `Generate New Token`. 
 
