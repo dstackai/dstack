@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Sequence
 from collections.abc import Container as ContainerT
 from contextlib import contextmanager
+from datetime import datetime
 from tempfile import NamedTemporaryFile
 from typing import Any, Dict, Optional
 
@@ -24,6 +25,11 @@ from nebius.api.nebius.billing.v1 import (
     PricingPolicy,
     PricingPolicyServiceClient,
     PricingPolicySpec,
+)
+from nebius.api.nebius.billing.v1alpha1 import (
+    ListSpotPriceSeriesRequest,
+    SpotPriceSeries,
+    SpotPriceServiceClient,
 )
 from nebius.api.nebius.capacity.v1 import (
     ListResourceAdviceRequest,
@@ -238,6 +244,38 @@ def list_resource_advice(sdk: SDK, tenant_id: str) -> list[ResourceAdvice]:
         lambda page_token: client.list(
             ListResourceAdviceRequest(
                 parent_id=tenant_id, page_size=LIST_PAGE_SIZE, page_token=page_token
+            ),
+            timeout=REQUEST_TIMEOUT,
+            auth_options=REQUEST_AUTH_OPTIONS,
+        )
+    )
+
+
+def list_spot_price_series(
+    sdk: SDK, start_time: datetime, end_time: datetime
+) -> list[SpotPriceSeries]:
+    """
+    Returns the spot prices of all platforms in all regions between `start_time` and `end_time`.
+    A series has a point for each quarter of an hour after `start_time`: the last price
+    per GPU hour before the point's `timestamp`. `start_time` must be within the last 30 days,
+    and `end_time` within 7 days of it.
+    """
+    aggregation = ListSpotPriceSeriesRequest.Aggregation
+    client = SpotPriceServiceClient(sdk)
+    return _list_all_pages(
+        lambda page_token: client.list_series(
+            ListSpotPriceSeriesRequest(
+                filters=ListSpotPriceSeriesRequest.Filters(
+                    start_time=start_time, end_time=end_time
+                ),
+                # A point's timestamp is the end of its 15-minute step,
+                # so the last price of the step is the price right before the timestamp.
+                aggregation=aggregation(
+                    granularity=aggregation.Granularity.GRANULARITY_MINUTE_15,
+                    method=aggregation.Method.METHOD_LAST_PRICE,
+                ),
+                page_size=LIST_PAGE_SIZE,
+                page_token=page_token,
             ),
             timeout=REQUEST_TIMEOUT,
             auth_options=REQUEST_AUTH_OPTIONS,

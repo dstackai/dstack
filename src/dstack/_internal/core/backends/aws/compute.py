@@ -3,6 +3,7 @@ from collections import defaultdict
 from collections.abc import Container, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -36,6 +37,7 @@ from dstack._internal.core.backends.base.compute import (
     ComputeWithPrivilegedSupport,
     ComputeWithReservationSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithSpotPriceHistorySupport,
     ComputeWithVolumeSupport,
     generate_unique_gateway_instance_name,
     generate_unique_instance_name,
@@ -62,6 +64,7 @@ from dstack._internal.core.models.backends.orphans import (
     ResourceListing,
     ResourceListingFailure,
 )
+from dstack._internal.core.models.backends.spot_prices import SpotInstancePeriod, SpotPrice
 from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
 from dstack._internal.core.models.gateways import (
     GatewayLoadBalancerConfiguration,
@@ -88,13 +91,15 @@ from dstack._internal.core.models.volumes import (
     VolumeAttachmentData,
     VolumeProvisioningData,
 )
-from dstack._internal.utils.common import get_or_error
+from dstack._internal.utils.common import get_current_datetime, get_or_error
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
 # gp2 volumes can be 1GB-16TB, dstack AMIs are 100GB
 CONFIGURABLE_DISK_SIZE = Range[Memory](min=Memory.parse("100GB"), max=Memory.parse("16TB"))
 DEFAULT_GATEWAY_INSTANCE_TYPE = "t3.micro"
+# How far back AWS keeps the spot price history
+SPOT_PRICE_HISTORY_PERIOD = timedelta(days=90)
 
 
 class AWSGatewayBackendData(CoreModel):
@@ -146,6 +151,7 @@ class AWSCompute(
     ComputeWithPrivateGatewaySupport,
     ComputeWithVolumeSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithSpotPriceHistorySupport,
     Compute,
 ):
     def __init__(
@@ -329,6 +335,27 @@ class AWSCompute(
                 aws_resources.release_eip(ec2_client=ec2_client, allocation_id=allocation_id)
         except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError) as e:
             raise ComputeError(f"Failed to delete resource group {group.provider_ref}: {e}") from e
+
+    def get_spot_price_history(
+        self, periods: list[SpotInstancePeriod]
+    ) -> list[Optional[list[SpotPrice]]]:
+        history: list[Optional[list[SpotPrice]]] = [[] for _ in periods]
+        # AWS takes one availability zone per request
+        zone_period_nums: dict[tuple[str, str], list[int]] = defaultdict(list)
+        for num, period in enumerate(periods):
+            provisioning_data = period.provisioning_data
+            if provisioning_data.availability_zone is not None:
+                zone = (provisioning_data.region, provisioning_data.availability_zone)
+                zone_period_nums[zone].append(num)
+        for (region, availability_zone), period_nums in zone_period_nums.items():
+            zone_history = _get_zone_spot_price_history(
+                ec2_client=self.session.client("ec2", region_name=region),
+                availability_zone=availability_zone,
+                periods=[periods[num] for num in period_nums],
+            )
+            for num, instance_spot_prices in zip(period_nums, zone_history):
+                history[num] = instance_spot_prices
+        return history
 
     def create_instance(
         self,
@@ -1491,6 +1518,83 @@ def _has_quota(quotas: Dict[str, int], instance_name: str) -> Optional[bool]:
     if quota is None:
         return None
     return quota > 0
+
+
+def _get_spot_price_time(period: SpotInstancePeriod) -> datetime:
+    """
+    Returns the time whose spot price AWS charges the instance at the start of `period`.
+    """
+    hour_start = period.start.replace(minute=0, second=0, microsecond=0)
+    return max(hour_start, period.started_at)
+
+
+def _get_zone_spot_price_history(
+    ec2_client: botocore.client.BaseClient,
+    availability_zone: str,
+    periods: list[SpotInstancePeriod],
+) -> list[Optional[list[SpotPrice]]]:
+    try:
+        spot_prices = aws_resources.get_spot_price_history(
+            ec2_client=ec2_client,
+            availability_zone=availability_zone,
+            instance_types={period.provisioning_data.instance_type.name for period in periods},
+            start_time=min(_get_spot_price_time(period) for period in periods),
+            end_time=max(period.end for period in periods),
+        )
+    except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError) as e:
+        logger.warning("Failed to get spot prices in %s: %s", availability_zone, e)
+        return [None for _ in periods]
+    return [
+        _get_instance_spot_prices(
+            period, spot_prices.get(period.provisioning_data.instance_type.name, [])
+        )
+        for period in periods
+    ]
+
+
+def _get_instance_spot_prices(
+    period: SpotInstancePeriod, spot_prices: list[SpotPrice]
+) -> Optional[list[SpotPrice]]:
+    """
+    Returns the prices AWS charged the instance in `period`, or `None` if `spot_prices`
+    lack the price at its start. `spot_prices` are the spot prices of its instance type
+    in its availability zone, ordered by `timestamp`.
+
+    AWS charges the instance's time within each UTC hour at the spot price in effect
+    at the beginning of that time: the start of the hour, or the instance's start
+    in its first hour. A spot price that changes within an hour applies from the next hour.
+    """
+    spot_price_time = _get_spot_price_time(period)
+    if (
+        len(spot_prices) == 0 or spot_prices[0].timestamp > spot_price_time
+    ) and spot_price_time >= get_current_datetime() - SPOT_PRICE_HISTORY_PERIOD:
+        # Not expected: AWS returns the price in effect at the start time of a request
+        logger.warning(
+            "AWS returned no spot price of %s in %s in effect at %s",
+            period.provisioning_data.instance_type.name,
+            period.provisioning_data.availability_zone,
+            spot_price_time,
+        )
+        return None
+    instance_spot_prices: list[SpotPrice] = []
+    spot_price: Optional[SpotPrice] = None
+    next_spot_price = 0
+    timestamp = period.start
+    while timestamp < period.end:
+        while (
+            next_spot_price < len(spot_prices)
+            and spot_prices[next_spot_price].timestamp <= spot_price_time
+        ):
+            spot_price = spot_prices[next_spot_price]
+            next_spot_price += 1
+        if spot_price is not None and (
+            len(instance_spot_prices) == 0 or instance_spot_prices[-1].price != spot_price.price
+        ):
+            instance_spot_prices.append(SpotPrice(timestamp=timestamp, price=spot_price.price))
+        # The next hour, at the price in effect at its start
+        timestamp = timestamp.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        spot_price_time = timestamp
+    return instance_spot_prices
 
 
 def _get_zone_prices(

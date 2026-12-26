@@ -9,6 +9,7 @@ from dstack._internal.core.backends.base.compute import (
     ComputeWithPrivilegedSupport,
     ComputeWithReservationSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithSpotPriceHistorySupport,
     ComputeWithVolumeSupport,
 )
 from dstack._internal.core.backends.base.configurator import Configurator
@@ -70,6 +71,10 @@ BACKENDS_WITH_PLACEMENT_GROUPS_SUPPORT = _get_backends_with_compute_feature(
 BACKENDS_WITH_RESERVATION_SUPPORT = _get_backends_with_compute_feature(
     configurator_classes=_configurator_classes,
     compute_feature_class=ComputeWithReservationSupport,
+)
+BACKENDS_WITH_SPOT_PRICE_HISTORY_SUPPORT = _get_backends_with_compute_feature(
+    configurator_classes=_configurator_classes,
+    compute_feature_class=ComputeWithSpotPriceHistorySupport,
 )
 BACKENDS_WITH_GATEWAY_SUPPORT = _get_backends_with_compute_feature(
     configurator_classes=_configurator_classes,

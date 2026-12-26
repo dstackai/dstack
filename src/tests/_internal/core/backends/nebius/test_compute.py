@@ -2,10 +2,11 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 from unittest.mock import Mock
 
 import pytest
+import time_machine
 from cachetools import TTLCache
 from grpc import StatusCode
 from nebius.aio.service_error import RequestError, RequestStatusExtended
@@ -17,6 +18,11 @@ from nebius.api.nebius.billing.v1 import (
     PricingPolicy,
     PricingPolicySpec,
     PricingPolicyStatus,
+)
+from nebius.api.nebius.billing.v1alpha1 import (
+    SpotPriceComputeInstance,
+    SpotPricePoint,
+    SpotPriceSeries,
 )
 from nebius.api.nebius.capacity.v1 import (
     ComputeInstanceDetails,
@@ -50,6 +56,7 @@ from dstack._internal.core.backends.nebius.models import (
 from dstack._internal.core.errors import NoCapacityError, NotYetTerminated, ProvisioningError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
+from dstack._internal.core.models.backends.spot_prices import SpotInstancePeriod, SpotPrice
 from dstack._internal.core.models.instances import (
     Gpu,
     InstanceAvailability,
@@ -910,6 +917,7 @@ class TestCreateInstance:
             "boot_disk_id": None,
             "pricing_policy_id": None,
             "create_operation_id": "op-instance-1",
+            "is_preemptible_flat_rate": False,
         }
         assert clock() == 0.0
 
@@ -1124,6 +1132,7 @@ class TestUpdateProvisioningData:
             "boot_disk_id": "disk-1",
             "pricing_policy_id": None,
             "create_operation_id": "op-instance-1",
+            "is_preemptible_flat_rate": False,
         }
 
     def test_keeps_backend_data_if_boot_disk_is_not_reported(self, mock_instance):
@@ -1536,3 +1545,162 @@ class TestClose:
         compute = make_compute()
         assert compute._sdk is sdk
         compute.close()
+
+
+def _dt(hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 12, 1, hour, minute, tzinfo=timezone.utc)
+
+
+def make_spot_price_series(
+    points: dict[datetime, str],
+    region: str = "eu-north1",
+    platform: str = "gpu-h100-sxm",
+    sku_id: str = "sku-1",
+) -> SpotPriceSeries:
+    return SpotPriceSeries(
+        sku_id=sku_id,
+        region=region,
+        compute_instance=SpotPriceComputeInstance(platform=platform),
+        points=[SpotPricePoint(timestamp=t, value=value) for t, value in points.items()],
+    )
+
+
+def make_spot_instance_period(
+    start: datetime,
+    end: datetime,
+    gpu_count: int = 8,
+    region: str = "eu-north1",
+    is_preemptible_flat_rate: bool = False,
+    max_price: Optional[float] = None,
+) -> SpotInstancePeriod:
+    provisioning_data = make_provisioning_data()
+    provisioning_data.instance_type = make_offer(
+        20, spot=True, is_preemptible_flat_rate=is_preemptible_flat_rate, gpu_count=gpu_count
+    ).instance
+    provisioning_data.region = region
+    provisioning_data.price = 20
+    provisioning_data.max_price = max_price
+    provisioning_data.backend_data = json.dumps(
+        {"is_preemptible_flat_rate": is_preemptible_flat_rate}
+    )
+    return SpotInstancePeriod(
+        provisioning_data=provisioning_data, started_at=_dt(9, 10), start=start, end=end
+    )
+
+
+class TestGetSpotPriceHistory:
+    @pytest.fixture(autouse=True)
+    def _mock_sdk(self, mocker):
+        mocker.patch.object(NebiusCompute, "_sdk", Mock())
+
+    @pytest.fixture(autouse=True)
+    def now(self) -> Iterator[None]:
+        with time_machine.travel(_dt(12, 15), tick=False):
+            yield
+
+    def test_charges_each_quarter_of_an_hour_at_the_higher_of_its_two_prices(self, mocker):
+        list_spot_price_series = mocker.patch.object(
+            compute_module.resources,
+            "list_spot_price_series",
+            return_value=[
+                make_spot_price_series(
+                    {
+                        _dt(10): "2.5",
+                        _dt(10, 15): "2.4",
+                        _dt(10, 30): "2.4",
+                        _dt(10, 45): "2.61",
+                        _dt(11): "2.3",
+                        _dt(11, 15): "2.3",
+                    }
+                ),
+            ],
+        )
+        compute = make_compute()
+        periods = [
+            make_spot_instance_period(start=_dt(10, 5), end=_dt(10, 44), max_price=20.4),
+            make_spot_instance_period(start=_dt(10, 15), end=_dt(11, 10), gpu_count=1),
+        ]
+        assert compute.get_spot_price_history(periods) == [
+            [
+                # The price per GPU hour for each of the 8 GPUs. It drops before 10:15
+                SpotPrice(timestamp=_dt(10, 5), price=20),
+                # It grows above the instance's max price before 10:45, and Nebius stops
+                # the instance then, so the higher price does not apply
+                SpotPrice(timestamp=_dt(10, 15), price=19.2),
+            ],
+            [
+                SpotPrice(timestamp=_dt(10, 15), price=2.4),
+                SpotPrice(timestamp=_dt(10, 30), price=2.61),
+                SpotPrice(timestamp=_dt(11), price=2.3),
+            ],
+        ]
+        list_spot_price_series.assert_called_once_with(
+            compute._sdk, start_time=_dt(9, 45), end_time=_dt(11, 15)
+        )
+
+    def test_requests_the_history_nebius_keeps_in_parts(self, mocker):
+        def list_spot_price_series(sdk, start_time: datetime, end_time: datetime):
+            # As Nebius does, a point for each quarter of an hour after the start time
+            points = {}
+            timestamp = start_time + timedelta(minutes=15)
+            while timestamp <= end_time:
+                points[timestamp] = "2.5"
+                timestamp += timedelta(minutes=15)
+            return [make_spot_price_series(points)]
+
+        list_spot_price_series_mock = mocker.patch.object(
+            compute_module.resources, "list_spot_price_series", side_effect=list_spot_price_series
+        )
+        start = _dt(2, 5) - timedelta(days=40)
+        period = make_spot_instance_period(start=start, end=_dt(11), gpu_count=1)
+        assert make_compute().get_spot_price_history([period]) == [
+            # Nebius no longer has the prices before the last 30 days
+            [SpotPrice(timestamp=_dt(13, 15) - timedelta(days=30), price=2.5)]
+        ]
+        assert [call.kwargs for call in list_spot_price_series_mock.call_args_list] == [
+            {
+                "start_time": _dt(13) - timedelta(days=days),
+                "end_time": min(_dt(13) - timedelta(days=days - 7), _dt(11)),
+            }
+            for days in [30, 23, 16, 9, 2]
+        ]
+
+    def test_returns_the_offer_price_of_a_flat_rate_instance(self, mocker):
+        mocker.patch.object(compute_module.resources, "list_spot_price_series", return_value=[])
+        period = make_spot_instance_period(
+            start=_dt(10, 10), end=_dt(11), is_preemptible_flat_rate=True
+        )
+        assert make_compute().get_spot_price_history([period]) == [
+            [SpotPrice(timestamp=_dt(10, 10), price=20)]
+        ]
+
+    def test_leaves_the_period_to_a_later_call_if_nebius_returned_no_price_of_a_quarter(
+        self, mocker
+    ):
+        mocker.patch.object(
+            compute_module.resources,
+            "list_spot_price_series",
+            return_value=[
+                # Not reported yet from 10:30
+                make_spot_price_series({_dt(10): "2.5", _dt(10, 15): "2.5"}),
+                # Not reported at 10:00
+                make_spot_price_series({_dt(10, 15): "2.5"}, region="us-central1"),
+                # Two series of one platform
+                make_spot_price_series({_dt(10): "2.5", _dt(10, 15): "2.5"}, region="eu-west1"),
+                make_spot_price_series(
+                    {_dt(10): "9", _dt(10, 15): "9"}, region="eu-west1", sku_id="sku-2"
+                ),
+            ],
+        )
+        periods = [
+            make_spot_instance_period(start=_dt(10), end=_dt(10, 15)),
+            make_spot_instance_period(start=_dt(10), end=_dt(10, 20)),
+            make_spot_instance_period(start=_dt(10), end=_dt(10, 15), region="eu-west1"),
+            make_spot_instance_period(start=_dt(10), end=_dt(10, 15), region="us-central1"),
+        ]
+        assert make_compute().get_spot_price_history(periods) == [
+            [SpotPrice(timestamp=_dt(10), price=20)],
+            None,
+            None,
+            None,
+        ]

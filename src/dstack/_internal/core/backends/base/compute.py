@@ -31,6 +31,7 @@ from dstack._internal.core.consts import (
     DSTACK_SHIM_HTTP_PORT,
 )
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, ResourceListing
+from dstack._internal.core.models.backends.spot_prices import SpotInstancePeriod, SpotPrice
 from dstack._internal.core.models.compute_groups import ComputeGroup, ComputeGroupProvisioningData
 from dstack._internal.core.models.gateways import (
     GatewayLoadBalancerConfiguration,
@@ -607,6 +608,36 @@ class ComputeWithReservationSupport:
     """
 
     pass
+
+
+class ComputeWithSpotPriceHistorySupport(ABC):
+    """
+    Must be subclassed and implemented to get the prices that the provider charged
+    spot instances after they had started. Without it, a spot instance is known
+    only by the price of its offer.
+    """
+
+    @abstractmethod
+    def get_spot_price_history(
+        self, periods: list[SpotInstancePeriod]
+    ) -> list[Optional[list[SpotPrice]]]:
+        """
+        Returns the prices of the spot instances in `periods`: one list per period,
+        in the order of `periods`.
+
+        A list has the prices the provider charged the instance between `start` and `end`,
+        for the whole instance, ordered by `timestamp`. A price applies from its `timestamp`,
+        or from `start` if the `timestamp` is earlier, until the next price, or until `end`.
+        If the provider does not report the exact time of a price change, the higher price
+        applies while it is not known which one was charged.
+        If the provider no longer has the price at `start`, e.g. it keeps its history
+        for a limited time, the first `timestamp` is later than `start`, or the list is empty.
+
+        `None` instead of a list if the prices could not be read, e.g. a request has failed
+        or the provider has not reported them yet. Log the reason and return the prices
+        of the periods it does not affect. The caller reads the period again later.
+        """
+        pass
 
 
 class ComputeWithPlacementGroupSupport(ABC):
