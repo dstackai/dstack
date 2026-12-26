@@ -6,7 +6,7 @@ hide:
 
 # Terms of Service
 
-**Last updated:** December 25, 2026
+**Last updated:** December 26, 2026
 
 ## 1. What these Terms cover
 
