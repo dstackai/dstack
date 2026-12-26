@@ -34,7 +34,7 @@ import { ModelStatus } from '../components/ModelStatus';
 import { getModelRegion } from '../helpers';
 import { ModelChat } from './Chat';
 import { ModelExports } from './Exports';
-import { getCurlModelCode, getModelUrl, getPythonModelCode } from './helpers';
+import { getCurlModelCode, getJavaScriptModelCode, getModelUrl, getPythonModelCode } from './helpers';
 import { useModel } from './hooks';
 import { ModelMetering } from './Metering';
 
@@ -50,6 +50,7 @@ enum ModelTab {
 enum CodeTab {
     Python = 'python',
     Curl = 'curl',
+    JavaScript = 'javascript',
 }
 
 export const ModelDetailsPage: React.FC = () => {
@@ -110,6 +111,8 @@ export const ModelDetailsPage: React.FC = () => {
 
     const curlCode = getCurlModelCode({ ...codeParams, token: displayedToken });
 
+    const javaScriptCode = getJavaScriptModelCode({ ...codeParams, token: displayedToken });
+
     const copyProps = {
         variant: 'inline',
         copyButtonAriaLabel: t('common.copy'),
@@ -123,6 +126,8 @@ export const ModelDetailsPage: React.FC = () => {
                 return copyToClipboard(getPythonModelCode({ ...codeParams, token }));
             case CodeTab.Curl:
                 return copyToClipboard(getCurlModelCode({ ...codeParams, token }));
+            case CodeTab.JavaScript:
+                return copyToClipboard(getJavaScriptModelCode({ ...codeParams, token }));
         }
     };
 
@@ -262,38 +267,39 @@ export const ModelDetailsPage: React.FC = () => {
                                                 ]}
                                             />
 
-                                            <SpaceBetween size="xs">
-                                                <Box variant="awsui-key-label">{t('models.code')}</Box>
-
-                                                <div className={styles.viewCodeControls}>
-                                                    <div className={styles.copyButton}>
-                                                        <SpaceBetween direction="horizontal" size="xs">
-                                                            <TokenVisibilityButton
-                                                                visible={isTokenVisible}
-                                                                onChange={setIsTokenVisible}
-                                                            />
-                                                            <Button iconName="copy" onClick={onCopyCode}></Button>
-                                                        </SpaceBetween>
-                                                    </div>
-
-                                                    <Tabs
-                                                        onChange={({ detail }) => setCodeTab(detail.activeTabId as CodeTab)}
-                                                        activeTabId={codeTab}
-                                                        tabs={[
-                                                            {
-                                                                label: 'python',
-                                                                id: CodeTab.Python,
-                                                                content: <Code>{pythonCode}</Code>,
-                                                            },
-                                                            {
-                                                                label: 'curl',
-                                                                id: CodeTab.Curl,
-                                                                content: <Code>{curlCode}</Code>,
-                                                            },
-                                                        ]}
-                                                    />
+                                            <div className={styles.viewCodeControls}>
+                                                <div className={styles.copyButton}>
+                                                    <SpaceBetween direction="horizontal" size="xs">
+                                                        <TokenVisibilityButton
+                                                            visible={isTokenVisible}
+                                                            onChange={setIsTokenVisible}
+                                                        />
+                                                        <Button iconName="copy" onClick={onCopyCode}></Button>
+                                                    </SpaceBetween>
                                                 </div>
-                                            </SpaceBetween>
+
+                                                <Tabs
+                                                    onChange={({ detail }) => setCodeTab(detail.activeTabId as CodeTab)}
+                                                    activeTabId={codeTab}
+                                                    tabs={[
+                                                        {
+                                                            label: 'Python',
+                                                            id: CodeTab.Python,
+                                                            content: <Code>{pythonCode}</Code>,
+                                                        },
+                                                        {
+                                                            label: 'cURL',
+                                                            id: CodeTab.Curl,
+                                                            content: <Code>{curlCode}</Code>,
+                                                        },
+                                                        {
+                                                            label: 'JavaScript',
+                                                            id: CodeTab.JavaScript,
+                                                            content: <Code>{javaScriptCode}</Code>,
+                                                        },
+                                                    ]}
+                                                />
+                                            </div>
                                         </SpaceBetween>
                                     </Container>
                                 )}

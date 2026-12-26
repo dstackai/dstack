@@ -10,7 +10,7 @@ import { getModelGateway } from '../helpers';
 import { IModelExtended } from '../List/types';
 import { Message } from './types';
 
-// The most tokens of a reply in the chat and in the code. A thinking model's thinking counts too
+// The most tokens of a reply in the chat. A thinking model's thinking counts too
 export const MAX_TOKENS = 4096;
 
 /**
@@ -45,7 +45,7 @@ export const addChunkToMessage = (message: Message, chunk: TChatCompletionChunk)
 
 /**
  * An imported model's name comes from another project and can be any string, so the code has it as a JSON string,
- * which is a Python string too.
+ * which is a Python string and a JavaScript string too.
  */
 const getModelNameLiteral = (model?: IModelExtended) => JSON.stringify(model?.name ?? '');
 
@@ -69,9 +69,9 @@ response = client.chat.completions.create(
             "content": "Hello world",
         },
     ],
-    stream=True,
-    max_tokens=${MAX_TOKENS},
-)`;
+)
+
+print(response.choices[0].message)`;
 };
 
 export const getCurlModelCode = ({ model, token }: TModelCodeParams) => {
@@ -89,10 +89,29 @@ export const getCurlModelCode = ({ model, token }: TModelCodeParams) => {
       "role": "user",
       "content": "Hello world"
     }
-  ],
-  "stream": true,
-  "max_tokens": ${MAX_TOKENS}
+  ]
 }'`;
+};
+
+export const getJavaScriptModelCode = ({ model, token }: TModelCodeParams) => {
+    return `import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: "${token}",
+  baseURL: "${getModelUrl(model)}",
+});
+
+const response = await client.chat.completions.create({
+  model: ${getModelNameLiteral(model)},
+  messages: [
+    {
+      role: "user",
+      content: "Hello world",
+    },
+  ],
+});
+
+console.log(response.choices[0].message);`;
 };
 
 /**
