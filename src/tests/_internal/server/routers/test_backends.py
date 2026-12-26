@@ -72,7 +72,7 @@ def _nebius_project(
     project = Mock()
     project.metadata.id = id
     project.metadata.name = name
-    project.status.region = region
+    project.spec.region = region
     return project
 
 
