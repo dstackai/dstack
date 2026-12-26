@@ -1129,6 +1129,62 @@ class TestFleetWorker:
         assert instance3.deleted
         assert fleet.consolidation_attempt == 1
 
+    @pytest.mark.parametrize(
+        ("nodes_min", "statuses", "expected_terminated"),
+        [
+            # A run can add an instance while another one is terminating, since
+            # `can_create_new_cloud_instance_in_fleet()` counts only active instances.
+            pytest.param(0, ["terminating", "idle", "busy"], 0, id="within-max"),
+            pytest.param(0, ["terminating", "idle", "idle", "busy"], 1, id="over-max"),
+            # Terminating instances still count toward min, so no replacement yet.
+            pytest.param(2, ["terminating", "idle"], 0, id="min"),
+        ],
+    )
+    async def test_consolidation_does_not_count_terminating_instances_toward_max(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: FleetWorker,
+        nodes_min: int,
+        statuses: list[str],
+        expected_terminated: int,
+    ):
+        project = await create_project(session)
+        spec = get_fleet_spec()
+        spec.configuration.nodes = FleetNodesSpec(min=nodes_min, target=nodes_min, max=2)
+        fleet = await create_fleet(session=session, project=project, spec=spec)
+        for instance_num, status in enumerate(statuses):
+            await create_instance(
+                session=session,
+                project=project,
+                fleet=fleet,
+                status=InstanceStatus(status),
+                instance_num=instance_num,
+            )
+
+        fleet.lock_token = uuid.uuid4()
+        fleet.lock_expires_at = datetime(2025, 1, 2, 3, 4, tzinfo=timezone.utc)
+        await session.commit()
+
+        await worker.process(_fleet_to_pipeline_item(fleet))
+
+        res = await session.execute(
+            select(InstanceModel)
+            .order_by(InstanceModel.instance_num)
+            .execution_options(populate_existing=True)
+        )
+        instances = res.scalars().all()
+        assert len(instances) == len(statuses)
+        terminated = [
+            i
+            for i in instances
+            if i.termination_reason == InstanceTerminationReason.MAX_INSTANCES_LIMIT
+        ]
+        assert len(terminated) == expected_terminated
+        for instance, status in zip(instances, statuses):
+            if instance not in terminated:
+                assert instance.status == InstanceStatus(status)
+
     async def test_consolidation_attempt_increments_when_over_max_and_no_idle_instances(
         self, test_db, session: AsyncSession, worker: FleetWorker
     ):
