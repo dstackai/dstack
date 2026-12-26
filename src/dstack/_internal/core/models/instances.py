@@ -164,6 +164,10 @@ class InstanceConfiguration(CoreModel):
     ssh_keys: List[SSHKey]
     instance_id: Optional[str] = None
     reservation: Optional[str] = None
+    max_price: Optional[float] = None
+    """`max_price` is the price per hour above which the provider should interrupt a spot instance.
+    Backends that support it return the limit they set as `JobProvisioningData.max_price`.
+    """
     volumes: Optional[List[Volume]] = None
     tags: Optional[Dict[str, str]] = None
     provider_ref: Optional[str] = None

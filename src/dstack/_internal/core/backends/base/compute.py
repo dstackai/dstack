@@ -31,6 +31,7 @@ from dstack._internal.core.consts import (
     DSTACK_SHIM_HTTP_PORT,
 )
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, ResourceListing
+from dstack._internal.core.models.backends.spot_prices import SpotInstancePeriod, SpotPriceHistory
 from dstack._internal.core.models.compute_groups import ComputeGroup, ComputeGroupProvisioningData
 from dstack._internal.core.models.gateways import (
     GatewayLoadBalancerConfiguration,
@@ -468,6 +469,7 @@ class ComputeWithCreateInstanceSupport(ABC):
             ssh_keys=[SSHKey(public=project_ssh_public_key.strip())],
             volumes=volumes,
             reservation=requirements.reservation,
+            max_price=requirements.max_price,
             tags=run.run_spec.merged_profile.tags,
             provider_ref=get_job_provider_ref(job),
         )
@@ -606,6 +608,22 @@ class ComputeWithReservationSupport:
     """
 
     pass
+
+
+class ComputeWithSpotPriceHistorySupport(ABC):
+    """
+    Must be subclassed and implemented to get the prices the provider charged spot instances.
+    """
+
+    @abstractmethod
+    def get_spot_price_history(self, periods: list[SpotInstancePeriod]) -> list[SpotPriceHistory]:
+        """
+        Returns the prices the provider charged each instance in its period.
+
+        If the prices of an instance could not be read, e.g. the provider has not reported
+        them yet, log the reason and leave the instance out.
+        """
+        pass
 
 
 class ComputeWithPlacementGroupSupport(ABC):

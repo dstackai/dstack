@@ -14,12 +14,18 @@ from dstack._internal.core.backends.aws.resources import allocate_and_associate_
 from dstack._internal.core.errors import ComputeError, NoCapacityAtPriceError, NoCapacityError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
+from dstack._internal.core.models.backends.spot_prices import (
+    SpotInstancePeriod,
+    SpotPrice,
+    SpotPriceHistory,
+)
 from dstack._internal.core.models.instances import InstanceOffer
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import JobProvisioningData, Requirements
 from dstack._internal.server.testing.common import (
     get_instance_configuration,
     get_instance_offer_with_availability,
+    get_job_provisioning_data,
 )
 
 REGION = "us-east-1"
@@ -419,6 +425,7 @@ class TestCreateInstance:
         price: float,
         zone_prices: Optional[dict[str, float]] = None,
         zones_with_capacity: tuple[str, ...] = (),
+        max_price: Optional[float] = None,
     ) -> JobProvisioningData:
         """
         Calls `create_instance()` for an offer and returns the provisioning data.
@@ -432,6 +439,8 @@ class TestCreateInstance:
             spot=zone_prices is not None,
         )
         offer.availability_zone_prices = zone_prices
+        instance_config = get_instance_configuration()
+        instance_config.max_price = max_price
         self.subnets_tried: list[str] = []
 
         def get_vpc_id_subnets_ids(availability_zones=None, **kwargs):
@@ -472,7 +481,7 @@ class TestCreateInstance:
                 cast(Mock, compute.session).client.return_value, "cancel_spot_instance_requests"
             ),
         ):
-            return compute.create_instance(offer, get_instance_configuration(), None)
+            return compute.create_instance(offer, instance_config, None)
 
     def test_tries_only_zones_that_cost_offer_price(self, compute: AWSCompute):
         jpd = self._create_instance(
@@ -486,6 +495,26 @@ class TestCreateInstance:
         assert self.subnets_tried == ["subnet-a", "subnet-c"]
         assert jpd.availability_zone == "us-east-1c"
         assert jpd.price == 2.0
+
+    @pytest.mark.parametrize("spot", [True, False])
+    def test_limits_price_of_spot_instance_to_max_price(self, compute: AWSCompute, spot: bool):
+        jpd = self._create_instance(
+            compute,
+            zones=["us-east-1b"],
+            price=1.0,
+            zone_prices={"us-east-1b": 1.0} if spot else None,
+            zones_with_capacity=("us-east-1b",),
+            max_price=1.5,
+        )
+
+        create_instances = cast(Mock, compute.session).resource.return_value.create_instances
+        launch_request = create_instances.call_args.kwargs
+        if spot:
+            assert launch_request["InstanceMarketOptions"]["SpotOptions"]["MaxPrice"] == "1.500000"
+            assert jpd.max_price == 1.5
+        else:
+            assert "InstanceMarketOptions" not in launch_request
+            assert jpd.max_price is None
 
     def test_reports_next_price_if_no_capacity_at_offer_price(self, compute: AWSCompute):
         with pytest.raises(NoCapacityAtPriceError) as exc_info:
@@ -537,3 +566,122 @@ class TestCreateInstance:
         assert self.subnets_tried == ["subnet-a", "subnet-c"]
         assert jpd.availability_zone == "us-east-1c"
         assert jpd.price == 2.0
+
+
+def _get_spot_instance_period(
+    started_at: datetime,
+    start: datetime,
+    end: datetime,
+    instance_id: str = "i-1",
+    availability_zone: str = "us-east-1a",
+    instance_type: str = "g6e.2xlarge",
+) -> SpotInstancePeriod:
+    provisioning_data = get_job_provisioning_data(
+        region=REGION, availability_zone=availability_zone, spot=True
+    )
+    provisioning_data.instance_id = instance_id
+    provisioning_data.instance_type.name = instance_type
+    return SpotInstancePeriod(
+        provisioning_data=provisioning_data, started_at=started_at, start=start, end=end
+    )
+
+
+def _get_spot_price_item(instance_type: str, timestamp: datetime, price: str) -> dict:
+    return {"InstanceType": instance_type, "Timestamp": timestamp, "SpotPrice": price}
+
+
+def _dt(hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 12, 1, hour, minute, tzinfo=timezone.utc)
+
+
+class TestGetSpotPriceHistory:
+    def test_charges_each_hour_at_the_price_in_effect_at_its_beginning(
+        self, compute: AWSCompute, ec2_client: Stubber
+    ):
+        ec2_client.add_response(
+            "describe_spot_price_history",
+            {
+                "SpotPriceHistory": [
+                    # AWS returns the newest first
+                    _get_spot_price_item("g6e.2xlarge", _dt(12), "1.2400"),
+                    # Changes within an hour, so never applies
+                    _get_spot_price_item("g6e.2xlarge", _dt(11, 30), "1.3000"),
+                    _get_spot_price_item("g6e.2xlarge", _dt(10, 30), "1.2500"),
+                    _get_spot_price_item("g6e.2xlarge", _dt(9), "1.2000"),
+                ]
+            },
+            {
+                "AvailabilityZone": "us-east-1a",
+                "InstanceTypes": ["g6e.2xlarge"],
+                "ProductDescriptions": ["Linux/UNIX"],
+                "StartTime": _dt(10),
+                "EndTime": _dt(14),
+            },
+        )
+        period = _get_spot_instance_period(started_at=_dt(10, 40), start=_dt(10, 20), end=_dt(14))
+        assert compute.get_spot_price_history([period]) == [
+            SpotPriceHistory(
+                instance_id="i-1",
+                prices=[
+                    # The price in effect at the instance's start, for its first hour
+                    SpotPrice(timestamp=_dt(10, 20), price=1.25),
+                    SpotPrice(timestamp=_dt(11), price=1.25),
+                    SpotPrice(timestamp=_dt(12), price=1.24),
+                    SpotPrice(timestamp=_dt(13), price=1.24),
+                ],
+            )
+        ]
+
+    def test_requests_each_availability_zone_once_and_leaves_out_a_failed_one(
+        self, compute: AWSCompute, ec2_client: Stubber
+    ):
+        ec2_client.add_response(
+            "describe_spot_price_history",
+            {
+                "SpotPriceHistory": [
+                    _get_spot_price_item("g6e.2xlarge", _dt(9), "1.2000"),
+                    _get_spot_price_item("g7e.2xlarge", _dt(9), "2.5000"),
+                ]
+            },
+            {
+                "AvailabilityZone": "us-east-1a",
+                "InstanceTypes": ["g6e.2xlarge", "g7e.2xlarge"],
+                "ProductDescriptions": ["Linux/UNIX"],
+                "StartTime": _dt(12),
+                "EndTime": _dt(14),
+            },
+        )
+        ec2_client.add_client_error("describe_spot_price_history", "RequestLimitExceeded")
+        periods = [
+            _get_spot_instance_period(started_at=_dt(10), start=_dt(13), end=_dt(14)),
+            _get_spot_instance_period(
+                started_at=_dt(10),
+                start=_dt(13),
+                end=_dt(14),
+                instance_id="i-2",
+                availability_zone="us-east-1b",
+            ),
+            _get_spot_instance_period(
+                started_at=_dt(10),
+                start=_dt(12, 30),
+                end=_dt(13),
+                instance_id="i-3",
+                instance_type="g7e.2xlarge",
+            ),
+        ]
+        assert compute.get_spot_price_history(periods) == [
+            SpotPriceHistory(instance_id="i-1", prices=[SpotPrice(timestamp=_dt(13), price=1.2)]),
+            SpotPriceHistory(
+                instance_id="i-3", prices=[SpotPrice(timestamp=_dt(12, 30), price=2.5)]
+            ),
+        ]
+
+    def test_returns_the_prices_aws_still_has(self, compute: AWSCompute, ec2_client: Stubber):
+        ec2_client.add_response(
+            "describe_spot_price_history",
+            {"SpotPriceHistory": [_get_spot_price_item("g6e.2xlarge", _dt(12), "1.2400")]},
+        )
+        period = _get_spot_instance_period(started_at=_dt(10), start=_dt(10), end=_dt(13))
+        assert compute.get_spot_price_history([period]) == [
+            SpotPriceHistory(instance_id="i-1", prices=[SpotPrice(timestamp=_dt(12), price=1.24)])
+        ]

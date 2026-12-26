@@ -678,6 +678,7 @@ def _instance_matches_fleet_spec(
         regions=profile.regions,
         instance_types=profile.instance_types,
         zones=profile.availability_zones,
+        max_price=profile.max_price,
     )
 
 
