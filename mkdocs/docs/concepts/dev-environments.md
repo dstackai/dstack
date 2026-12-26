@@ -650,6 +650,9 @@ The `schedule` property can be combined with `max_duration` or `utilization_poli
 By default, `dstack` uses on-demand instances. However, you can change that
 via the [`spot_policy`](../reference/dstack.yml/dev-environment.md#spot_policy) property. It accepts `spot`, `on-demand`, and `auto`.
 
+On `aws` and `nebius`, the price of a spot instance can change while it runs.
+Set [`max_price`](../reference/dstack.yml/dev-environment.md#max_price) if you want to limit it: the instance is interrupted if its price grows above it.
+
 ### `dstack` inside `dstack`
 
 Set `dstack` to `true` when a dev environment needs to use the dstack CLI. dstack configures the
