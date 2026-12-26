@@ -466,6 +466,7 @@ class AWSCompute(
                         reservation_id=instance_config.reservation,
                         is_capacity_block=is_capacity_block,
                         tenancy=reservation_tenancy,
+                        max_price=instance_config.max_price,
                     )
                 )
             except botocore.exceptions.ClientError as e:
@@ -503,6 +504,9 @@ class AWSCompute(
                 availability_zone=az,
                 reservation=instance.capacity_reservation_id,
                 price=instance_offer.price,
+                max_price=(
+                    instance_config.max_price if instance_offer.instance.resources.spot else None
+                ),
                 username=username,
                 ssh_port=None,
                 dockerized=True,  # because `dstack-shim` is used

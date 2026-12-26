@@ -1,4 +1,5 @@
 import re
+from decimal import ROUND_FLOOR, Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 import botocore.client
@@ -175,6 +176,7 @@ def create_instances_struct(
     reservation_id: Optional[str] = None,
     is_capacity_block: bool = False,
     tenancy: Optional[str] = None,
+    max_price: Optional[float] = None,
 ) -> Dict[str, Any]:
     struct: Dict[str, Any] = dict(
         BlockDeviceMappings=[
@@ -201,12 +203,20 @@ def create_instances_struct(
     if iam_instance_profile:
         struct["IamInstanceProfile"] = {"Name": iam_instance_profile}
     if spot:
+        spot_options: Dict[str, Any] = {
+            "SpotInstanceType": "one-time",
+            "InstanceInterruptionBehavior": "terminate",
+        }
+        if max_price is not None:
+            # AWS interrupts the instance when the spot price grows above the max price.
+            # Spot prices have 6 decimal places. Round downward.
+            spot_max_price = Decimal(str(max_price)).quantize(
+                Decimal("0.000001"), rounding=ROUND_FLOOR
+            )
+            spot_options["MaxPrice"] = f"{spot_max_price:f}"
         struct["InstanceMarketOptions"] = {
             "MarketType": "spot",
-            "SpotOptions": {
-                "SpotInstanceType": "one-time",
-                "InstanceInterruptionBehavior": "terminate",
-            },
+            "SpotOptions": spot_options,
         }
 
     if is_capacity_block:

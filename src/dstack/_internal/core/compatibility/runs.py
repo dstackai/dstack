@@ -138,9 +138,15 @@ def get_job_submission_excludes(job_submissions: list[JobSubmission]) -> Include
     submission_excludes: IncludeExcludeStrDictType = {}
     # `Resources.description` is deprecated and never set since 0.21. Not sending it lets 0.22
     # drop the field without breaking 0.21 clients.
-    submission_excludes["job_provisioning_data"] = {
+    job_provisioning_data_excludes: IncludeExcludeStrDictType = {
         "instance_type": {"resources": {"description": True}}
     }
+    if all(
+        s.job_provisioning_data is None or s.job_provisioning_data.max_price is None
+        for s in job_submissions
+    ):
+        job_provisioning_data_excludes["max_price"] = True
+    submission_excludes["job_provisioning_data"] = job_provisioning_data_excludes
     submission_excludes["provider_ref"] = True
     job_runtime_data_excludes: IncludeExcludeStrDictType = {}
     if all(

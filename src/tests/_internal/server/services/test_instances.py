@@ -128,6 +128,30 @@ class TestFilterInstances:
 
         assert result == ([instance] if matches else [])
 
+    @pytest.mark.parametrize(
+        ("instance_max_price", "matches"),
+        [
+            pytest.param(0.5, True, id="limit-not-above"),
+            pytest.param(0.75, False, id="limit-above"),
+            pytest.param(None, True, id="no-limit"),
+        ],
+    )
+    def test_matches_max_price_against_spot_price_limit(self, instance_max_price, matches):
+        job_provisioning_data = get_job_provisioning_data(spot=True, price=0.4)
+        job_provisioning_data.max_price = instance_max_price
+        instance = InstanceModel(
+            unreachable=False,
+            health=HealthStatus.HEALTHY,
+            total_blocks=1,
+            job_provisioning_data=job_provisioning_data.model_dump_json(),
+        )
+
+        result = instances_services.filter_instances(
+            instances=[instance], profile=Profile(max_price=0.5)
+        )
+
+        assert result == ([instance] if matches else [])
+
     def test_global_volume_matches_cpu_and_gpu_regions(self):
         instances = [
             InstanceModel(

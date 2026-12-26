@@ -626,6 +626,7 @@ def instance_matches_constraints(
     regions: Optional[List[str]] = None,
     instance_types: Optional[List[str]] = None,
     zones: Optional[List[str]] = None,
+    max_price: Optional[float] = None,
     offer_matcher: Optional[OfferMatcher] = None,
     instance_data_cache: Optional[InstanceDataCache] = None,
 ) -> bool:
@@ -634,6 +635,10 @@ def instance_matches_constraints(
     checked against the instance's provisioning data, and `offer_matcher` is matched against
     the effective offer (see `get_instance_effective_offer()`). To check the offer the instance
     was provisioned from, match it with `get_instance_offer()` instead of passing `offer_matcher`.
+
+    `max_price` is checked against the price limit of a spot instance
+    (`JobProvisioningData.max_price`): the instance does not match if its price can grow
+    above `max_price`. An instance without a known limit matches.
     """
     jpd = _get_provisioning_data(instance, instance_data_cache)
     if jpd is not None:
@@ -650,6 +655,11 @@ def instance_matches_constraints(
             and zones is not None
             and jpd.availability_zone.lower() not in [z.lower() for z in zones]
         ):
+            return False
+        # TODO: An instance without a known price limit matches any `max_price`, so the price
+        # of a spot instance provisioned without `max_price` can grow above the `max_price`
+        # of the run that reuses it.
+        if max_price is not None and jpd.max_price is not None and jpd.max_price > max_price:
             return False
 
     if offer_matcher is not None:
@@ -736,6 +746,7 @@ def filter_instances(
             regions=regions,
             instance_types=instance_types,
             zones=zones,
+            max_price=profile.max_price,
             offer_matcher=offer_matcher,
             instance_data_cache=instance_data_cache,
         ):
@@ -1012,6 +1023,7 @@ def create_instance_model(
         ssh_keys=[project_ssh_key],
         instance_id=str(instance_id),
         reservation=reservation,
+        max_price=requirements.max_price,
         tags=tags,
         provider_ref=provider_ref,
     )

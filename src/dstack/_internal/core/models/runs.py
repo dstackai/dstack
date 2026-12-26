@@ -352,6 +352,12 @@ class JobProvisioningData(CoreModel):
     availability_zone: Optional[str] = None
     reservation: Optional[str] = None
     price: float
+    max_price: Optional[float] = None
+    """`max_price` is the price limit of the spot instance, if the backend set one: the provider
+    interrupts the instance when its price per hour grows above `max_price`. `None` if the price
+    is not limited or the limit is not known, e.g., for instances created before the field
+    was added.
+    """
     username: str
     ssh_port: Optional[int] = None
     """`ssh_port` may be different from 22 for some backends and may not be set immediately after

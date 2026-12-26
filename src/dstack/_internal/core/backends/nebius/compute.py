@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
-from decimal import ROUND_CEILING, Decimal, InvalidOperation
+from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from functools import cached_property
 from typing import List, Optional
 
@@ -129,8 +129,9 @@ The name prefix of pricing policies that spot instances share. Their names have 
 UNUSED_PRICING_POLICY_MIN_AGE = timedelta(hours=1)
 """
 How long a pricing policy is kept after its creation even if no instance references it.
-Server replicas reload offer prices independently, so after a price change they launch
-at different prices for a while, and each would delete the policy the other still needs.
+Instances are launched with different max prices, and a policy is not referenced until
+its instance is created, so a launch that creates a policy would delete the policy
+another launch still needs.
 """
 
 
@@ -299,16 +300,24 @@ class NebiusCompute(
             labels[PROVIDER_REF_TAG_KEY] = instance_config.provider_ref
             labels[PROVIDER_NAME_LABEL_KEY] = instance_name
         pricing_policy_id = None
+        max_price = None
         if (
             instance_offer.instance.resources.spot
             and not offer_backend_data.is_preemptible_flat_rate
+            and instance_config.max_price is not None
         ):
+            pricing_policy_max_price = _get_pricing_policy_max_price(
+                instance_offer, instance_config.max_price
+            )
             pricing_policy_id = _get_or_create_pricing_policy(
                 self._sdk,
                 project_id=project_id,
                 platform=platform,
-                # Prevent the spot price from growing above what dstack shows
-                max_price=_get_pricing_policy_max_price(instance_offer),
+                # Nebius stops the instance when the spot price grows above the max price
+                max_price=pricing_policy_max_price,
+            )
+            max_price = float(
+                pricing_policy_max_price * _get_pricing_policy_price_units(instance_offer)
             )
         create_instance_op = resources.create_instance(
             sdk=self._sdk,
@@ -348,6 +357,7 @@ class NebiusCompute(
             hostname=None,
             region=instance_offer.region,
             price=instance_offer.price,
+            max_price=max_price,
             ssh_port=22,
             username="ubuntu",
             dockerized=True,
@@ -593,11 +603,7 @@ def _apply_resource_advice(
         else:
             # Presets without GPU clustering can use any fabric in the region.
             availability = _get_best_availability(advice_by_fabric.values())
-    return offer.with_availability(
-        availability=availability,
-        price=_get_price_adjusted_for_pricing_policy(offer),
-        backend_data=backend_data,
-    )
+    return offer.with_availability(availability=availability, backend_data=backend_data)
 
 
 def _get_best_availability(availabilities: Iterable[InstanceAvailability]) -> InstanceAvailability:
@@ -707,7 +713,7 @@ def _get_or_create_pricing_policy(
 ) -> str:
     """
     Returns the ID of the project's active pricing policy for the platform and `max_price`.
-    Spot instances launched at the same price share one policy. Creates the policy
+    Spot instances launched with the same max price share one policy. Creates the policy
     if it doesn't exist and waits until it's active.
     """
     name = _get_pricing_policy_name(platform, max_price)
@@ -734,7 +740,7 @@ def _get_or_create_pricing_policy(
             pricing_policy = resources.get_pricing_policy(sdk, op.resource_id)
     pricing_policy = _wait_for_pricing_policy(sdk, pricing_policy)
     if not _is_shared_pricing_policy(pricing_policy, platform):
-        # The max price keeps the spot price from growing above what dstack shows
+        # The max price keeps the spot price from growing above the instance's `max_price`
         raise BackendError(
             f"Pricing policy {name} was changed: its platform or max price doesn't match its name"
         )
@@ -773,9 +779,9 @@ def _delete_unused_pricing_policies(
     sdk: SDK, project_id: str, platform: str, keep_name: str
 ) -> None:
     """
-    Deletes the platform's pricing policies of other prices that no instance references.
-    Spot prices change, and each price gets its own policy, so policies of past prices
-    are deleted when a policy of a new price is created. Nebius refuses to delete
+    Deletes the platform's pricing policies of other max prices that no instance references.
+    Each max price gets its own policy, so policies no longer in use are deleted
+    when a policy of a new max price is created. Nebius refuses to delete
     a policy that an instance references. Policies younger than
     `UNUSED_PRICING_POLICY_MIN_AGE` are kept.
     """
@@ -1093,22 +1099,14 @@ def _supported_instances(offer: InstanceOffer) -> bool:
     return platform in SUPPORTED_PLATFORMS
 
 
-def _get_price_adjusted_for_pricing_policy(offer: InstanceOffer) -> float:
-    if (
-        not offer.instance.resources.spot
-        or validate_extra_ignore(
-            NebiusOfferBackendData, offer.backend_data
-        ).is_preemptible_flat_rate
-    ):
-        return offer.price
-    max_price = _get_pricing_policy_max_price(offer)
-    return float(max_price * _get_pricing_policy_price_units(offer))
-
-
-def _get_pricing_policy_max_price(offer: InstanceOffer) -> Decimal:
-    # Pricing policies allow at most 3 decimal places. Round upward.
-    price = Decimal(str(offer.price)) / _get_pricing_policy_price_units(offer)
-    return price.quantize(Decimal("0.001"), rounding=ROUND_CEILING)
+def _get_pricing_policy_max_price(offer: InstanceOffer, max_price: float) -> Decimal:
+    """
+    Returns the max price of a pricing policy that keeps the price per hour of an instance
+    of `offer` within `max_price`.
+    """
+    # Pricing policies allow at most 3 decimal places. Round downward.
+    price = Decimal(str(max_price)) / _get_pricing_policy_price_units(offer)
+    return price.quantize(Decimal("0.001"), rounding=ROUND_FLOOR)
 
 
 def _get_pricing_policy_price_units(offer: InstanceOffer) -> int:

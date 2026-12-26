@@ -288,7 +288,13 @@ class BackendFleetConfiguraionProps(CoreModel):
     ] = None
     max_price: Annotated[
         Optional[float],
-        Field(description="The maximum instance price per hour, in dollars", gt=0.0),
+        Field(
+            description=(
+                "The maximum instance price per hour, in dollars."
+                " AWS and Nebius interrupt a spot instance if its price grows above it"
+            ),
+            gt=0.0,
+        ),
     ] = None
     idle_duration: Annotated[
         OptionalIdleDuration,

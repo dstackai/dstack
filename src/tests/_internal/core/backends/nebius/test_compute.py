@@ -55,6 +55,7 @@ from dstack._internal.core.models.instances import (
     InstanceAvailability,
     InstanceConfiguration,
     InstanceOffer,
+    InstanceOfferWithAvailability,
     InstanceType,
     Resources,
     SSHKey,
@@ -262,60 +263,6 @@ class TestGetAllOffersWithAvailability:
                 fabric_availability={"fabric-2": InstanceAvailability.NOT_AVAILABLE},
             )
         ) == {"fabric-2"}
-
-    @pytest.mark.parametrize(
-        ("price", "gpu_count", "expected_price"),
-        [
-            (1.23, 1, 1.23),
-            (1.2, 1, 1.2),
-            (1.2341, 1, 1.235),
-            (1.2349, 1, 1.235),
-            (1.2350001, 1, 1.236),
-            (0.0001, 1, 0.001),
-            (2.007, 1, 2.007),
-            (9.84, 8, 9.84),
-            (1.23, 8, 1.232),
-            (1.2341, 0, 1.235),
-        ],
-    )
-    def test_rounds_spot_price_up_to_3_decimal_places_per_gpu(
-        self, mocker, price, gpu_count, expected_price
-    ):
-        mocker.patch.object(
-            compute_module,
-            "get_catalog_offers",
-            return_value=[
-                make_offer(price, spot=True, is_preemptible_flat_rate=False, gpu_count=gpu_count)
-            ],
-        )
-
-        offers = make_compute().get_all_offers_with_availability(unallocated_resources=False)
-
-        assert len(offers) == 1
-        assert offers[0].price == expected_price
-        assert offers[0].availability == InstanceAvailability.UNKNOWN
-
-    def test_keeps_on_demand_price_as_is(self, mocker):
-        mocker.patch.object(
-            compute_module,
-            "get_catalog_offers",
-            return_value=[make_offer(1.2341, spot=False, is_preemptible_flat_rate=False)],
-        )
-
-        offers = make_compute().get_all_offers_with_availability(unallocated_resources=False)
-
-        assert offers[0].price == 1.2341
-
-    def test_keeps_flat_rate_spot_price_as_is(self, mocker):
-        mocker.patch.object(
-            compute_module,
-            "get_catalog_offers",
-            return_value=[make_offer(1.2341, spot=True, is_preemptible_flat_rate=True)],
-        )
-
-        offers = make_compute().get_all_offers_with_availability(unallocated_resources=False)
-
-        assert offers[0].price == 1.2341
 
     @pytest.mark.parametrize(
         ("status", "expected"),
@@ -715,7 +662,7 @@ def make_shared_pricing_policy(
     ),
     created_at: datetime = CREATED_AT,
 ) -> PricingPolicy:
-    """A pricing policy that spot instances of one platform and price share."""
+    """A pricing policy that spot instances of one platform and max price share."""
     name = name or f"dstack-spot-{platform}-{max_price.replace('.', '-')}"
     return PricingPolicy(
         metadata=make_metadata(pricing_policy_id, name, None, created_at),
@@ -845,9 +792,12 @@ class TestCreateInstance:
         )
 
     @staticmethod
-    def _make_spot_offer():
+    def _make_spot_offer(is_preemptible_flat_rate: bool = False, gpu_count: int = 1):
         return make_offer(
-            price=1.5, spot=True, is_preemptible_flat_rate=False, gpu_count=1
+            price=1.2,
+            spot=True,
+            is_preemptible_flat_rate=is_preemptible_flat_rate,
+            gpu_count=gpu_count,
         ).with_availability(availability=InstanceAvailability.AVAILABLE)
 
     @staticmethod
@@ -857,6 +807,7 @@ class TestCreateInstance:
             instance_name="fleet-0",
             user="admin",
             ssh_keys=[SSHKey(public="ssh-rsa AAAA")],
+            max_price=1.5,
             provider_ref=PROVIDER_REF,
         )
 
@@ -888,10 +839,62 @@ class TestCreateInstance:
         )
         return resources
 
-    def _create_instance(self) -> JobProvisioningData:
+    def _create_instance(
+        self,
+        instance_config: Optional[InstanceConfiguration] = None,
+        offer: Optional[InstanceOfferWithAvailability] = None,
+    ) -> JobProvisioningData:
         return make_compute().create_instance(
-            self._make_spot_offer(), self._make_instance_config(), placement_group=None
+            offer or self._make_spot_offer(),
+            instance_config or self._make_instance_config(),
+            placement_group=None,
         )
+
+    @pytest.mark.parametrize(
+        ("is_preemptible_flat_rate", "max_price"),
+        [
+            pytest.param(False, None, id="no-max-price"),
+            pytest.param(True, 1.5, id="flat-rate"),
+        ],
+    )
+    def test_spot_instance_has_no_pricing_policy(
+        self, resources, is_preemptible_flat_rate, max_price
+    ):
+        instance_config = self._make_instance_config()
+        instance_config.max_price = max_price
+
+        provisioning_data = self._create_instance(
+            instance_config, self._make_spot_offer(is_preemptible_flat_rate)
+        )
+
+        resources.get_pricing_policy_by_name.assert_not_called()
+        resources.create_pricing_policy.assert_not_called()
+        assert resources.create_instance.call_args.kwargs["pricing_policy_id"] is None
+        assert provisioning_data.max_price is None
+
+    @pytest.mark.parametrize(
+        ("max_price", "gpu_count", "expected_max_price", "expected_instance_max_price"),
+        [
+            (1.2359, 1, "1.235", 1.235),
+            (9.85, 8, "1.231", 9.848),
+        ],
+    )
+    def test_rounds_pricing_policy_max_price_down_to_3_decimal_places_per_gpu(
+        self, resources, max_price, gpu_count, expected_max_price, expected_instance_max_price
+    ):
+        resources.get_pricing_policy_by_name.side_effect = make_request_error(StatusCode.NOT_FOUND)
+        resources.get_pricing_policy.return_value = make_shared_pricing_policy(
+            max_price=expected_max_price
+        )
+        instance_config = self._make_instance_config()
+        instance_config.max_price = max_price
+
+        provisioning_data = self._create_instance(
+            instance_config, self._make_spot_offer(gpu_count=gpu_count)
+        )
+
+        assert resources.create_pricing_policy.call_args.kwargs["max_price"] == expected_max_price
+        assert provisioning_data.max_price == expected_instance_max_price
 
     def test_spot_instance_uses_existing_pricing_policy(self, resources, clock):
         provisioning_data = self._create_instance()
@@ -969,7 +972,7 @@ class TestCreateInstance:
         resources.create_instance.assert_not_called()
 
     def test_does_not_use_pricing_policy_with_changed_max_price(self, resources):
-        # The policy's name says 1.500, the price dstack shows
+        # The policy's name says 1.500, the instance's max price
         resources.get_pricing_policy_by_name.return_value = make_shared_pricing_policy(
             name=SHARED_PRICING_POLICY_NAME, max_price="3.000"
         )
@@ -979,7 +982,7 @@ class TestCreateInstance:
 
         resources.create_instance.assert_not_called()
 
-    def test_deletes_unused_pricing_policies_of_other_prices(self, mocker, resources):
+    def test_deletes_unused_pricing_policies_of_other_max_prices(self, mocker, resources):
         now = CREATED_AT + timedelta(hours=2)
         mocker.patch.object(compute_module, "get_current_datetime", return_value=now)
         resources.get_pricing_policy_by_name.side_effect = make_request_error(StatusCode.NOT_FOUND)
@@ -988,7 +991,7 @@ class TestCreateInstance:
             make_shared_pricing_policy("pricingpolicy-1"),
             make_shared_pricing_policy("pricingpolicy-unused", max_price="1.400"),
             make_shared_pricing_policy("pricingpolicy-used", max_price="1.300"),
-            # Another server replica may still launch at this price
+            # Another launch may be about to reference this policy
             make_shared_pricing_policy(
                 "pricingpolicy-recent", max_price="1.100", created_at=now - timedelta(minutes=59)
             ),

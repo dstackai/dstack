@@ -468,6 +468,7 @@ class ComputeWithCreateInstanceSupport(ABC):
             ssh_keys=[SSHKey(public=project_ssh_public_key.strip())],
             volumes=volumes,
             reservation=requirements.reservation,
+            max_price=requirements.max_price,
             tags=run.run_spec.merged_profile.tags,
             provider_ref=get_job_provider_ref(job),
         )

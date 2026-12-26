@@ -419,6 +419,7 @@ class TestCreateInstance:
         price: float,
         zone_prices: Optional[dict[str, float]] = None,
         zones_with_capacity: tuple[str, ...] = (),
+        max_price: Optional[float] = None,
     ) -> JobProvisioningData:
         """
         Calls `create_instance()` for an offer and returns the provisioning data.
@@ -432,6 +433,8 @@ class TestCreateInstance:
             spot=zone_prices is not None,
         )
         offer.availability_zone_prices = zone_prices
+        instance_config = get_instance_configuration()
+        instance_config.max_price = max_price
         self.subnets_tried: list[str] = []
 
         def get_vpc_id_subnets_ids(availability_zones=None, **kwargs):
@@ -472,7 +475,7 @@ class TestCreateInstance:
                 cast(Mock, compute.session).client.return_value, "cancel_spot_instance_requests"
             ),
         ):
-            return compute.create_instance(offer, get_instance_configuration(), None)
+            return compute.create_instance(offer, instance_config, None)
 
     def test_tries_only_zones_that_cost_offer_price(self, compute: AWSCompute):
         jpd = self._create_instance(
@@ -486,6 +489,26 @@ class TestCreateInstance:
         assert self.subnets_tried == ["subnet-a", "subnet-c"]
         assert jpd.availability_zone == "us-east-1c"
         assert jpd.price == 2.0
+
+    @pytest.mark.parametrize("spot", [True, False])
+    def test_limits_price_of_spot_instance_to_max_price(self, compute: AWSCompute, spot: bool):
+        jpd = self._create_instance(
+            compute,
+            zones=["us-east-1b"],
+            price=1.0,
+            zone_prices={"us-east-1b": 1.0} if spot else None,
+            zones_with_capacity=("us-east-1b",),
+            max_price=1.5,
+        )
+
+        create_instances = cast(Mock, compute.session).resource.return_value.create_instances
+        launch_request = create_instances.call_args.kwargs
+        if spot:
+            assert launch_request["InstanceMarketOptions"]["SpotOptions"]["MaxPrice"] == "1.500000"
+            assert jpd.max_price == 1.5
+        else:
+            assert "InstanceMarketOptions" not in launch_request
+            assert jpd.max_price is None
 
     def test_reports_next_price_if_no_capacity_at_offer_price(self, compute: AWSCompute):
         with pytest.raises(NoCapacityAtPriceError) as exc_info:
