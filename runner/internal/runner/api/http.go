@@ -198,13 +198,24 @@ func (s *Server) pullGetHandler(w http.ResponseWriter, r *http.Request) (interfa
 		}
 	}
 
+	history := s.executor.GetHistory(timestamp)
 	if s.executor.GetRunnerState() == executor.WaitLogsFinished {
-		defer s.closePullDone()
+		// The answer with the final state and logs may get lost on its way: if there is no shim,
+		// it goes through this container's sshd, which does not outlive the runner. So they
+		// count as handed over only when the dstack server asks for what comes after them. Until
+		// then, it repeats the pull. After /api/stop, it pulls until the logs are drained and no
+		// more, so no such request would come.
+		if s.stopRequested || timestamp >= history.LastUpdated {
+			s.closePullDone()
+		}
 	}
-	return s.executor.GetHistory(timestamp), nil
+	return history, nil
 }
 
 func (s *Server) stopPostHandler(w http.ResponseWriter, r *http.Request) (interface{}, error) {
+	s.executor.Lock()
+	s.stopRequested = true
+	s.executor.Unlock()
 	s.stop()
 	return nil, nil
 }

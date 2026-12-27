@@ -21,6 +21,8 @@ type Server struct {
 	jobBarrierCh chan interface{} // only server listens on this chan
 	pullDoneCh   chan interface{} // Closed then /api/pull gave everything
 	pullDoneOnce sync.Once
+	// /api/stop has been called, see pullGetHandler. Guarded by the executor lock
+	stopRequested bool
 
 	// /logs_ws streams the shutdown waits for, see trackWsStream
 	wsStreamsMu      sync.Mutex

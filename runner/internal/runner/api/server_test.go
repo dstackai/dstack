@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,7 @@ type fakeExecutor struct {
 	mu              sync.RWMutex
 	state           string
 	jobSubmissionId string
+	lastUpdated     int64
 	wsLogs          []schemas.LogEvent
 }
 
@@ -34,7 +36,9 @@ func (e *fakeExecutor) JobInfo() (string, string)                { return "", ""
 func (e *fakeExecutor) Run(context.Context) error                { return nil }
 func (e *fakeExecutor) Finalize(context.Context)                 {}
 
-func (e *fakeExecutor) GetHistory(int64) *schemas.PullResponse  { return &schemas.PullResponse{} }
+func (e *fakeExecutor) GetHistory(int64) *schemas.PullResponse {
+	return &schemas.PullResponse{LastUpdated: e.lastUpdated}
+}
 func (e *fakeExecutor) GetJobWsLogsHistory() []schemas.LogEvent { return e.wsLogs }
 
 func (e *fakeExecutor) GetRunnerState() string      { return e.state }
@@ -61,9 +65,14 @@ func newTestServer(t *testing.T, state string) *Server {
 
 func pull(t *testing.T, s *Server) {
 	t.Helper()
+	pullAfter(t, s, 0)
+}
+
+func pullAfter(t *testing.T, s *Server, timestamp int64) {
+	t.Helper()
 	_, err := s.pullGetHandler(
 		httptest.NewRecorder(),
-		httptest.NewRequest(http.MethodGet, "/api/pull", nil),
+		httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/pull?timestamp=%d", timestamp), nil),
 	)
 	require.NoError(t, err)
 }
@@ -81,7 +90,7 @@ func TestPullGetHandler_RepeatedFinalPulls(t *testing.T) {
 	select {
 	case <-s.pullDoneCh:
 	default:
-		t.Fatal("pullDoneCh must be closed after a pull in the WaitLogsFinished state")
+		t.Fatal("pullDoneCh must be closed after a pull for what comes after the final state")
 	}
 }
 
@@ -102,7 +111,31 @@ func TestPullGetHandler_ConcurrentFinalPulls(t *testing.T) {
 	select {
 	case <-s.pullDoneCh:
 	default:
-		t.Fatal("pullDoneCh must be closed after a pull in the WaitLogsFinished state")
+		t.Fatal("pullDoneCh must be closed after a pull for what comes after the final state")
+	}
+}
+
+// The answer with the final state may get lost on its way to the dstack server, which then
+// repeats the pull. Exiting right after that answer would leave no one to repeat the pull to,
+// and the job would end as unreachable.
+func TestPullGetHandler_LostFinalAnswerKeepsPullDoneOpen(t *testing.T) {
+	s := newTestServer(t, executor.WaitLogsFinished)
+	s.executor.(*fakeExecutor).lastUpdated = 2
+
+	for range 2 { // the first answer is lost, the dstack server asks for the same again
+		pullAfter(t, s, 1)
+		select {
+		case <-s.pullDoneCh:
+			t.Fatal("pullDoneCh must stay open until a pull asks for what comes after the final state")
+		default:
+		}
+	}
+
+	pullAfter(t, s, 2)
+	select {
+	case <-s.pullDoneCh:
+	default:
+		t.Fatal("pullDoneCh must be closed after a pull for what comes after the final state")
 	}
 }
 
@@ -216,6 +249,8 @@ func requireWsStreamsDone(t *testing.T, done <-chan interface{}) {
 func TestStop_DoesNotMarkLogsFinished(t *testing.T) {
 	s := newTestServer(t, executor.ServeLogs)
 	s.cancelRun = func() {} // set by runPostHandler in production
+	// The final state has not been pulled yet, and after /api/stop no pull asks beyond it
+	s.executor.(*fakeExecutor).lastUpdated = 1
 
 	_, err := s.stopPostHandler(
 		httptest.NewRecorder(),
