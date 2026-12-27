@@ -41,10 +41,12 @@
     />
     <meta name="twitter:image" content="https://dstack.ai/static-assets/static-assets/images/dstack-social.png" />
 
-    <!-- Google Analytics (GA4) — same property as the docs/blog (mkdocs.yml). Skipped on
-         localhost so local dev doesn't send hits to the production property. -->
+    <!-- Google Analytics (GA4) — same property as the docs/blog (mkdocs.yml). Loads only if the visitor
+         accepted it (CookieNotice.tsx). Skipped on localhost so local dev doesn't send hits to the
+         production property. -->
     <script>
-      if (location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+      function loadAnalytics() {
+        if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') return;
         var s = document.createElement('script');
         s.async = true;
         s.src = 'https://www.googletagmanager.com/gtag/js?id=G-JX21114P7B';
@@ -54,6 +56,7 @@
         gtag('js', new Date());
         gtag('config', 'G-JX21114P7B');
       }
+      if (JSON.parse(localStorage.getItem('/.__consent') || '{}').analytics) loadAnalytics();
     </script>
   </head>
   <body>

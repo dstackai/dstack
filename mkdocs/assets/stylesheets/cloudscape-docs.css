@@ -568,7 +568,7 @@
 }
 .md-header .md-search__icon,
 .md-header .md-search__icon svg {
-    color: var(--cs-muted) !important;
+    color: var(--cs-dim) !important;
     fill: currentColor !important;
 }
 
@@ -626,23 +626,23 @@
     }
 }
 
-/* Search box → 36px tall, 12px radius, 1px border (consistent with the sidebar + components).
+/* Search box → 36px tall, 8px radius, 1px border.
    color-primary prefix beats extra.css's rules. */
 [data-md-color-primary=white] .md-search__form,
 [data-md-color-primary=white] .md-search__form:hover {
-    border-radius: 12px;
+    border-radius: 8px;
     height: 36px;
-    border: 1px solid var(--cs-border);   /* stays 1px on hover (extra.css thinned it to 0.5px) */
+    border: 1px solid var(--cs-dim);   /* stays 1px on hover (extra.css thinned it to 0.5px) */
 }
 
 .md-search__input {
-    border-radius: 12px;
+    border-radius: 8px;
     color: var(--cs-text);   /* theme-aware so the typed text is visible in dark mode */
 }
 /* Placeholder was `color: inherit` (extra.css) → invisible on the dark search surface. Use a
    theme-aware muted token so it shows in both light and dark. */
 .md-search__input::placeholder {
-    color: var(--cs-muted) !important;
+    color: var(--cs-dim) !important;
     opacity: 1;
 }
 
@@ -656,6 +656,93 @@
 .md-search__form .md-search__icon svg {
     width: 18px;
     height: 18px;
+}
+
+/* The search and "Ask AI" are dimmer than the rest of the header. */
+.md-header {
+    --cs-dim: color-mix(in srgb, var(--cs-nav-link), var(--cs-bg) 18%);
+}
+/* "Ask AI" (header-2.html) next to the search, in its look. Both have the docs switcher's hover, and
+   the width of its "dstack". */
+.cs-ask-ai {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 11px;
+    border: 1px solid var(--cs-dim);
+    border-radius: 8px;
+    color: var(--cs-dim);
+    font-size: .7rem;
+    cursor: pointer;
+}
+.cs-ask-ai svg {
+    width: 16px;
+    fill: currentColor;
+}
+/* The docs switcher's hover color. In dark mode it's the default one. */
+body:not([data-md-color-scheme=slate]) :is(.md-search__form, .cs-ask-ai, .md-consent) {
+    --cs-hover: rgba(22, 25, 31, 0.03);
+}
+@media screen and (min-width: 60em) {
+    [data-md-color-primary=white] .md-search__form:hover,
+    .cs-ask-ai:hover {
+        background: var(--cs-hover);
+    }
+    .md-header .md-search {
+        margin-top: 0;
+    }
+    .cs-ask-ai,
+    .md-header .md-search {
+        width: 104px;
+    }
+    .cs-ask-ai {
+        margin-left: 8px;
+    }
+    .md-search .md-search__inner {
+        width: 100%;
+        margin-right: 0;
+    }
+    /* Open, it keeps the theme's padding, in line with the results. */
+    [data-md-toggle=search]:not(:checked) ~ .md-header .md-search__input {
+        padding: 0 0 0 33px;
+    }
+    /* The open search covers "Ask AI" and pushes nothing. */
+    [data-md-toggle=search]:checked ~ .md-header .md-search__inner {
+        margin-right: -112px;
+    }
+}
+@media screen and (min-width: 76.25em) {
+    [data-md-toggle=search]:checked ~ .md-header .md-search__inner {
+        max-width: calc(100vw - 41.85rem); /* starts next to the wordmark */
+    }
+}
+/* Leaves room for the widest docs switcher, "dstack Factory". */
+@media screen and (min-width: 76.25em) and (max-width: 78.25em) {
+    .cs-ask-ai,
+    .md-header .md-search {
+        width: calc(50vw - 26.1rem);
+    }
+}
+/* Like the search, only an icon where the header is short. */
+@media screen and (max-width: 59.984375em) {
+    .cs-ask-ai {
+        padding: 0 8px;
+        border: none;
+        color: var(--cs-text);
+    }
+    .cs-ask-ai svg {
+        width: 20px;
+    }
+    .cs-ask-ai span {
+        display: none;
+    }
+}
+/* Phones: no room for GitHub, which is also in the menu and the footer. */
+@media screen and (max-width: 44.984375em) {
+    .md-header__inner .md-header__buttons {
+        display: none;
+    }
 }
 
 /* ===== Left sidebar (Cloudscape SideNavigation) ============================
@@ -1384,8 +1471,34 @@
     min-height: 64px;
     display: flex;
     align-items: center;
-    font-size: 13px;
+    font-size: clamp(13px, 3.6vw, 14px); /* smaller only on narrow phones */
     color: var(--cs-text);
+}
+/* Next to the copyright. On phones, above it. */
+.tx-footer__legal {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    margin-left: 20px;
+    line-height: 20px;
+}
+.tx-footer__legal a:hover {
+    text-decoration: underline;
+}
+@media screen and (max-width: 44.984375em) {
+    .tx-footer__bar {
+        flex-wrap: wrap;
+        gap: 12px;
+        padding-block: 22px;
+    }
+    .tx-footer__bar .cs-theme-toggle {
+        margin-left: 0;
+    }
+    .tx-footer__legal {
+        order: -1;
+        width: 100%;
+        margin-left: 0;
+    }
 }
 /* Theme toggle: a pill switch + crescent moon, matching the dstack control-plane app's toggle
    (frontend AppLayout). Light scheme = switch OFF (grey track, white thumb left); the slate scheme
@@ -1455,7 +1568,7 @@
 }
 .tx-footer__bar .md-copyright,
 .tx-footer__bar .md-copyright__highlight {
-    font-size: 13px;
+    font-size: inherit;
     line-height: 20px;          /* 20px box → centered in 64px bar = 22px above/below (matches /old) */
     margin: 0;
     padding: 0;                 /* base mkdocs adds 8px top/bottom → box grows to 28px; remove it */
@@ -2139,4 +2252,73 @@
 }
 [data-md-color-scheme="slate"] .md-typeset img.arch-svg--dark {
     display: block;
+}
+
+/* Cookie notice. The landing page's one looks the same (.cookie-notice in website/src/styles.css). */
+.md-consent__overlay {
+    display: none;
+}
+.md-consent__inner {
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+    width: auto;
+    background: var(--cs-bg);
+    border: 0.5px solid var(--cs-border);
+    border-radius: 12px;
+    box-shadow: none;
+}
+@media screen and (min-width: 30em) {
+    .md-consent__inner {
+        left: auto;
+        max-width: 380px;
+    }
+}
+@media screen and (min-width: 76.25em) {
+    .md-consent__inner {
+        right: 24px;
+        bottom: 24px;
+    }
+}
+.md-consent__form.md-typeset {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px 8px;
+    color: var(--cs-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+.md-consent__form p {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.5;
+}
+.md-consent__form a {
+    text-decoration: none;
+}
+.md-consent__form button {
+    height: 36px;
+    padding: 0 18px;
+    border: 1px solid var(--cs-text);
+    border-radius: 12px;
+    color: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.md-consent__form button:hover {
+    background: var(--cs-hover);
+}
+.md-consent__form button:first-of-type {
+    background: var(--cs-text);
+    color: var(--cs-bg);
+    font-weight: 500;
+}
+.md-consent__form button:first-of-type:hover {
+    background: color-mix(in srgb, var(--cs-text), var(--cs-bg) 8%);
+}
+/* The footer links can be scrolled above the open notice. */
+body:has(.md-consent:not([hidden])) .tx-footer__inner {
+    padding-bottom: 180px;
 }

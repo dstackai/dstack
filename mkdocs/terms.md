@@ -6,8 +6,6 @@ hide:
 
 # Terms of Service
 
-**Last updated:** December 26, 2026
-
 ## 1. What these Terms cover
 
 These Terms of Service ("**Terms**") apply only to **dstack Sky**, our hosted service, including its Bring Your Own Cloud (BYOC) and GPU Marketplace modes (the "**Service**").
@@ -149,7 +147,7 @@ Our [Privacy Policy](https://dstack.ai/privacy/) describes how we process person
 
 ## 14. Modifications
 
-We may change these Terms from time to time. The "Last updated" date at the top of these Terms indicates when they were most recently changed. We reserve the right to update these Terms and, for material changes, will use commercially reasonable efforts to inform you in advance — for example, by email to the address on your account or by an in-product notice. Your continued use of the Service after a change takes effect constitutes acceptance of the updated Terms. If you do not agree to a change, you must stop using the Service.
+We may change these Terms from time to time. We reserve the right to update these Terms and, for material changes, will use commercially reasonable efforts to inform you in advance — for example, by email to the address on your account or by an in-product notice. Your continued use of the Service after a change takes effect constitutes acceptance of the updated Terms. If you do not agree to a change, you must stop using the Service.
 
 Changes to dstack Sky pricing are governed by Section 5 (Pricing, credits, and payment) and are not subject to the advance-notice provision of this Section.
 

@@ -56,9 +56,6 @@ const footerColumns: FooterColumn[] = [
     links: [
       { label: 'Blog', href: BLOG_URL },
       { label: 'Book a demo', href: 'https://calendly.com/dstackai/discovery-call', external: true },
-      { label: 'Terms of service', href: TERMS_URL },
-      { label: 'Privacy policy', href: PRIVACY_URL },
-      { label: 'Imprint', href: IMPRINT_URL },
     ],
   },
 ];
@@ -113,7 +110,13 @@ export function SiteFooter({
           </nav>
         </div>
         <div className="footer-bar">
-          <span className="footer-copyright">© 2026, dstack GmbH. All rights reserved.</span>
+          <span className="footer-copyright">© 2026 dstack GmbH</span>
+          <nav className="footer-legal" aria-label="Legal">
+            <a href={TERMS_URL}>Terms</a>
+            <a href={PRIVACY_URL}>Privacy</a>
+            <a href={IMPRINT_URL}>Imprint</a>
+            <a href="#__consent">Cookie settings</a>
+          </nav>
           {/* After the copyright; shown only on tablet/mobile (on large screens the toggle lives in
               the header nav). */}
           <ThemeToggle theme={theme} onToggle={onToggleTheme} className="theme-toggle--footer" />

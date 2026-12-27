@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Outlet, useLocation, useOutletContext } from 'react-router-dom';
+import { CookieNotice } from '../components/CookieNotice';
 import { SiteBanner } from '../components/SiteBanner';
 import { SiteFooter } from '../components/SiteFooter';
 import { SiteNavigation } from '../components/SiteNavigation';
@@ -55,6 +56,7 @@ export function App() {
       </div>
       <Outlet context={layoutContext} />
       <SiteFooter theme={theme} onToggleTheme={toggleTheme} />
+      <CookieNotice />
     </>
   );
 }
