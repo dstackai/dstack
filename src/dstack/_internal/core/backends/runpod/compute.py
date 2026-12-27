@@ -1,6 +1,5 @@
 import re
-import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import List, Optional
 
 import gpuhunt
@@ -20,17 +19,22 @@ from dstack._internal.core.backends.base.compute import (
     parse_provider_ref_from_name,
 )
 from dstack._internal.core.backends.base.offers import OfferDiskFitter, get_catalog_offers
-from dstack._internal.core.backends.runpod.api_client import RunpodApiClient, V2Pod
+from dstack._internal.core.backends.runpod.api_client import (
+    RunpodApiClient,
+    V2Pod,
+    V2Registry,
+    is_container_registry_credentials_in_use_error,
+)
 from dstack._internal.core.backends.runpod.models import RunpodConfig
 from dstack._internal.core.consts import DSTACK_RUNNER_SSH_PORT
-from dstack._internal.core.errors import BackendError, ComputeError
+from dstack._internal.core.errors import BackendError, ComputeError, NotYetTerminated
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import (
     ListedResourceGroup,
     OwnerType,
     ResourceListing,
 )
-from dstack._internal.core.models.common import RegistryAuth
+from dstack._internal.core.models.common import CoreModel, RegistryAuth, validate_json_extra_ignore
 from dstack._internal.core.models.instances import (
     InstanceAvailability,
     InstanceConfiguration,
@@ -45,15 +49,13 @@ from dstack._internal.core.models.volumes import (
     Volume,
     VolumeProvisioningData,
 )
-from dstack._internal.utils.common import get_current_datetime, get_or_error, parse_datetime
+from dstack._internal.utils.common import get_or_error, parse_datetime
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 # Undocumented but names of len 60 work
 MAX_RESOURCE_NAME_LEN = 60
-
-CONTAINER_REGISTRY_AUTH_CLEANUP_INTERVAL = 60 * 60 * 24  # 24 hour
 
 # GPU pods do not seem to have any limits on the container disk size.
 CONFIGURABLE_DISK_SIZE = Range[Memory](min=Memory.parse("1GB"), max=None)
@@ -74,8 +76,6 @@ class RunpodCompute(
     ComputeWithResourceListingSupport,
     Compute,
 ):
-    _last_cleanup_time = None
-
     def __init__(self, config: RunpodConfig):
         super().__init__()
         self.config = config
@@ -168,46 +168,34 @@ class RunpodCompute(
             cpu_count = offer_cpu_count
 
         container_registry_credentials_id = self._generate_container_registry_credentials_id(
-            job.job_spec.registry_auth
+            pod_name, job.job_spec.registry_auth
         )
 
-        pod = self.api_client.create_pod(
-            name=pod_name,
-            cloud="SECURE",
-            data_center_ids=[instance_offer.region],
-            gpu_type_id=gpu_type_id,
-            gpu_count=gpu_count,
-            min_cpu_count_per_gpu=min_cpu_count_per_gpu,
-            min_memory_in_gb_per_gpu=min_memory_in_gb_per_gpu,
-            cpu_type_id=cpu_type_id,
-            cpu_count=cpu_count,
-            container_disk_in_gb=offer_disk_gib,
-            network_volume_id=network_volume_id,
-            volume_mount_path=volume_mount_path,
-            image_name=job.job_spec.image_name,
-            container_registry_credentials_id=container_registry_credentials_id,
-            entrypoint=["/bin/sh"],
-            cmd=["-c", " && ".join(get_docker_commands(authorized_keys))],
-            ports=[f"{DSTACK_RUNNER_SSH_PORT}/tcp"],
-            env={"RUNPOD_POD_USER": "0"},
-        )
+        try:
+            pod = self.api_client.create_pod(
+                name=pod_name,
+                cloud="SECURE",
+                data_center_ids=[instance_offer.region],
+                gpu_type_id=gpu_type_id,
+                gpu_count=gpu_count,
+                min_cpu_count_per_gpu=min_cpu_count_per_gpu,
+                min_memory_in_gb_per_gpu=min_memory_in_gb_per_gpu,
+                cpu_type_id=cpu_type_id,
+                cpu_count=cpu_count,
+                container_disk_in_gb=offer_disk_gib,
+                network_volume_id=network_volume_id,
+                volume_mount_path=volume_mount_path,
+                image_name=job.job_spec.image_name,
+                container_registry_credentials_id=container_registry_credentials_id,
+                entrypoint=["/bin/sh"],
+                cmd=["-c", " && ".join(get_docker_commands(authorized_keys))],
+                ports=[f"{DSTACK_RUNNER_SSH_PORT}/tcp"],
+                env={"RUNPOD_POD_USER": "0"},
+            )
+        except Exception:
+            self._cleanup_failed_container_registry_credentials(container_registry_credentials_id)
+            raise
         instance_id = pod["id"]
-
-        if (
-            self._last_cleanup_time is None
-            or self._last_cleanup_time
-            < get_current_datetime() - timedelta(seconds=CONTAINER_REGISTRY_AUTH_CLEANUP_INTERVAL)
-        ):
-            # The pod is already created, a failed cleanup must not fail provisioning
-            try:
-                self._clean_stale_container_registry_credentials()
-            except Exception as e:
-                logger.warning(
-                    "Failed to clean up stale container registry credentials: %r",
-                    e,
-                    exc_info=not isinstance(e, BackendError),
-                )
-            self._last_cleanup_time = get_current_datetime()
 
         return JobProvisioningData(
             backend=instance_offer.backend,
@@ -221,15 +209,14 @@ class RunpodCompute(
             ssh_port=None,
             dockerized=False,
             ssh_proxy=None,
-            backend_data=None,
+            backend_data=_get_backend_data(container_registry_credentials_id),
         )
 
     def terminate_instance(
         self, instance_id: str, region: str, backend_data: Optional[str] = None
     ):
-        terminated = self.api_client.terminate_pod(instance_id)
-        if not terminated:
-            logger.debug("The instance %s not found. Skipping deletion.", instance_id)
+        data = validate_json_extra_ignore(RunpodInstanceBackendData, backend_data or "{}")
+        self._delete_pod_and_credentials(instance_id, data.container_registry_credentials_id)
 
     def update_provisioning_data(
         self,
@@ -250,6 +237,10 @@ class RunpodCompute(
                 provisioning_data.ssh_port = port.get("public")
 
     def list_resource_groups(self) -> ResourceListing:
+        credentials_by_name: dict[str, V2Registry] = {
+            credentials["name"]: credentials
+            for credentials in self.api_client.list_container_registry_credentials()
+        }
         resource_groups = []
         pods = self.api_client.list_pods()
         for pod in pods:
@@ -258,26 +249,20 @@ class RunpodCompute(
             provider_ref = parse_provider_ref_from_name(pod["name"])
             if provider_ref is None:
                 continue
-            resource_group = ListedResourceGroup(
-                backend=BackendType.RUNPOD,
-                owner_type=OwnerType.INSTANCE,
-                provider_ref=provider_ref,
-                primary_id=pod["id"],
-                region=pod["dataCenterId"],
-                created_at=_parse_pod_created_at(pod),
-                description=f"pod {pod['id']}",
-                backend_data=None,
-            )
-            resource_groups.append(resource_group)
+            credentials = credentials_by_name.pop(pod["name"], None)
+            resource_groups.append(_get_resource_group(provider_ref, pod, credentials))
+        for name, credentials in credentials_by_name.items():
+            provider_ref = parse_provider_ref_from_name(name)
+            if provider_ref is not None:
+                resource_groups.append(_get_resource_group(provider_ref, None, credentials))
         return ResourceListing(
             resource_groups=resource_groups,
             failures=[],
         )
 
     def delete_resource_group(self, group: ListedResourceGroup) -> None:
-        if group.primary_id is None:
-            return
-        self.api_client.terminate_pod(group.primary_id)
+        data = validate_json_extra_ignore(RunpodInstanceBackendData, group.backend_data or "{}")
+        self._delete_pod_and_credentials(group.primary_id, data.container_registry_credentials_id)
 
     def register_volume(self, volume: Volume) -> VolumeProvisioningData:
         assert isinstance(volume.configuration, RunpodVolumeConfiguration)
@@ -324,29 +309,52 @@ class RunpodCompute(
             logger.debug("The volume %s not found. Skipping deletion.", volume.volume_id)
 
     def _generate_container_registry_credentials_id(
-        self, registry_auth: Optional[RegistryAuth]
+        self, pod_name: str, registry_auth: Optional[RegistryAuth]
     ) -> Optional[str]:
         if registry_auth is None:
             return None
         creds = self.api_client.create_container_registry_credentials(
-            name=uuid.uuid4().hex,
+            name=pod_name,  # for orphan cleanup to find them by provider_ref
             username=registry_auth.username,
             password=registry_auth.password,
         )
         return creds["id"]
 
-    def _clean_stale_container_registry_credentials(self) -> None:
-        # XXX: Credentials are sorted by creation time so try to delete the oldest first.
-        # When we reach credentials that is still in use, we stop.
-        # > Permanently deletes a container registry credential by ID. Rejected if any pod
-        # > currently uses this credential to pull its image. Templates that reference it are not
-        # > part of that check — they silently lose the reference (registry becomes null) instead
-        # > of blocking the delete.
-        for creds in self.api_client.list_container_registry_credentials():
-            try:
-                self.api_client.delete_container_registry_credentials(creds["id"])
-            except Exception:
-                break
+    def _cleanup_failed_container_registry_credentials(
+        self, credentials_id: Optional[str]
+    ) -> None:
+        if credentials_id is None:
+            return
+        try:
+            self.api_client.delete_container_registry_credentials(credentials_id)
+        except Exception as e:
+            logger.warning(
+                "Failed to delete container registry credentials %s after pod creation failed: %r",
+                credentials_id,
+                e,
+                exc_info=not isinstance(e, BackendError),
+            )
+
+    def _delete_pod_and_credentials(
+        self, pod_id: Optional[str], credentials_id: Optional[str]
+    ) -> None:
+        if pod_id is not None:
+            terminated = self.api_client.terminate_pod(pod_id)
+            if not terminated:
+                logger.debug("The instance %s not found. Skipping deletion.", pod_id)
+        if credentials_id is None:
+            return
+        try:
+            deleted = self.api_client.delete_container_registry_credentials(credentials_id)
+        except Exception as e:
+            if is_container_registry_credentials_in_use_error(e):
+                raise NotYetTerminated(f"Credentials {credentials_id} are still in use") from e
+            raise
+        if not deleted:
+            logger.debug(
+                "The container registry credentials %s not found. Skipping deletion.",
+                credentials_id,
+            )
 
 
 def _get_offer_disk_size_range(offer: InstanceOfferWithAvailability) -> Range[Memory]:
@@ -404,9 +412,43 @@ def _get_pod_instance_type(pod: V2Pod, offer: InstanceOfferWithAvailability) -> 
     return instance_type
 
 
+def _get_resource_group(
+    provider_ref: str, pod: Optional[V2Pod], credentials: Optional[V2Registry]
+) -> ListedResourceGroup:
+    descriptions = []
+    backend_data = None
+    if pod is not None:
+        descriptions.append(f"pod {pod['id']}")
+    if credentials is not None:
+        descriptions.append(f"container registry credentials {credentials['id']}")
+        backend_data = _get_backend_data(credentials["id"])
+    return ListedResourceGroup(
+        backend=BackendType.RUNPOD,
+        owner_type=OwnerType.INSTANCE,
+        provider_ref=provider_ref,
+        primary_id=pod["id"] if pod is not None else None,
+        region=pod["dataCenterId"] if pod is not None else None,
+        created_at=_parse_pod_created_at(pod) if pod is not None else None,
+        description=", ".join(descriptions),
+        backend_data=backend_data,
+    )
+
+
+def _get_backend_data(container_registry_credentials_id: Optional[str]) -> Optional[str]:
+    if container_registry_credentials_id is None:
+        return None
+    return RunpodInstanceBackendData(
+        container_registry_credentials_id=container_registry_credentials_id
+    ).model_dump_json()
+
+
 def _parse_pod_created_at(pod: V2Pod) -> Optional[datetime]:
     try:
         return parse_datetime(pod["createdAt"])
     except ValueError:
         logger.warning("Failed to parse createdAt %r of pod %s", pod["createdAt"], pod["id"])
         return None
+
+
+class RunpodInstanceBackendData(CoreModel):
+    container_registry_credentials_id: Optional[str] = None

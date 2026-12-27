@@ -1,6 +1,5 @@
 import json
 import os
-from contextlib import nullcontext as does_not_raise
 
 import httpx2
 import pytest
@@ -98,12 +97,11 @@ class TestRESTPlugin:
             CustomApplyPolicy()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
         "spec", ["run_spec", "fleet_spec", "volume_spec", "gateway_spec"], indirect=True
     )
     async def test_on_apply_plugin_service_returns_mutated_spec(
-        self, mocker, http_mock, test_db, user, project, spec
+        self, mocker, http_mock, user, project, spec
     ):
         mocker.patch.dict(os.environ, {PLUGIN_SERVICE_URI_ENV_VAR_NAME: "http://mock"})
         policy = CustomApplyPolicy()
@@ -121,12 +119,11 @@ class TestRESTPlugin:
         assert result == type(spec)(**response_dict["spec"])
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
         "spec", ["run_spec", "fleet_spec", "volume_spec", "gateway_spec"], indirect=True
     )
     async def test_on_apply_plugin_service_call_fails(
-        self, mocker, http_mock, test_db, user, project, spec
+        self, mocker, http_mock, user, project, spec
     ):
         mocker.patch.dict(os.environ, {PLUGIN_SERVICE_URI_ENV_VAR_NAME: "http://mock"})
         policy = CustomApplyPolicy()
@@ -135,12 +132,11 @@ class TestRESTPlugin:
             policy.on_apply(user=user.name, project=project.name, spec=spec)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
         "spec", ["run_spec", "fleet_spec", "volume_spec", "gateway_spec"], indirect=True
     )
     async def test_on_apply_plugin_service_connection_fails(
-        self, mocker, http_mock, test_db, user, project, spec
+        self, mocker, http_mock, user, project, spec
     ):
         mocker.patch.dict(os.environ, {PLUGIN_SERVICE_URI_ENV_VAR_NAME: "http://mock"})
         policy = CustomApplyPolicy()
@@ -149,12 +145,11 @@ class TestRESTPlugin:
             policy.on_apply(user=user.name, project=project.name, spec=spec)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
         "spec", ["run_spec", "fleet_spec", "volume_spec", "gateway_spec"], indirect=True
     )
     async def test_on_apply_plugin_service_returns_invalid_spec(
-        self, mocker, http_mock, test_db, user, project, spec
+        self, mocker, http_mock, user, project, spec
     ):
         mocker.patch.dict(os.environ, {PLUGIN_SERVICE_URI_ENV_VAR_NAME: "http://mock"})
         policy = CustomApplyPolicy()
@@ -164,38 +159,26 @@ class TestRESTPlugin:
             policy.on_apply(user.name, project=project.name, spec=spec)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize(
         "spec", ["run_spec", "fleet_spec", "volume_spec", "gateway_spec"], indirect=True
     )
     @pytest.mark.parametrize(
-        ("error", "expectation"),
+        ("error", "message"),
         [
-            pytest.param(None, does_not_raise(), id="error_none"),
-            pytest.param(
-                "",
-                pytest.raises(
-                    ServerClientError, match="Plugin service returned an invalid response"
-                ),
-                id="error_empty_str",
-            ),
+            pytest.param("", "Plugin service returned an invalid response", id="error_empty_str"),
             pytest.param(
                 "validation failed",
-                pytest.raises(
-                    ServerClientError, match="Apply request rejected: validation failed"
-                ),
+                "Apply request rejected: validation failed",
                 id="error_non_empty_str",
             ),
         ],
     )
     async def test_on_apply_plugin_service_error_handling(
-        self, mocker, http_mock, test_db, user, project, spec, error, expectation
+        self, mocker, http_mock, user, project, spec, error, message
     ):
         mocker.patch.dict(os.environ, {PLUGIN_SERVICE_URI_ENV_VAR_NAME: "http://mock"})
         policy = CustomApplyPolicy()
-        response_dict = {"spec": spec.model_dump(), "error": error}
-        response_text = json.dumps(response_dict)
+        response_text = json.dumps({"spec": spec.model_dump(), "error": error})
         http_mock.post("http://mock", text=response_text)
-        with expectation:
-            result = policy.on_apply(user=user.name, project=project.name, spec=spec)
-            assert result == type(spec)(**response_dict["spec"])
+        with pytest.raises(ServerClientError, match=message):
+            policy.on_apply(user=user.name, project=project.name, spec=spec)

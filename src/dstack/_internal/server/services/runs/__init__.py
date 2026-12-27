@@ -2,7 +2,6 @@ import itertools
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -30,7 +29,6 @@ from dstack._internal.core.models.runs import (
     JobStatus,
     JobSubmission,
     JobTerminationReason,
-    ProbeSpec,
     Run,
     RunFleet,
     RunPlan,
@@ -48,7 +46,6 @@ from dstack._internal.server.models import (
     GatewayReplicaModel,
     JobModel,
     MemberModel,
-    ProbeModel,
     ProjectModel,
     RepoModel,
     RunModel,
@@ -72,11 +69,7 @@ from dstack._internal.server.services.jobs import (
 from dstack._internal.server.services.locking import get_locker, string_to_lock_id
 from dstack._internal.server.services.pipelines import PipelineHinterProtocol
 from dstack._internal.server.services.plugins import apply_plugin_policies
-from dstack._internal.server.services.probes import is_probe_ready
 from dstack._internal.server.services.runs.plan import get_job_plans
-from dstack._internal.server.services.runs.service_router_worker_sync import (
-    ensure_service_router_worker_sync_row,
-)
 from dstack._internal.server.services.runs.spec import (
     can_update_run_spec,
     check_can_update_run_spec,
@@ -84,6 +77,9 @@ from dstack._internal.server.services.runs.spec import (
     validate_run_spec_and_set_defaults,
 )
 from dstack._internal.server.services.secrets import get_project_secrets_mapping
+from dstack._internal.server.services.services.router_worker_sync import (
+    ensure_service_router_worker_sync_row,
+)
 from dstack._internal.server.services.users import get_user_model_by_name
 from dstack._internal.utils.logging import get_logger
 from dstack._internal.utils.random_names import generate_name
@@ -566,6 +562,8 @@ async def get_plan(
         user=user,
         run_spec=effective_run_spec,
         legacy_repo_dir=legacy_repo_dir,
+        # Offers without fleets are fetched once from project backends regardless of fleets.
+        require_fleets=not for_offers_only,
     )
 
     current_resource = None
@@ -1293,10 +1291,6 @@ def _get_job_submission_cost(job_submission: JobSubmission) -> float:
         return 0
     duration_hours = job_submission.duration.total_seconds() / 3600
     return job_submission.job_provisioning_data.price * duration_hours
-
-
-def is_job_ready(probes: Iterable[ProbeModel], probe_specs: Iterable[ProbeSpec]) -> bool:
-    return all(is_probe_ready(probe, probe_spec) for probe, probe_spec in zip(probes, probe_specs))
 
 
 def _get_next_triggered_at(run_spec: RunSpec) -> Optional[datetime]:

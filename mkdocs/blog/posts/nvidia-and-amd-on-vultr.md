@@ -38,7 +38,7 @@ and deployment. That’s where `dstack` comes in.
 `dstack` is an open-source orchestrator designed specifically for AI. Here’s a quick look at how it simplifies running dev
 environments and services on Vultr:
 
-<iframe width="700" height="394" src="https://www.youtube.com/embed/WnmP2zbUh7w?si=6bIcPifxD3BEVp3I&rel=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+<iframe width="700" height="394" src="https://www.youtube-nocookie.com/embed/WnmP2zbUh7w?si=6bIcPifxD3BEVp3I&rel=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
 
 `dstack` runs on any cloud or on-prem setup, providing a simple way to manage dev environments, tasks, services, fleets,
 and volumes—so you can focus on building instead of troubleshooting infrastructure.

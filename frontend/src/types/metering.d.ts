@@ -19,4 +19,6 @@ declare interface IMeteringRow {
     input_tokens: number;
     cached_input_tokens: number;
     output_tokens: number;
+    // In USD. Empty if none of the requests came through an export
+    cost?: number | null;
 }

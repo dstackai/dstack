@@ -26,6 +26,8 @@ import {
 import { ROUTES } from 'routes';
 import { useLazyGetProjectsQuery } from 'services/project';
 
+import { NoProjectsMessage, useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
+
 const limit = 100;
 
 export const useEmptyMessages = ({
@@ -36,8 +38,13 @@ export const useEmptyMessages = ({
     isDisabledClearFilter?: boolean;
 }) => {
     const { t } = useTranslation();
+    const hasNoProjects = useHasNoProjects();
 
     const renderEmptyMessage = useCallback<() => React.ReactNode>(() => {
+        if (hasNoProjects) {
+            return <NoProjectsMessage message={t('fleets.no_projects_message_text')} />;
+        }
+
         return (
             <ListEmptyMessage title={t('fleets.empty_message_title')} message={t('fleets.empty_message_text')}>
                 <Button disabled={isDisabledClearFilter} onClick={clearFilter}>
@@ -45,7 +52,7 @@ export const useEmptyMessages = ({
                 </Button>
             </ListEmptyMessage>
         );
-    }, [clearFilter, isDisabledClearFilter]);
+    }, [hasNoProjects, clearFilter, isDisabledClearFilter]);
 
     const renderNoMatchMessage = useCallback<() => React.ReactNode>(() => {
         return (

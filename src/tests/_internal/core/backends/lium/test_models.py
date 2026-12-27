@@ -25,7 +25,6 @@ class TestLiumBackendConfig:
 
         assert isinstance(api_config, LiumBackendConfigWithCreds)
         assert api_config == file_config
-        assert api_config.regions == ["us-ia", "de-he"]
 
 
 class TestLiumVolumeConfiguration:

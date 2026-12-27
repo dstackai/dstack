@@ -54,7 +54,7 @@ export const BILLING_TUTORIAL: TutorialPanelProps.Tutorial = {
     description: (
         <>
             <Box variant="p" color="text-body-secondary" padding={{ top: 'n' }}>
-                If you plan to use the GPU marketplace, top up your balance with a credit card.
+                If you plan to use the marketplace, top up your balance with a credit card.
             </Box>
         </>
     ),
@@ -64,8 +64,8 @@ export const BILLING_TUTORIAL: TutorialPanelProps.Tutorial = {
             title: 'Add payment method',
             steps: [
                 {
-                    title: 'Click Top up balance button',
-                    content: 'Click Top up balance button',
+                    title: 'Click Top up button',
+                    content: 'Click Top up button',
                     hotspotId: HotspotIds.ADD_TOP_UP_BALANCE,
                 },
                 {
@@ -115,7 +115,7 @@ export const CREATE_FIRST_PROJECT: TutorialPanelProps.Tutorial = {
     description: (
         <>
             <Box variant="p" color="text-body-secondary" padding={{ top: 'n' }}>
-                Create your first project. Choose to use the GPU marketplace or configure your own cloud credentials.
+                Create your first project. Choose to use the marketplace or configure your own cloud credentials.
             </Box>
         </>
     ),

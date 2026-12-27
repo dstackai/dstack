@@ -10,7 +10,7 @@ import { projectApi } from 'services/project';
 import { runApi } from 'services/run';
 
 import { useModel } from './Details/hooks';
-import { useProjectsImports } from './hooks';
+import { useProjectImports } from './hooks';
 
 let mockHasExports: boolean;
 
@@ -25,7 +25,7 @@ jest.mock('product', () => ({
 jest.mock('api', () => ({
     API: {
         PROJECTS: {
-            LIST: () => 'http://localhost/api/projects/list',
+            DETAILS_INFO: (project: string) => `http://localhost/api/projects/${project}/get`,
             IMPORTS_LIST: (project: string) => `http://localhost/api/project/${project}/imports/list`,
         },
         RUNS: {
@@ -74,7 +74,6 @@ describe('Models hooks', () => {
     // What the server answers
     let runs: unknown[];
     let runsStatus: number;
-    let importsStatuses: Record<string, number>;
 
     const renderHook = async <Result,>(useHook: () => Result) => {
         const result = {} as { current: Result };
@@ -92,7 +91,7 @@ describe('Models hooks', () => {
             );
         });
 
-        // One request follows another, like the import lists after the projects list. So wait until none has run for a while
+        // One request follows another, like the latest runs after the active ones. So wait until none has run for a while
         for (let idleTurns = 0; idleTurns < 3; idleTurns = isFetching() ? 0 : idleTurns + 1) {
             await act(async () => {
                 await new Promise<void>((resolve) => setImmediate(resolve));
@@ -122,7 +121,6 @@ describe('Models hooks', () => {
         requests = [];
         runs = [];
         runsStatus = 200;
-        importsStatuses = {};
         fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
             const request = input as Request;
             const { pathname } = new URL(request.url);
@@ -140,14 +138,7 @@ describe('Models hooks', () => {
                 return jsonResponse(runsStatus === 200 ? runs : { detail: 'error' }, runsStatus);
             }
 
-            if (pathname === '/api/projects/list') {
-                return jsonResponse({
-                    projects: [{ project_name: 'importer-proj' }, { project_name: 'importer2-proj' }],
-                    total_count: 2,
-                });
-            }
-
-            return jsonResponse({ imports: [], warnings: [] }, importsStatuses[pathname.split('/')[3]]);
+            return jsonResponse({ imports: [], warnings: [] });
         });
     });
 
@@ -159,31 +150,18 @@ describe('Models hooks', () => {
         fetchMock.mockRestore();
     });
 
-    test("requests the import list of each of the user's projects where the server has exports", async () => {
+    test("requests the project's import list where the server has exports", async () => {
         mockHasExports = true;
-        await renderHook(() => useProjectsImports());
+        await renderHook(() => useProjectImports({ project_name: 'importer-proj' }));
 
-        expect(requests).toEqual([
-            ['/api/projects/list', { username: 'bob', return_total_count: true }],
-            ['/api/project/importer-proj/imports/list'],
-            ['/api/project/importer2-proj/imports/list'],
-        ]);
+        expect(requests).toEqual([['/api/project/importer-proj/imports/list']]);
     });
 
     test('requests nothing where the server has no exports', async () => {
         mockHasExports = false;
-        await renderHook(() => useProjectsImports());
+        await renderHook(() => useProjectImports({ project_name: 'importer-proj' }));
 
         expect(requests).toEqual([]);
-    });
-
-    test('leaves out an import list that failed, and keeps the others', async () => {
-        mockHasExports = true;
-        importsStatuses = { 'importer2-proj': 403 };
-
-        const result = await renderHook(() => useProjectsImports());
-
-        expect(result.current.projectsImports).toEqual([{ project_name: 'importer-proj', imports: [] }]);
     });
 
     test.each([

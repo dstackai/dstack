@@ -605,9 +605,10 @@ class JobModel(PipelineModelMixin, BaseModel):
     probes: Mapped[list["ProbeModel"]] = relationship(
         back_populates="job", order_by="ProbeModel.probe_num"
     )
+    readiness_gates: Mapped[list["ReadinessGateModel"]] = relationship(back_populates="job")
     ready: Mapped[bool] = mapped_column(Boolean, server_default=false())
-    """Whether the replica is ready to receive service requests based on probe statuses.
-    Always `False` for non-service runs.
+    """Whether the replica is ready to receive service requests based on probe statuses and
+    readiness gates. Always `False` for non-service runs.
     """
     registered: Mapped[bool] = mapped_column(Boolean, server_default=false())
     """Whether the replica should be registered to receive service requests from dstack-proxy.
@@ -1267,6 +1268,30 @@ class ProbeModel(BaseModel):
     due: Mapped[datetime] = mapped_column(NaiveDateTime)
     success_streak: Mapped[int] = mapped_column(BigInteger)
     active: Mapped[bool] = mapped_column(Boolean)
+
+
+class ReadinessGateModel(BaseModel):
+    """
+    A condition, other than probes, that a service replica must meet to be ready, such as
+    being routable by the service's router. Unlike probes, gates are not configurable and are
+    opened by the server itself. Created when the job starts running.
+    """
+
+    __tablename__ = "readiness_gates"
+    __table_args__ = (UniqueConstraint("job_id", "type", name="uq_readiness_gates_job_id_type"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUIDType(binary=False), primary_key=True, default=uuid.uuid4
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
+    job: Mapped["JobModel"] = relationship(back_populates="readiness_gates")
+    type: Mapped[str] = mapped_column(String(100))
+    """`type` is a qualified name such as `dstack.ai/routable`. Gates opened by `dstack` itself
+    use the `dstack.ai/` prefix. Not an enum, so that older server replicas can read gates of
+    unknown types.
+    """
+    opened: Mapped[bool] = mapped_column(Boolean)
+    """Once opened, a gate is never closed again."""
 
 
 class SecretModel(BaseModel):

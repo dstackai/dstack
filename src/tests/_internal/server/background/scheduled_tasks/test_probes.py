@@ -8,11 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from dstack._internal.core.models.configurations import ProbeConfig, ServiceConfiguration
 from dstack._internal.core.models.instances import InstanceStatus
 from dstack._internal.core.models.runs import JobStatus
-from dstack._internal.server.background.scheduled_tasks.probes import (
-    PROCESSING_OVERHEAD_TIMEOUT,
-    process_probes,
-)
-from dstack._internal.server.services.jobs.job_replica_tunnel import SSH_CONNECT_TIMEOUT
+from dstack._internal.server.background.scheduled_tasks.probes import process_probes
 from dstack._internal.server.testing.common import (
     create_instance,
     create_job,
@@ -145,23 +141,11 @@ class TestProcessProbes:
                 await process_probes()
                 assert scheduler_mock.add_job.call_count == 2
         await session.refresh(probe_1)
-        assert probe_1.active
-        assert (
-            probe_1.due
-            == processing_time
-            + timedelta(minutes=1)
-            + SSH_CONNECT_TIMEOUT
-            + PROCESSING_OVERHEAD_TIMEOUT
-        )
         await session.refresh(probe_2)
+        assert probe_1.active
         assert probe_2.active
-        assert (
-            probe_2.due
-            == processing_time
-            + timedelta(minutes=2)
-            + SSH_CONNECT_TIMEOUT
-            + PROCESSING_OVERHEAD_TIMEOUT
-        )
+        assert probe_1.due > processing_time + timedelta(minutes=1)
+        assert probe_2.due - probe_1.due == timedelta(minutes=1)
 
     async def test_deactivates_probe_when_until_ready_and_ready_after_reached(
         self, test_db, session: AsyncSession

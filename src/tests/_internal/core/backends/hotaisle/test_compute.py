@@ -126,13 +126,13 @@ class TestGetAllOffersWithAvailability:
         ids=["default", "disabled", "enabled"],
     )
     def test_returns_bare_metal_offers_only_if_enabled(
-        self, requests_mock, bare_metal, expected_instance_types
+        self, http_mock, bare_metal, expected_instance_types
     ):
-        requests_mock.get(
+        http_mock.get(
             f"{API_URL}/teams/test-team/virtual_machines/available/",
             json=[{"OnDemandPrice": 199, "Specs": VM_SPECS}],
         )
-        requests_mock.get(
+        http_mock.get(
             f"{API_URL}/teams/test-team/bare_metal/available/",
             json=[{"OnDemandPrice": 2712, "Specs": BARE_METAL_SPECS}],
         )
@@ -143,12 +143,12 @@ class TestGetAllOffersWithAvailability:
 
         assert [offer.instance.name for offer in offers] == expected_instance_types
 
-    def test_keeps_specs_in_backend_data(self, requests_mock):
-        requests_mock.get(
+    def test_keeps_specs_in_backend_data(self, http_mock):
+        http_mock.get(
             f"{API_URL}/teams/test-team/virtual_machines/available/",
             json=[{"OnDemandPrice": 199, "Specs": VM_SPECS}],
         )
-        requests_mock.get(
+        http_mock.get(
             f"{API_URL}/teams/test-team/bare_metal/available/",
             json=[{"OnDemandPrice": 2712, "Specs": BARE_METAL_SPECS}],
         )

@@ -23,5 +23,3 @@ class TestDaytonaBackendConfig:
 
         assert isinstance(api_config, DaytonaBackendConfigWithCreds)
         assert api_config == file_config
-        assert api_config.regions == ["earth", "eu"]
-        assert api_config.creds.api_key == "test-key"

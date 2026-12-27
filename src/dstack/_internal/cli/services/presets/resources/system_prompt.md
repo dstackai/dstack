@@ -543,6 +543,17 @@ the trial. Set the service `model` name to the client-facing model name from
 serve requests. If the service never passes the probe, treat that as a real
 failure of the configuration, not something to work around by removing `model`.
 
+The `commands` for the final service needs the following adjustments:
+
+1. Make sure the service reports cached tokens in `usage`
+(`prompt_tokens_details.cached_tokens`), e.g. by passing
+`--enable-cache-report` to SGLang or `--enable-prompt-tokens-details` to vLLM,
+because `dstack` gateways meter them.
+2. If `commands` of the worker replica group passes the number of GPUs (specifically for tensor parallelism, e.g. `--tp 2`), make sure to use `$DSTACK_GPUS_PER_NODE` instead of the literal value of the number of GPUs (e.g. `2`). If `commands` doesn't specify tensor parallelism (e.g. no `--tp 2`), this typically defaults to single GPU (e.g `--tp 1`); In this case, it's important to specify it explicitly (e.g `--tp $DSTACK_GPUS_PER_NODE`).
+3. Regardless of the `shm_size` specified in the trial, the worker replica groups in the final service has to specify `shm_size` (under `resources`) big enough for 8 GPUs, even if the final service is using less.
+
+The last two adjustments will help if later someone decides to deploy the final service using different number of GPUs.
+
 Record every attempt in its own directory `service/<k>/`, where `<k>` is
 the attempt number: attempts are numbered from 1 in the order they are
 submitted. Immediately after submitting the service, create `service/<k>/`
@@ -581,6 +592,9 @@ verifying the service, use its `service.url` reported by
 `dstack run get --json`, along with
 `DSTACK_TOKEN` as the bearer token. If `service.url` is a relative path,
 prepend `DSTACK_SERVER_URL` to build the absolute URL.
+Also verify that the service reports cached tokens in
+`usage.prompt_tokens_details.cached_tokens` when a request reuses a cached
+prompt.
 
 Only then run the final benchmark (see `## Benchmark`). Unlike the
 verification above, do not run it through `service.url`: run it via SSH inside

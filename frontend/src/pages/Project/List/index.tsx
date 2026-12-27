@@ -119,6 +119,7 @@ export const ProjectList: React.FC = () => {
                             isAvailableProjectManaging && (
                                 <SpaceBetween size="xs" direction="horizontal">
                                     <ButtonWithConfirmation
+                                        variant="danger-normal"
                                         disabled={isDisabledDeleteSelected}
                                         formAction="none"
                                         onClick={deleteSelectedProjects}
@@ -148,7 +149,6 @@ export const ProjectList: React.FC = () => {
                         filteringText={filteringText}
                         onChange={({ detail }) => setFilteringText(detail.filteringText)}
                         onDelayedChange={() => setNamePattern(filteringText)}
-                        disabled={isLoading}
                         filteringPlaceholder={t('projects.search_placeholder') || ''}
                     />
                 }

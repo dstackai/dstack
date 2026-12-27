@@ -54,6 +54,9 @@ export const API = {
         INFO: (username: string) => `${API.USER_BILLING.BASE(username)}/info`,
         CHECKOUT_SESSION: (username: string) => `${API.USER_BILLING.BASE(username)}/checkout_session`,
         PORTAL_SESSION: (username: string) => `${API.USER_BILLING.BASE(username)}/portal_session`,
+        SET_AUTO_TOP_UP: (username: string) => `${API.USER_BILLING.BASE(username)}/set_auto_top_up`,
+        CONFIRM_AUTO_TOP_UP: (username: string) => `${API.USER_BILLING.BASE(username)}/confirm_auto_top_up`,
+        CARD: (username: string) => `${API.USER_BILLING.BASE(username)}/card`,
     },
 
     EVENTS: {
@@ -129,8 +132,12 @@ export const API = {
         TEMPLATES_LIST: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/templates/list`,
         // IMPORTS
         IMPORTS_LIST: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/imports/list`,
+        IMPORTS_POLICIES_LIST: (projectName: IProject['project_name']) =>
+            `${API.BASE()}/project/${projectName}/imports/policies/list`,
         // EXPORTS
         EXPORTS_LIST: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/exports/list`,
+        EXPORTS_POLICIES_LIST: (projectName: IProject['project_name']) =>
+            `${API.BASE()}/project/${projectName}/exports/policies/list`,
     },
 
     BACKENDS: {

@@ -115,6 +115,10 @@
       </label>
       {% include "partials/search.html" %}
     {% endif %}
+    <button type="button" class="cs-ask-ai" aria-label="Ask AI" onclick="askAI()">
+      {% include ".icons/octicons/sparkle-fill-16.svg" %}
+      <span>Ask AI</span>
+    </button>
 
     {# Tabs rendered directly in the header (not relocated via JS) to avoid a load flash.
        base.html's below-header tabs block is suppressed in main.html. #}

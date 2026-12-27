@@ -14,9 +14,7 @@ from dstack._internal.server.testing.common import (
     create_run,
     create_user,
     get_auth_headers,
-    get_instance_offer_with_availability,
     get_job_provisioning_data,
-    get_job_runtime_data,
 )
 
 pytestmark = pytest.mark.usefixtures("image_config_mock")
@@ -55,17 +53,12 @@ class TestGetJobMetrics:
             user=user,
         )
         jpd = get_job_provisioning_data(
-            cpu_count=128, memory_gib=256, gpu_count=2, gpu_memory_gib=32
-        )
-        offer = get_instance_offer_with_availability(
             cpu_count=64, memory_gib=128, gpu_count=1, gpu_memory_gib=32
         )
-        jrd = get_job_runtime_data(offer=offer)
         job = await create_job(
             session=session,
             run=run,
             job_provisioning_data=jpd,
-            job_runtime_data=jrd,
         )
         await create_job_metrics_point(
             session=session,

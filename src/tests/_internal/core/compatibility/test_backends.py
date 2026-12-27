@@ -14,6 +14,10 @@ from dstack._internal.core.backends.kubernetes.models import (
     KubernetesProxyJumpConfig,
 )
 from dstack._internal.core.backends.models import AnyBackendConfigWithCreds
+from dstack._internal.core.backends.verda.models import (
+    VerdaAPIKeyCreds,
+    VerdaBackendConfigWithCreds,
+)
 from dstack._internal.core.compatibility.backends import get_backend_config_excludes
 
 
@@ -34,6 +38,27 @@ class TestGetBackendConfigExcludes:
         )
 
         assert _request_body(config)["tpu"] is tpu
+
+    def test_excludes_unset_gcp_experimental_instance_types(self):
+        config = GCPBackendConfigWithCreds(project_id="test-project", creds=GCPDefaultCreds())
+
+        assert "experimental_instance_types" not in _request_body(config)
+
+    def test_keeps_set_gcp_experimental_instance_types(self):
+        config = GCPBackendConfigWithCreds(
+            project_id="test-project",
+            creds=GCPDefaultCreds(),
+            experimental_instance_types=["c3-standard-4"],
+        )
+
+        assert _request_body(config)["experimental_instance_types"] == ["c3-standard-4"]
+
+    def test_excludes_unset_verda_experimental_instance_types(self):
+        config = VerdaBackendConfigWithCreds(
+            type="verda", creds=VerdaAPIKeyCreds(client_id="id", client_secret="secret")
+        )
+
+        assert "experimental_instance_types" not in _request_body(config)
 
     def test_excludes_unset_hotaisle_bare_metal(self):
         config = HotAisleBackendConfigWithCreds(

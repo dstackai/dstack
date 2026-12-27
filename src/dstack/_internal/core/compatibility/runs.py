@@ -102,6 +102,9 @@ def get_run_spec_excludes(run_spec: RunSpec) -> IncludeExcludeStrDictType:
         if run_spec.configuration.groups is None:
             # Servers before 0.21.3 have no service `groups` and reject it as an extra field.
             configuration_excludes["groups"] = True
+        elif all(g.worker is None for g in run_spec.configuration.groups):
+            # Servers before 0.22.13 reject `worker` as an extra field.
+            configuration_excludes["groups"] = {"__all__": {"worker": True}}
 
     if configuration_excludes:
         spec_excludes["configuration"] = configuration_excludes
@@ -135,8 +138,31 @@ def get_job_submission_excludes(job_submissions: list[JobSubmission]) -> Include
     submission_excludes: IncludeExcludeStrDictType = {}
     # `Resources.description` is deprecated and never set since 0.21. Not sending it lets 0.22
     # drop the field without breaking 0.21 clients.
-    submission_excludes["job_provisioning_data"] = {
+    job_provisioning_data_excludes: IncludeExcludeStrDictType = {
         "instance_type": {"resources": {"description": True}}
     }
+    if all(
+        s.job_provisioning_data is None or s.job_provisioning_data.max_price is None
+        for s in job_submissions
+    ):
+        job_provisioning_data_excludes["max_price"] = True
+    submission_excludes["job_provisioning_data"] = job_provisioning_data_excludes
     submission_excludes["provider_ref"] = True
+    job_runtime_data_excludes: IncludeExcludeStrDictType = {}
+    if all(
+        s.job_runtime_data is None
+        or (s.job_runtime_data.blocks is None and s.job_runtime_data.total_blocks is None)
+        for s in job_submissions
+    ):
+        job_runtime_data_excludes["blocks"] = True
+        job_runtime_data_excludes["total_blocks"] = True
+    if all(
+        s.job_runtime_data is None
+        or s.job_runtime_data.offer is None
+        or s.job_runtime_data.offer.availability_zone_prices is None
+        for s in job_submissions
+    ):
+        job_runtime_data_excludes["offer"] = {"availability_zone_prices": True}
+    if job_runtime_data_excludes:
+        submission_excludes["job_runtime_data"] = job_runtime_data_excludes
     return submission_excludes

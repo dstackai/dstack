@@ -3,18 +3,24 @@ import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { product } from 'product';
 
-import { Button, FormCodeEditor, FormUI, InfoLink, SpaceBetween } from 'components';
+import { Button, FormCodeEditor, FormField, FormTiles, FormUI, InfoLink, SpaceBetween } from 'components';
 
-import { useHelpPanel, useNotifications } from 'hooks';
-import { isResponseServerError, isResponseServerFormFieldError } from 'libs';
+import { useHelpPanel } from 'hooks';
 
-import { CONFIG_YAML_HELP_SELF_HOSTED, CONFIG_YAML_HELP_SKY } from './constants';
-
-import { FieldPath } from 'react-hook-form/dist/types/path';
+import { projectTypeOptions } from '../../CreateWizard/constants';
+import { BILLING_HELP, CONFIG_YAML_HELP_SELF_HOSTED, CONFIG_YAML_HELP_SKY } from './constants';
+import { getMarketplaceConfigYaml, TBackendBilling } from './helpers';
 
 const INFO = product.hasBilling ? CONFIG_YAML_HELP_SKY : CONFIG_YAML_HELP_SELF_HOSTED;
 
+interface IBackendForm extends IBackendConfigYaml {
+    billing: TBackendBilling;
+}
+
 export interface IProps {
+    /** The backend type if the marketplace offers it. With it, the form lets the user choose the billing. */
+    marketplaceType?: string;
+    initialBilling?: TBackendBilling;
     initialValues?: IBackendConfigYaml;
     loading?: boolean;
     onCancel: () => void;
@@ -23,6 +29,8 @@ export interface IProps {
 }
 
 export const YAMLForm: React.FC<IProps> = ({
+    marketplaceType,
+    initialBilling = 'own_cloud',
     initialValues,
     onCancel,
     loading,
@@ -31,44 +39,20 @@ export const YAMLForm: React.FC<IProps> = ({
 }) => {
     const { t } = useTranslation();
     const [openHelpPanel] = useHelpPanel();
-    const [pushNotification] = useNotifications();
     const [isApplying, setIsApplying] = useState<boolean>(false);
 
-    const { handleSubmit, control, setError, clearErrors } = useForm<IBackendConfigYaml>({
-        defaultValues: initialValues,
+    const { handleSubmit, control, watch } = useForm<IBackendForm>({
+        defaultValues: { ...initialValues, billing: initialBilling },
     });
 
-    const onSubmit = (data: IBackendConfigYaml) => {
-        clearErrors();
-
+    const onSubmit = ({ billing, config_yaml }: IBackendForm) => {
         const submitCallback = isApplying && onApplyProp ? onApplyProp : onSubmitProp;
+        const isMarketplace = marketplaceType && billing === 'gpu_marketplace';
 
-        submitCallback(data)
+        // The page reports the error.
+        submitCallback({ config_yaml: isMarketplace ? getMarketplaceConfigYaml(marketplaceType) : config_yaml })
             .finally(() => setIsApplying(false))
-            .catch((errorResponse) => {
-                const errorRequestData = errorResponse?.data;
-
-                if (isResponseServerError(errorRequestData)) {
-                    errorRequestData.detail.forEach((error) => {
-                        if (isResponseServerFormFieldError(error)) {
-                            setError(error.loc.join('.') as FieldPath<IBackendConfigYaml>, {
-                                type: 'custom',
-                                message: error.msg,
-                            });
-                        } else {
-                            pushNotification({
-                                type: 'error',
-                                content: t('common.server_error', { error: error.msg }),
-                            });
-                        }
-                    });
-                } else {
-                    pushNotification({
-                        type: 'error',
-                        content: t('common.server_error', { error: errorResponse?.error ?? errorResponse }),
-                    });
-                }
-            });
+            .catch(() => undefined);
     };
 
     return (
@@ -92,16 +76,30 @@ export const YAMLForm: React.FC<IProps> = ({
                     </SpaceBetween>
                 }
             >
-                <FormCodeEditor
-                    info={<InfoLink onFollow={() => openHelpPanel(INFO)} />}
-                    control={control}
-                    label={t('projects.edit.backend_config')}
-                    description={t('projects.edit.backend_config_description')}
-                    name="config_yaml"
-                    language="yaml"
-                    loading={loading}
-                    editorContentHeight={600}
-                />
+                <SpaceBetween direction="vertical" size="l">
+                    {marketplaceType && (
+                        <FormField
+                            label={t('billing.title')}
+                            description={t('projects.edit.billing_description')}
+                            info={<InfoLink onFollow={() => openHelpPanel(BILLING_HELP)} />}
+                        >
+                            <FormTiles control={control} name="billing" items={projectTypeOptions} />
+                        </FormField>
+                    )}
+
+                    {watch('billing') === 'own_cloud' && (
+                        <FormCodeEditor
+                            info={<InfoLink onFollow={() => openHelpPanel(INFO)} />}
+                            control={control}
+                            label={t('projects.edit.backend_config')}
+                            description={t('projects.edit.backend_config_description')}
+                            name="config_yaml"
+                            language="yaml"
+                            loading={loading}
+                            editorContentHeight={600}
+                        />
+                    )}
+                </SpaceBetween>
             </FormUI>
         </form>
     );

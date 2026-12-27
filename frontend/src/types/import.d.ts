@@ -2,9 +2,14 @@ declare interface IImportExportedModel {
     name: string;
     // The importer project's URL for the model. Empty while no service serves the model
     base_url: string | null;
+    // Whether a replica of the service is ready for requests. Not set by an older server
+    ready?: boolean;
+    // The region of the gateway that serves the model
+    gateway_region?: string | null;
 }
 
 declare interface IImportExport {
+    id: IExport['id'];
     name: string;
     // The project that exports
     project_name: IProject['project_name'];

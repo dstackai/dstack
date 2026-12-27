@@ -101,7 +101,12 @@ export const InstanceList: React.FC<{ fleetId?: string }> = ({ fleetId }) => {
                     actions={
                         <SpaceBetween size="xs" direction="horizontal" alignItems="center">
                             {fleetId && <Box margin={{ right: 's' }}>{activeInstancesToggle}</Box>}
-                            <Button formAction="none" onClick={deleteClickHandle} disabled={isDisabledDeleteButton}>
+                            <Button
+                                variant="danger-normal"
+                                formAction="none"
+                                onClick={deleteClickHandle}
+                                disabled={isDisabledDeleteButton}
+                            >
                                 {t('common.delete')}
                             </Button>
 

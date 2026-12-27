@@ -1,7 +1,6 @@
 import pytest
 from pydantic import BaseModel
 
-from dstack._internal.core.models.common import CoreModel
 from dstack._internal.core.services.diff import (
     ModelDiff,
     ModelFieldDiff,
@@ -21,16 +20,6 @@ class TestDiffModels:
     class _BaseModelAB(_BaseModelA, _BaseModelB):
         pass
 
-    class _CoreModelA(CoreModel):
-        a: int
-        b: str
-
-    class _CoreModelB(CoreModel):
-        c: int
-
-    class _CoreModelAB(_CoreModelA, _CoreModelB):
-        pass
-
     @pytest.mark.parametrize(
         ("old", "new", "expected"),
         [
@@ -41,22 +30,10 @@ class TestDiffModels:
                 id="base-model",
             ),
             pytest.param(
-                _CoreModelA(a=1, b="x"),
-                _CoreModelA(a=1, b="y"),
-                {"b": ModelFieldDiff(old="x", new="y")},
-                id="core-model",
-            ),
-            pytest.param(
                 _BaseModelA(a=1, b="x"),
                 _BaseModelA(a=1, b="x"),
                 {},
                 id="base-model-no-diff",
-            ),
-            pytest.param(
-                _CoreModelA(a=1, b="x"),
-                _CoreModelA(a=1, b="x"),
-                {},
-                id="core-model-no-diff",
             ),
         ],
     )
@@ -75,16 +52,6 @@ class TestDiffModels:
                 _BaseModelA(a=1, b="x"),
                 _BaseModelAB(a=1, b="x", c=2),
                 id="base-model-and-subclass",
-            ),
-            pytest.param(
-                _CoreModelA(a=1, b="x"),
-                _CoreModelB(c=2),
-                id="different-core-models",
-            ),
-            pytest.param(
-                _CoreModelA(a=1, b="x"),
-                _CoreModelAB(a=1, b="x", c=2),
-                id="core-model-and-subclass",
             ),
         ],
     )

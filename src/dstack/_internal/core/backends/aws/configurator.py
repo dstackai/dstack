@@ -43,6 +43,8 @@ REGIONS = [
     ("US West, N. California", "us-west-1"),
     ("US West, Oregon", "us-west-2"),
     ("Asia Pacific, Singapore", "ap-southeast-1"),
+    ("Asia Pacific, Hyderabad", "ap-south-2"),
+    ("Asia Pacific, Jakarta", "ap-southeast-3"),
     ("Canada, Central", "ca-central-1"),
     ("Europe, Frankfurt", "eu-central-1"),
     ("Europe, Ireland", "eu-west-1"),
@@ -51,7 +53,10 @@ REGIONS = [
     ("Europe, Stockholm", "eu-north-1"),
 ]
 REGION_VALUES = [r[1] for r in REGIONS]
-DEFAULT_REGIONS = REGION_VALUES
+# Opt-in regions must be enabled in AWS and explicitly selected in the backend config.
+# Keep default configuration working for accounts that have not enabled these regions.
+OPT_IN_REGIONS = {"ap-south-2", "ap-southeast-3"}
+DEFAULT_REGIONS = [region for region in REGION_VALUES if region not in OPT_IN_REGIONS]
 MAIN_REGION = "us-east-1"
 
 

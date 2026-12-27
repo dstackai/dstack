@@ -9,7 +9,7 @@ from dstack._internal.cli.utils.common import console
 from dstack._internal.cli.utils.sparkline import GPU_RAMP, HOST_RAMP, Ramp, no_data, sparkline
 from dstack._internal.core.models.instances import Resources
 from dstack._internal.core.models.metrics import JobMetrics
-from dstack._internal.core.models.runs import Job
+from dstack._internal.core.models.runs import Job, get_job_instance_type
 
 MAX_SAMPLES = 1000
 """A sample count, not a window: outruns the hour a running job retains, so a young run is
@@ -261,13 +261,10 @@ def _gpus_num(job_metrics: JobMetrics, resources: Optional[Resources]) -> int:
 
 def _get_resources(job: Job) -> Optional[Resources]:
     submission = job.job_submissions[-1]
-    jrd = submission.job_runtime_data
-    if jrd is not None and jrd.offer is not None:
-        return jrd.offer.instance.resources
     jpd = submission.job_provisioning_data
-    if jpd is not None:
-        return jpd.instance_type.resources
-    return None
+    if jpd is None:
+        return None
+    return get_job_instance_type(jpd, submission.job_runtime_data).resources
 
 
 def format_memory(memory_bytes: float, decimal_places: int) -> str:

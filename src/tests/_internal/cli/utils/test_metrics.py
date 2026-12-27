@@ -84,7 +84,8 @@ def make_run(
     resources = MagicMock()
     resources.cpus, resources.memory_mib = cpus, 32 * 1024
     resources.gpus = [MagicMock(memory_mib=CAPACITY_GB * 1024) for _ in range(gpus)]
-    submission.job_runtime_data.offer.instance.resources = resources
+    submission.job_provisioning_data.instance_type.resources = resources
+    submission.job_runtime_data = None
     job.job_submissions = [submission]
     return job, JobMetrics(metrics=metrics)
 

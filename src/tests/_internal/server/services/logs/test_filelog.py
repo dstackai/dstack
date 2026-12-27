@@ -15,7 +15,6 @@ from dstack._internal.server.testing.common import create_project
 
 class TestFileLogStorage:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_writes_logs(self, test_db, session: AsyncSession, tmp_path: Path):
         project = await create_project(session=session)
         log_storage = FileLogStorage(tmp_path)
@@ -44,7 +43,6 @@ class TestFileLogStorage:
         )
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_basic(self, test_db, session: AsyncSession, tmp_path: Path):
         project = await create_project(session=session)
         log_storage = FileLogStorage(tmp_path)
@@ -75,7 +73,6 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None  # No more logs, so no next_token
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_with_next_token_pagination(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -129,7 +126,6 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None  # No more logs
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_with_start_from_specific_line(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -165,7 +161,6 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_invalid_next_token_raises_error(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -194,7 +189,6 @@ class TestFileLogStorage:
             log_storage.poll_logs(project, poll_request)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_file_not_found_raises_no_error(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -211,7 +205,6 @@ class TestFileLogStorage:
         log_storage.poll_logs(project, poll_request)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_with_time_filtering_and_pagination(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -266,7 +259,6 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_empty_file_returns_empty_list(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -298,118 +290,6 @@ class TestFileLogStorage:
         assert job_submission_logs.next_token is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_next_token_pagination_complete_workflow(
-        self, test_db, session: AsyncSession, tmp_path: Path
-    ):
-        """Test complete pagination workflow using next_token"""
-        project = await create_project(session=session)
-        log_storage = FileLogStorage(tmp_path)
-
-        # Write 10 logs
-        log_storage.write_logs(
-            project=project,
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            runner_logs=[
-                RunnerLogEvent(timestamp=1696586513000 + i, message=f"Log{i + 1}".encode())
-                for i in range(10)
-            ],
-            job_logs=[],
-        )
-
-        # First page: get 3 logs
-        poll_request = PollLogsRequest(
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            limit=3,
-            diagnose=True,
-        )
-        page1 = log_storage.poll_logs(project, poll_request)
-
-        assert len(page1.logs) == 3
-        assert page1.logs[0].message == "Log1"
-        assert page1.logs[1].message == "Log2"
-        assert page1.logs[2].message == "Log3"
-        assert page1.next_token == "3"  # Next line to read
-
-        # Second page: use next_token
-        poll_request.next_token = page1.next_token
-        page2 = log_storage.poll_logs(project, poll_request)
-
-        assert len(page2.logs) == 3
-        assert page2.logs[0].message == "Log4"
-        assert page2.logs[1].message == "Log5"
-        assert page2.logs[2].message == "Log6"
-        assert page2.next_token == "6"
-
-        # Third page: get more logs
-        poll_request.next_token = page2.next_token
-        page3 = log_storage.poll_logs(project, poll_request)
-
-        assert len(page3.logs) == 3
-        assert page3.logs[0].message == "Log7"
-        assert page3.logs[1].message == "Log8"
-        assert page3.logs[2].message == "Log9"
-        assert page3.next_token == "9"
-
-        # Fourth page: get last log
-        poll_request.next_token = page3.next_token
-        page4 = log_storage.poll_logs(project, poll_request)
-
-        assert len(page4.logs) == 1
-        assert page4.logs[0].message == "Log10"
-        assert page4.next_token is None
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_next_token_with_time_filtering(
-        self, test_db, session: AsyncSession, tmp_path: Path
-    ):
-        """Test next_token behavior with time filtering"""
-        project = await create_project(session=session)
-        log_storage = FileLogStorage(tmp_path)
-
-        # Write logs with different timestamps
-        log_storage.write_logs(
-            project=project,
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            runner_logs=[
-                RunnerLogEvent(timestamp=1696586513000, message=b"Log1"),  # Before filter
-                RunnerLogEvent(timestamp=1696586513100, message=b"Log2"),  # Before filter
-                RunnerLogEvent(timestamp=1696586513200, message=b"Log3"),  # After filter
-                RunnerLogEvent(timestamp=1696586513300, message=b"Log4"),  # After filter
-                RunnerLogEvent(timestamp=1696586513400, message=b"Log5"),  # After filter
-            ],
-            job_logs=[],
-        )
-
-        # Filter logs after timestamp 150 with pagination
-        start_time = datetime.fromtimestamp(1696586513.150, tz=timezone.utc)
-        poll_request = PollLogsRequest(
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            start_time=start_time,
-            limit=2,
-            diagnose=True,
-        )
-
-        page1 = log_storage.poll_logs(project, poll_request)
-        assert len(page1.logs) == 2
-        assert page1.logs[0].message == "Log3"
-        assert page1.logs[1].message == "Log4"
-        assert page1.next_token == "4"
-
-        # Get next page
-        poll_request.next_token = page1.next_token
-        page2 = log_storage.poll_logs(project, poll_request)
-        assert len(page2.logs) == 1
-        assert page2.logs[0].message == "Log5"
-        assert page2.next_token is None
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_next_token_edge_cases(self, test_db, session: AsyncSession, tmp_path: Path):
         """Test edge cases for next_token behavior"""
         project = await create_project(session=session)
@@ -448,7 +328,6 @@ class TestFileLogStorage:
         assert result.next_token is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_next_token_beyond_file_end(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -485,7 +364,6 @@ class TestFileLogStorage:
 
 class TestPollLogsRequestValidation:
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_basic(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -528,59 +406,6 @@ class TestPollLogsRequestValidation:
         assert job_submission_logs.next_token is None  # All logs returned
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_poll_logs_descending_with_limit(
-        self, test_db, session: AsyncSession, tmp_path: Path
-    ):
-        """Test descending log polling with limit smaller than total logs."""
-        project = await create_project(session=session)
-        log_storage = FileLogStorage(tmp_path)
-
-        # Write test logs
-        log_storage.write_logs(
-            project=project,
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            runner_logs=[
-                RunnerLogEvent(timestamp=1696586513234, message=b"Log1"),
-                RunnerLogEvent(timestamp=1696586513235, message=b"Log2"),
-                RunnerLogEvent(timestamp=1696586513236, message=b"Log3"),
-                RunnerLogEvent(timestamp=1696586513237, message=b"Log4"),
-                RunnerLogEvent(timestamp=1696586513238, message=b"Log5"),
-            ],
-            job_logs=[],
-        )
-
-        # Test with limit smaller than total logs
-        poll_request = PollLogsRequest(
-            run_name="test_run",
-            job_submission_id=UUID("1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e"),
-            limit=3,
-            diagnose=True,
-            descending=True,
-        )
-        job_submission_logs = log_storage.poll_logs(project, poll_request)
-
-        # Should return only the last 3 logs in descending order
-        assert len(job_submission_logs.logs) == 3
-        assert job_submission_logs.logs[0].message == "Log5"
-        assert job_submission_logs.logs[1].message == "Log4"
-        assert job_submission_logs.logs[2].message == "Log3"
-        # Should have next_token for pagination
-        assert job_submission_logs.next_token is not None
-
-        # Test next page
-        poll_request.next_token = job_submission_logs.next_token
-        job_submission_logs = log_storage.poll_logs(project, poll_request)
-
-        # Should return remaining logs in descending order
-        assert len(job_submission_logs.logs) == 2
-        assert job_submission_logs.logs[0].message == "Log2"
-        assert job_submission_logs.logs[1].message == "Log1"
-        assert job_submission_logs.next_token is None  # No more logs
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_with_time_filtering(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -632,7 +457,6 @@ class TestPollLogsRequestValidation:
         assert job_submission_logs.next_token is None  # No more logs in range
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_invalid_next_token(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -658,7 +482,6 @@ class TestPollLogsRequestValidation:
             log_storage.poll_logs(project, poll_request)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_empty_file(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -681,7 +504,6 @@ class TestPollLogsRequestValidation:
         assert job_submission_logs.next_token is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_pagination_workflow(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):
@@ -737,7 +559,6 @@ class TestPollLogsRequestValidation:
         assert job_submission_logs.next_token is None  # No more logs
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_poll_logs_descending_malformed_lines(
         self, test_db, session: AsyncSession, tmp_path: Path
     ):

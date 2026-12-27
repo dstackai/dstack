@@ -275,14 +275,6 @@ async def update_export(
             raise ServerClientError(
                 "Cannot change global status and add/remove importers at the same time"
             )
-        # A global export cannot have models yet, so, like importers,
-        # models are not changed in the same update as the global status.
-        if (set_global or unset_global) and (
-            add_exported_model_names or remove_exported_model_names
-        ):
-            raise ServerClientError(
-                "Cannot change global status and add/remove models at the same time"
-            )
 
         add_importer_project_names = list(map(str.lower, add_importer_project_names))
         remove_importer_project_names = list(map(str.lower, remove_importer_project_names))
@@ -329,6 +321,7 @@ async def update_export(
         await remove_exported_gateways(export, remove_exported_gateway_names)
         await remove_exported_models(export, remove_exported_model_names)
         if unset_global:
+            # After the models are removed: an export with models cannot unset global.
             await unset_as_global(export)
         if set_global:
             await set_as_global(session, export, user)
@@ -346,13 +339,6 @@ async def set_as_global(session: AsyncSession, export: ExportModel, user: UserMo
         raise ServerClientError("The export is already global")
     if user.global_role != GlobalRole.ADMIN:
         raise ForbiddenError("Only global admins can make the export global")
-    if export.exported_models:
-        model_names = ", ".join(repr(em.name) for em in export.exported_models)
-        raise ServerClientError(
-            f"Cannot make {export.name!r} global: it exports models ({model_names}),"
-            " and models cannot be exported to all projects yet."
-            " Name its importer projects instead."
-        )
     all_projects = await list_project_models(
         session, load_only_attrs=[ProjectModel.id, ProjectModel.name]
     )
@@ -369,6 +355,14 @@ async def set_as_global(session: AsyncSession, export: ExportModel, user: UserMo
 async def unset_as_global(export: ExportModel) -> None:
     if not export.is_global:
         raise ServerClientError("The export is already not global")
+    if export.exported_models:
+        # The export would keep the import that it has for every project,
+        # so every project would keep access to the models.
+        raise ServerClientError(
+            f"Cannot unset global on {export.name!r}: it exports models."
+            " To stop offering them, remove them or delete the export;"
+            " to offer them to some projects, create an export that names them."
+        )
     export.is_global = False
 
 
@@ -493,12 +487,6 @@ async def add_exported_models(
         return
     if any(not name.strip() for name in names):
         raise ServerClientError("Model names cannot be empty")
-    if export.is_global:
-        raise ServerClientError(
-            f"Cannot add {', '.join(map(repr, names))} to {export.name!r}:"
-            " the export is global, and models cannot be exported to all projects yet."
-            " Add the model to an export that names its importer projects instead."
-        )
     if len(names) != len(set(names)):
         raise ServerClientError("Some models are listed for addition more than once")
     already_exported = {em.name for em in export.exported_models} & set(names)

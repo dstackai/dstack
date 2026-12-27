@@ -9,4 +9,6 @@ export interface IProps {
 
     cancelButtonLabel?: string;
     confirmButtonLabel?: string;
+    /** Shows the confirm button in red, for a dangerous action. */
+    danger?: boolean;
 }

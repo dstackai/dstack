@@ -34,6 +34,10 @@ from dstack._internal.core.models.runs import (
     RunTerminationReason,
 )
 from dstack._internal.server.background.pipeline_tasks.runs import RunWorker
+from dstack._internal.server.background.pipeline_tasks.runs.active import (
+    ActiveResult,
+    ActiveRunUpdateMap,
+)
 from dstack._internal.server.models import (
     JobModel,
     RunModel,
@@ -134,6 +138,35 @@ class TestRunActiveWorker:
         await session.refresh(run)
         assert run.status == RunStatus.RUNNING
         assert run.lock_token is None
+
+    async def test_does_not_postpone_running_job_processing(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            status=RunStatus.RUNNING,
+        )
+        last_processed_at = get_current_datetime() - timedelta(minutes=1)
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            last_processed_at=last_processed_at,
+        )
+        lock_run(run)
+        await session.commit()
+
+        await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(job)
+        assert job.last_processed_at == last_processed_at
+        assert job.lock_token is None
 
     async def test_terminates_run_when_all_jobs_done(
         self, test_db, session: AsyncSession, worker: RunWorker
@@ -802,6 +835,8 @@ class TestRunActiveWorker:
             run=run,
             status=JobStatus.FAILED,
             termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            job_provisioning_data=get_job_provisioning_data(hostname=None),
+            last_processed_at=trigger_time + timedelta(minutes=19),
         )
         lock_run(run)
         await session.commit()
@@ -1473,11 +1508,6 @@ class TestRunActiveWorker:
         await session.commit()
         item = run_to_pipeline_item(run)
         new_lock_token = uuid.uuid4()
-
-        from dstack._internal.server.background.pipeline_tasks.runs.active import (
-            ActiveResult,
-            ActiveRunUpdateMap,
-        )
 
         async def intercept_process(context):
             # Change the lock token to simulate concurrent modification

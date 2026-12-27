@@ -1,9 +1,10 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
 import Modal from '@cloudscape-design/components/modal';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+
+import { Button } from '../Button';
 
 import { IProps } from './types';
 
@@ -15,6 +16,7 @@ export const ConfirmationDialog: React.FC<IProps> = ({
     onConfirm,
     cancelButtonLabel: cancelButtonLabelProp,
     confirmButtonLabel: confirmButtonLabelProp,
+    danger,
 }) => {
     const { t } = useTranslation();
     const title = titleProp ?? t('confirm_dialog.title');
@@ -33,7 +35,7 @@ export const ConfirmationDialog: React.FC<IProps> = ({
                             {cancelButtonLabel}
                         </Button>
 
-                        <Button variant="primary" onClick={onConfirm}>
+                        <Button variant={danger ? 'danger-primary' : 'primary'} onClick={onConfirm}>
                             {confirmButtonLabel}
                         </Button>
                     </SpaceBetween>

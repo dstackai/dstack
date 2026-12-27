@@ -1,5 +1,6 @@
 server {
     server_name {{ domain }};
+    client_max_body_size 64m;
     location / {
         proxy_pass http://localhost:{{ proxy_port }}/api/models/;
         proxy_set_header X-Real-IP $remote_addr;

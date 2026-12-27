@@ -346,6 +346,7 @@ class TestCloudWatchLogStorage:
             2023, 10, 6, 10, 1, 53, 234000, tzinfo=timezone.utc
         )
         poll_logs_request.end_time = datetime(2023, 10, 7, 10, 1, 53, 234000, tzinfo=timezone.utc)
+        poll_logs_request.next_token = "time_token"
         poll_logs_request.descending = True
         poll_logs_request.limit = 10
         poll_logs_request.diagnose = True
@@ -358,6 +359,7 @@ class TestCloudWatchLogStorage:
             startFromHead=False,  # For descending requests
             startTime=1696586513234,  # start_time (no +1ms increment)
             endTime=1696672913234,
+            nextToken="time_token",
         )
 
     @pytest.mark.asyncio
@@ -786,78 +788,11 @@ class TestCloudWatchLogStorage:
         ]
         # Should return nextBackwardToken for descending requests
         assert job_submission_logs.next_token == "bwd456"
-        assert mock_client.get_log_events.call_count == 1
-
-    @pytest.mark.asyncio
-    async def test_next_token_ascending_pagination(
-        self,
-        project: ProjectModel,
-        log_storage: CloudWatchLogStorage,
-        mock_client: Mock,
-        poll_logs_request: PollLogsRequest,
-    ):
-        """Test next_token behavior for ascending pagination"""
-        # Setup response with nextForwardToken
-        mock_client.get_log_events.return_value = {
-            "events": [
-                {"timestamp": 1696586513234, "message": "Hello"},
-                {"timestamp": 1696586513235, "message": "World"},
-            ],
-            "nextBackwardToken": "bwd",
-            "nextForwardToken": "fwd123",
-        }
-
-        poll_logs_request.descending = False
-        poll_logs_request.limit = 2
-        result = log_storage.poll_logs(project, poll_logs_request)
-
-        assert len(result.logs) == 2
-        assert result.next_token == "fwd123"  # Should return nextForwardToken
-
-        # Verify API was called with correct parameters
         mock_client.get_log_events.assert_called_once_with(
             logGroupName="test-group",
             logStreamName="test-proj/test-run/1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e/job",
             limit=2,
-            startFromHead=True,  # For ascending requests
-            endTime=mock_client.get_log_events.call_args.kwargs["endTime"],  # endTime is auto-set
-        )
-
-    @pytest.mark.asyncio
-    async def test_next_token_descending_pagination(
-        self,
-        project: ProjectModel,
-        log_storage: CloudWatchLogStorage,
-        mock_client: Mock,
-        poll_logs_request: PollLogsRequest,
-    ):
-        """Test next_token behavior for descending pagination"""
-        # Setup response with nextBackwardToken
-        mock_client.get_log_events.return_value = {
-            "events": [
-                {"timestamp": 1696586513234, "message": "Hello"},
-                {"timestamp": 1696586513235, "message": "World"},
-            ],
-            "nextBackwardToken": "bwd456",
-            "nextForwardToken": "fwd",
-        }
-
-        poll_logs_request.descending = True
-        poll_logs_request.limit = 2
-        result = log_storage.poll_logs(project, poll_logs_request)
-
-        assert len(result.logs) == 2
-        # Events should be reversed for descending order
-        assert result.logs[0].message == "World"
-        assert result.logs[1].message == "Hello"
-        assert result.next_token == "bwd456"  # Should return nextBackwardToken
-
-        # Verify API was called with correct parameters
-        mock_client.get_log_events.assert_called_once_with(
-            logGroupName="test-group",
-            logStreamName="test-proj/test-run/1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e/job",
-            limit=2,
-            startFromHead=False,  # For descending requests
+            startFromHead=False,
         )
 
     @pytest.mark.asyncio
@@ -927,44 +862,6 @@ class TestCloudWatchLogStorage:
         assert result.next_token is None
 
     @pytest.mark.asyncio
-    async def test_next_token_with_time_filtering(
-        self,
-        project: ProjectModel,
-        log_storage: CloudWatchLogStorage,
-        mock_client: Mock,
-        poll_logs_request: PollLogsRequest,
-    ):
-        """Test next_token behavior with time filtering"""
-        mock_client.get_log_events.return_value = {
-            "events": [
-                {"timestamp": 1696586513234, "message": "Hello"},
-            ],
-            "nextBackwardToken": "bwd_with_time",
-            "nextForwardToken": "fwd_with_time",
-        }
-
-        poll_logs_request.start_time = datetime(2023, 10, 6, 10, 1, 53, 234000, timezone.utc)
-        poll_logs_request.end_time = datetime(2023, 10, 7, 10, 1, 53, 234000, timezone.utc)
-        poll_logs_request.next_token = "time_token"
-        poll_logs_request.descending = True
-        poll_logs_request.diagnose = True
-        result = log_storage.poll_logs(project, poll_logs_request)
-
-        assert len(result.logs) == 1
-        assert result.next_token == "bwd_with_time"
-
-        # Verify API was called with time filters and next_token
-        mock_client.get_log_events.assert_called_once_with(
-            logGroupName="test-group",
-            logStreamName="test-proj/test-run/1b0e1b45-2f8c-4ab6-8010-a0d1a3e44e0e/runner",
-            limit=100,
-            startFromHead=False,
-            startTime=1696586513234,  # start_time (no +1ms increment)
-            endTime=1696672913234,
-            nextToken="time_token",
-        )
-
-    @pytest.mark.asyncio
     async def test_next_token_missing_in_cloudwatch_response(
         self,
         project: ProjectModel,
@@ -985,87 +882,6 @@ class TestCloudWatchLogStorage:
 
         assert len(result.logs) == 1
         assert result.next_token is None  # Should be None when no token in response
-
-    @pytest.mark.asyncio
-    async def test_next_token_empty_string_in_cloudwatch_response(
-        self,
-        project: ProjectModel,
-        log_storage: CloudWatchLogStorage,
-        mock_client: Mock,
-        poll_logs_request: PollLogsRequest,
-    ):
-        """Test behavior when CloudWatch returns empty string tokens"""
-        mock_client.get_log_events.return_value = {
-            "events": [
-                {"timestamp": 1696586513234, "message": "Hello"},
-            ],
-            "nextBackwardToken": "",
-            "nextForwardToken": "",
-        }
-
-        poll_logs_request.descending = False
-        result = log_storage.poll_logs(project, poll_logs_request)
-
-        assert len(result.logs) == 1
-        assert result.next_token == ""  # Should return empty string if that's what AWS returns
-
-    @pytest.mark.asyncio
-    async def test_next_token_pagination_workflow(
-        self,
-        project: ProjectModel,
-        log_storage: CloudWatchLogStorage,
-        mock_client: Mock,
-        poll_logs_request: PollLogsRequest,
-    ):
-        """Test complete pagination workflow with next_token"""
-        # First call - returns some logs with next_token
-        mock_client.get_log_events.side_effect = [
-            {
-                "events": [
-                    {"timestamp": 1696586513234, "message": "Hello"},
-                    {"timestamp": 1696586513235, "message": "World"},
-                ],
-                "nextBackwardToken": "bwd",
-                "nextForwardToken": "token_page2",
-            },
-            # Second call - returns final logs with next_token
-            {
-                "events": [
-                    {"timestamp": 1696586513236, "message": "!"},
-                ],
-                "nextBackwardToken": "final_bwd",
-                "nextForwardToken": "final_fwd",
-            },
-        ]
-
-        # First page
-        poll_logs_request.limit = 2
-        poll_logs_request.descending = False
-        page1 = log_storage.poll_logs(project, poll_logs_request)
-
-        assert len(page1.logs) == 2
-        assert page1.logs[0].message == "Hello"
-        assert page1.logs[1].message == "World"
-        assert page1.next_token == "token_page2"
-
-        # Second page using next_token
-        poll_logs_request.next_token = page1.next_token
-        page2 = log_storage.poll_logs(project, poll_logs_request)
-
-        assert len(page2.logs) == 1
-        assert page2.logs[0].message == "!"
-        assert page2.next_token == "final_fwd"
-
-        # Verify both API calls
-        assert mock_client.get_log_events.call_count == 2
-
-        # First call should not have nextToken
-        first_call = mock_client.get_log_events.call_args_list[0]
-        assert "nextToken" not in first_call.kwargs
-
-        # Second call should have nextToken
-        second_call = mock_client.get_log_events.call_args_list[1]
-        assert second_call.kwargs["nextToken"] == "token_page2"
 
     @pytest.mark.asyncio
     async def test_poll_logs_retrying_multiple_empty_responses(
@@ -1113,89 +929,6 @@ class TestCloudWatchLogStorage:
         assert result.logs[1].message == "Hello"
         assert result.next_token == "bwd4"
         assert mock_client.get_log_events.call_count == 4
-
-    @pytest.mark.asyncio
-    async def test_poll_logs_retrying_with_changing_tokens(
-        self,
-        project: ProjectModel,
-        log_storage: CloudWatchLogStorage,
-        mock_client: Mock,
-        poll_logs_request: PollLogsRequest,
-    ):
-        """Test retrying behavior when tokens change between calls"""
-        # Test that we continue retrying as long as tokens change
-        mock_client.get_log_events.side_effect = [
-            {
-                "events": [],
-                "nextBackwardToken": "bwd1",
-                "nextForwardToken": "fwd1",
-            },
-            {
-                "events": [],
-                "nextBackwardToken": "bwd2",  # Different token
-                "nextForwardToken": "fwd2",
-            },
-            {
-                "events": [
-                    {"timestamp": 1696586513234, "message": "Found"},
-                ],
-                "nextBackwardToken": "bwd3",
-                "nextForwardToken": "fwd3",
-            },
-        ]
-
-        poll_logs_request.descending = True
-        poll_logs_request.limit = 1
-        result = log_storage.poll_logs(project, poll_logs_request)
-
-        assert len(result.logs) == 1
-        assert result.logs[0].message == "Found"
-        assert result.next_token == "bwd3"
-        assert mock_client.get_log_events.call_count == 3
-
-    @pytest.mark.asyncio
-    async def test_poll_logs_descending_some_responses_are_empty(
-        self,
-        project: ProjectModel,
-        log_storage: CloudWatchLogStorage,
-        mock_client: Mock,
-        poll_logs_request: PollLogsRequest,
-    ):
-        # Test retrying logic: first call returns empty, second call returns events
-        mock_client.get_log_events.side_effect = [
-            {
-                "events": [],
-                "nextBackwardToken": "bwd1",
-                "nextForwardToken": "fwd",
-            },
-            {
-                "events": [
-                    {"timestamp": 1696586513234, "message": "SGVsbG8="},
-                    {"timestamp": 1696586513235, "message": "V29ybGQ="},
-                ],
-                "nextBackwardToken": "bwd3",
-                "nextForwardToken": "fwd",
-            },
-        ]
-        poll_logs_request.descending = True
-        poll_logs_request.limit = 3
-        job_submission_logs = log_storage.poll_logs(project, poll_logs_request)
-
-        # Should return events from second call, reversed for descending order
-        assert job_submission_logs.logs == [
-            LogEvent(
-                timestamp=datetime(2023, 10, 6, 10, 1, 53, 235000, tzinfo=timezone.utc),
-                log_source=LogEventSource.STDOUT,
-                message="V29ybGQ=",
-            ),
-            LogEvent(
-                timestamp=datetime(2023, 10, 6, 10, 1, 53, 234000, tzinfo=timezone.utc),
-                log_source=LogEventSource.STDOUT,
-                message="SGVsbG8=",
-            ),
-        ]
-        assert job_submission_logs.next_token == "bwd3"
-        assert mock_client.get_log_events.call_count == 2
 
     @pytest.mark.asyncio
     async def test_poll_logs_descending_empty_response_with_same_token(

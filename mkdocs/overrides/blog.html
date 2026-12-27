@@ -1,0 +1,19 @@
+{#- Blog list layout, dstack override: Material's, plus the footer. -#}
+{% extends "main.html" %}
+
+{% block container %}
+  <div class="md-content" data-md-component="content">
+    <div class="md-content__inner">
+      <header class="md-typeset">
+        {{ page.content }}
+      </header>
+      {% for post in posts %}
+        {% include "partials/post.html" %}
+      {% endfor %}
+      {% if pagination %}
+        {% include "partials/pagination.html" %}
+      {% endif %}
+    </div>
+    {% include "partials/tx-footer.html" %}
+  </div>
+{% endblock %}

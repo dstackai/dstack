@@ -3,6 +3,7 @@ from io import StringIO
 
 import pytest
 from rich.table import Table
+from rich.text import Text
 
 from dstack._internal.cli.models.preset_agent import PresetTrial, PresetTrialResult
 from dstack._internal.cli.models.presets import PresetSessionEntry, PulledPreset
@@ -148,7 +149,14 @@ class TestPrintPresets:
         assert "2 months ago" in output.getvalue()
 
 
-def _session_row(session: PresetSessionEntry) -> dict:
+def _session_row(session: PresetSessionEntry) -> dict[str, str]:
+    return {
+        header: Text.from_markup(markup).plain
+        for header, markup in _session_row_markup(session).items()
+    }
+
+
+def _session_row_markup(session: PresetSessionEntry) -> dict[str, str]:
     table = Table(box=None)
     for column in (
         "BASE",
@@ -164,7 +172,8 @@ def _session_row(session: PresetSessionEntry) -> dict:
         table.add_column(column)
     _add_session(table, session)
     return {
-        column.header: "".join(str(cell) for cell in column._cells) for column in table.columns
+        str(column.header): "".join(str(cell) for cell in column._cells)
+        for column in table.columns
     }
 
 
@@ -185,7 +194,7 @@ class TestSessionRow:
         )
 
         # 2 completed, so the 3rd is the one being trialed.
-        assert row["STATUS"] == "[bold sea_green3]trialing[/] [secondary](3/3)[/]"
+        assert row["STATUS"] == "trialing (3/3)"
         # Per-user speed is 1/TPOT, the same definition the preset row uses — not
         # the aggregate over concurrency, which would read 292 here.
         assert row["BENCHMARK"].startswith("tps/user=292")
@@ -204,7 +213,7 @@ class TestSessionRow:
             )
         )
 
-        assert row["CONSTRAINTS"] == ("[secondary]io=8K/1K prefix=90% c=162[/]")
+        assert row["CONSTRAINTS"] == "io=8K/1K prefix=90% c=162"
 
     def test_shows_the_dataset_for_a_session_with_a_custom_dataset(self):
         row = _session_row(
@@ -214,7 +223,7 @@ class TestSessionRow:
             )
         )
 
-        assert row["CONSTRAINTS"] == ("[secondary]data=spec_bench c=4[/]")
+        assert row["CONSTRAINTS"] == "data=spec_bench c=4"
 
     def test_omits_the_shared_prefix_when_requests_are_fully_unique(self):
         # A zero prefix is the default; only a non-zero share is information.
@@ -236,24 +245,24 @@ class TestSessionRow:
     def test_shows_zero_progress_without_benchmark(self):
         row = _session_row(get_session_entry(trials_num=3))
 
-        assert row["STATUS"] == "[bold sea_green3]trialing[/] [secondary](1/3)[/]"
+        assert row["STATUS"] == "trialing (1/3)"
 
     def test_verifying_keeps_the_completed_count(self):
         row = _session_row(
             get_session_entry(trials_num=3, trials=get_trials_summary(3), verification="verifying")
         )
 
-        assert row["STATUS"] == "[bold deep_sky_blue1]verifying[/] [secondary](3/3)[/]"
+        assert row["STATUS"] == "verifying (3/3)"
 
     def test_omits_progress_without_trials_data(self):
         row = _session_row(get_session_entry(status="interrupted"))
 
-        assert row["STATUS"] == "[secondary]interrupted[/]"
+        assert row["STATUS"] == "interrupted"
 
     def test_counts_without_trials_num(self):
         row = _session_row(get_session_entry(status="interrupted", trials=get_trials_summary(2)))
 
-        assert row["STATUS"] == "[secondary]interrupted[/] [secondary](2)[/]"
+        assert row["STATUS"] == "interrupted (2)"
 
 
 class TestOrdering:
@@ -331,19 +340,19 @@ class TestVerifyingStatus:
         )
 
         # The trial budget is not spent, which the old inference required.
-        assert row["STATUS"] == "[bold deep_sky_blue1]verifying[/] [secondary](6/10)[/]"
+        assert row["STATUS"] == "verifying (6/10)"
 
     def test_a_failed_attempt_still_counts_as_verifying(self):
         row = _session_row(
             get_session_entry(trials_num=2, trials=get_trials_summary(2), verification="failed")
         )
 
-        assert row["STATUS"].startswith("[bold deep_sky_blue1]verifying[/]")
+        assert row["STATUS"].startswith("verifying")
 
     def test_a_spent_trial_budget_alone_stays_trialing(self):
         row = _session_row(get_session_entry(trials_num=2, trials=get_trials_summary(2)))
 
-        assert row["STATUS"].startswith("[bold sea_green3]trialing[/]")
+        assert row["STATUS"].startswith("trialing")
 
 
 def _write_trials(tmp_path, trials: list[PresetTrial]):
@@ -536,7 +545,7 @@ class TestSweepRow:
             )
         )
 
-        assert row["CONSTRAINTS"] == "[secondary]io=1K/1K c=48..96[/]"
+        assert row["CONSTRAINTS"] == "io=1K/1K c=48..96"
         assert row["BENCHMARK"] == "tps/user=50..100 ttft=400ms..800ms ctx=32K"
 
     def test_falls_back_to_the_whole_failed_sweep_when_nothing_passed(self, tmp_path):
@@ -572,7 +581,7 @@ class TestSweepRow:
         )
         summary = _summarize_session_trials(_write_trials(tmp_path, [trial]))
 
-        row = _session_row(
+        row = _session_row_markup(
             get_session_entry(
                 trials=summary, constraints=get_preset_constraints(concurrency=[48, 96, 192])
             )

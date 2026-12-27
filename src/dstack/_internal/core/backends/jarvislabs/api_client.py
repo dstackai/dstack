@@ -1,4 +1,3 @@
-import hashlib
 from typing import Any, Dict, List, Optional
 
 import httpx2
@@ -81,14 +80,6 @@ class JarvisLabsAPIClient:
         except JarvisLabsNotFoundError:
             return
         _raise_if_unsuccessful(resp, "Failed to delete JarvisLabs SSH key")
-
-    def add_ssh_key_if_needed(self, public_key: str) -> None:
-        normalized_key = _normalize_public_key(public_key)
-        for ssh_key in self.list_ssh_keys():
-            if _normalize_public_key(str(ssh_key.get("ssh_key", ""))) == normalized_key:
-                return
-        key_name = _get_ssh_key_name(normalized_key)
-        self.add_ssh_key(public_key=public_key, key_name=key_name)
 
     def create_gpu_vm(
         self,
@@ -325,7 +316,3 @@ def _looks_like_no_capacity(message: str) -> bool:
 
 def _normalize_public_key(public_key: str) -> str:
     return " ".join(public_key.strip().split()[:2])
-
-
-def _get_ssh_key_name(public_key: str) -> str:
-    return "dstack-" + hashlib.sha1(public_key.encode()).hexdigest()[:16]

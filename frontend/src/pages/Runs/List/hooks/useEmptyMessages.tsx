@@ -6,6 +6,8 @@ import { Button, ListEmptyMessage } from 'components';
 import { QUICK_START_URL } from 'consts';
 import { goToUrl } from 'libs';
 
+import { NoProjectsMessage, useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
+
 export const useEmptyMessages = ({
     clearFilter,
     hasNoRuns,
@@ -16,8 +18,13 @@ export const useEmptyMessages = ({
     isDisabledClearFilter?: boolean;
 }) => {
     const { t } = useTranslation();
+    const hasNoProjects = useHasNoProjects();
 
     const renderEmptyMessage = useCallback<() => React.ReactNode>(() => {
+        if (hasNoProjects) {
+            return <NoProjectsMessage message={t('projects.run.no_projects_message_text')} />;
+        }
+
         if (hasNoRuns) {
             return (
                 <ListEmptyMessage
@@ -38,7 +45,7 @@ export const useEmptyMessages = ({
                 </Button>
             </ListEmptyMessage>
         );
-    }, [hasNoRuns, isDisabledClearFilter, clearFilter]);
+    }, [hasNoProjects, hasNoRuns, isDisabledClearFilter, clearFilter]);
 
     const renderNoMatchMessage = useCallback<() => React.ReactNode>(() => {
         return (

@@ -24,6 +24,7 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
     ```yaml
     type: service
     name: qwen36
+    fleets: [my-fleet]
 
     image: lmsysorg/sglang:v0.5.10.post1
     commands:
@@ -63,6 +64,7 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
     ```yaml
     type: service
     name: qwen36
+    fleets: [my-fleet]
 
     image: lmsysorg/sglang:v0.5.10-rocm720-mi30x
 
@@ -101,6 +103,9 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 
     The first startup on MI300X can take longer while SGLang compiles ROCm
     kernels.
+
+> Explicitly specify the fleets to consider for the run, either with `fleets` in the configuration
+> or `--fleet` in `dstack apply` (see [Fleets](#fleets)).
 
 <span id="replicas"></span>
 <span id="replicas-and-scaling"></span>
@@ -261,7 +266,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
       - name: frontend
         replicas: 1
         # The vLLM image provides vLLM's GLM tool call and reasoning parsers
-        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           - |
@@ -279,7 +284,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
       - name: worker
         replicas: 2
-        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           # vLLM binds the KV events endpoint only if it's a wildcard address, otherwise it connects
@@ -288,6 +293,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
               --model $MODEL_ID \
               --max-model-len 65536 \
               --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
+        worker: true
         resources:
           gpu: H200
           disk: 200GB..
@@ -333,6 +339,53 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
     port: 8000
     ```
+
+??? info "SMG workers"
+    With the SMG router, `dstack` registers replicas of the other groups with every router replica as workers, and unregisters them once they stop.
+    A worker replica is ready only once every router replica routes requests to it, so a [rolling deployment](#rolling-deployment) stops an old worker only after the router routes requests to its replacement.
+
+    If some groups don't run workers, for example a cache, set `worker: true` on the groups that do. `dstack` then registers only these groups:
+
+    ```yaml
+    groups:
+      - name: router
+        router:
+          type: smg
+        # ...
+
+      - name: worker
+        worker: true
+        # ...
+
+      - name: cache
+        # ...
+    ```
+
+    A rolling deployment cannot change whether an existing group is a worker. Note that setting `worker` on any group, including a new one, makes the groups that don't set it non-workers.
+
+??? info "Dynamo workers"
+    With the Dynamo router, set `worker: true` on the groups that run workers. A worker replica is then ready only once every router replica routes requests to it, so a [rolling deployment](#rolling-deployment) stops an old worker only after the router routes requests to its replacement. This requires Dynamo 1.7.0 or later. With earlier versions, a worker replica is ready once every router replica discovers it.
+
+    ```yaml
+    groups:
+      - name: etcd
+        # ...
+
+      - name: frontend
+        router:
+          type: dynamo
+        # ...
+
+      - name: worker
+        worker: true
+        # ...
+    ```
+
+    To match router workers to replicas, `dstack` reads the worker ID from the metrics of the Dynamo system server, so it sets `DYN_SYSTEM_PORT` to the service `port` in worker groups. Dynamo rejects system ports above 32767, so the service `port` must be 32767 or lower.
+
+    If a new worker's model configuration differs from that of the current workers, for example, in `--max-model-len`, the router routes requests to it only once all current workers are gone. `dstack` considers such a worker ready right away, so that the rolling deployment can replace the current workers, and reports it with an event. Until the last current worker stops, only the current workers serve requests. Once it stops, requests fail until the router notices that it's gone and switches to the new workers, which can take about 30 seconds. Each worker group, such as prefill or decode workers, switches separately, so with several groups requests can fail for longer, until the last group switches.
+
+    A rolling deployment can set `worker` on an existing group, but cannot unset it.
 
 [`groups`](../reference/dstack.yml/service.md#groups) and top-level [`replicas`](../reference/dstack.yml/service.md#replicas) are mutually exclusive. If `groups` is set, top-level `resources` is ignored. Set `resources` in each group.
 
@@ -456,7 +509,7 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
       - name: frontend
         replicas: 1
         # The vLLM image provides vLLM's GLM tool call and reasoning parsers
-        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           - |
@@ -475,7 +528,7 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
       # Only prefill workers publish KV events, as Dynamo's decode routing ignores prefix overlap
       - name: prefill-worker
         replicas: 4
-        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
@@ -487,13 +540,14 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
               --disaggregation-mode prefill \
               --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}' \
               --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
+        worker: true
         resources:
           gpu: H200
           disk: 200GB..
 
       - name: decode-worker
         replicas: 8
-        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+        image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
@@ -503,6 +557,7 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
               --max-model-len 65536 \
               --disaggregation-mode decode \
               --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
+        worker: true
         resources:
           gpu: H200
           disk: 200GB..
@@ -790,8 +845,8 @@ In this case, `dstack` will use the service's `/v1/chat/completions` service.
 If you have a [gateway](gateways.md) created, the model is also accessible at the project's OpenAI-compatible model endpoint, `https://gateway.<gateway domain>/<project name>`, with a `dstack` user token as the API key.
 
 ??? info "Limitations"
-    The model endpoint supports only `/models` and `/chat/completions`, and requests of up to 1MB.
-    For other routes or larger requests (e.g. with images), use the service endpoint.
+    The model endpoint supports only `/models` and `/chat/completions`, and requests of up to 64MB.
+    For other routes, use the service endpoint.
 
 When `model` is set, `dstack` automatically configures [`probes`](#probes) to verify model health.
 To customize or disable this, set `probes` explicitly.
@@ -1347,14 +1402,17 @@ If vendor is omitted, `dstack` infers it from the model or defaults to `nvidia`.
     If you are using parallel communicating processes (e.g., dataloaders in PyTorch), you may need to configure
     `shm_size`, e.g. set it to `16GB`.
 
-> If you’re unsure which offers (hardware configurations) are available from the configured backends, use the
-> [`dstack offer`](../reference/cli/dstack/offer.md#list-gpu-offers) command to list them.
+> To inspect offers (hardware configurations) available through the fleets you are considering for the run,
+> use [`dstack offer`](../reference/cli/dstack/offer.md#fleet-offers) with `--fleet NAME` (repeatable).
 
 
 ### Spot policy
 
 By default, `dstack` uses on-demand instances. However, you can change that
 via the [`spot_policy`](../reference/dstack.yml/service.md#spot_policy) property. It accepts `spot`, `on-demand`, and `auto`.
+
+On `aws` and `nebius`, the price of a spot instance can change while it runs.
+Set [`max_price`](../reference/dstack.yml/service.md#max_price) if you want to limit it: the instance is interrupted if its price grows above it.
 
 ### `dstack` inside `dstack`
 
@@ -1580,7 +1638,7 @@ Update the run? [y/n]:
 
 </div>
 
-If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. This process is repeated for each replica, one at a time.
+If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. For a [worker](#router) behind an SMG or Dynamo router, `dstack` also waits until every router replica routes requests to the new replica. This process is repeated for each replica, one at a time.
 
 You can track the progress of rolling deployment in both `dstack apply` and `dstack ps`.
 Older replicas have lower `deployment` numbers; newer ones have higher.

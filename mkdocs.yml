@@ -11,7 +11,7 @@ repo_name: dstackai/dstack
 edit_uri: edit/master/mkdocs/
 
 #Copyright
-copyright: © 2026, dstack Inc. All rights reserved.
+copyright: © 2026 dstack GmbH
 
 # Source directory for site content
 docs_dir: mkdocs
@@ -33,9 +33,7 @@ theme:
     repo: custom/github
     edit: material/pencil
     annotation: material/arrow-right-circle
-  font:
-    text: Source Sans Pro
-    code: IBM Plex Mono
+  font: false
   # Light (default) + dark (slate) schemes WITH toggles — Material needs the toggle radios so its
   # palette JS honors the stored __palette and applies it during parse (flash-free). We HIDE the
   # toggle buttons via CSS (cloudscape-docs.css) and drive the choice from the shared `dstack-theme`
@@ -278,6 +276,9 @@ extra_javascript:
   - /assets/javascripts/extra.js
   - /assets/javascripts/pricing.js
 extra:
+  # The answer to the cookie notice counts for all docs, the blog and the landing page.
+  scope: /
+  consent: true
   homepage: /
   # Docs sets in the header switcher. `path` is the docs root on the site; `icon` is under overrides/.icons.
   # Keep descriptions in sync with website/src/pages/Home/GetStartedSection.tsx.
@@ -287,6 +288,16 @@ extra:
       group: Self-hosted
       icon: products/dstack
       path: docs/
+    - name: dstack Factory
+      description: A multi-tenant orchestration stack for AI labs, data centers, and AI token factories.
+      group: Self-hosted
+      icon: products/factory
+      path: docs/factory/
+    - name: dstack Sky
+      description: Unified access to GPU clouds. Better prices and one billing.
+      group: Hosted by us
+      icon: products/sky
+      path: docs/sky/
   generator: false
   analytics:
     provider: google

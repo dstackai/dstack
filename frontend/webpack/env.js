@@ -16,7 +16,6 @@ const buildDir = join(__dirname, '../build');
 const publicDir = join(__dirname, '../public');
 const apiUrl = process.env.API_URL || apiURLs;
 const publicUrl = process.env.PUBLIC_URL || publicURLs;
-const gaMeasurementId = process.env.GA_MEASUREMENT_ID || '';
 const product = getProductConfig(process.env.UI_VERSION);
 const uiVersion = product.id;
 const title = product.name;
@@ -36,7 +35,6 @@ module.exports = {
     publicDir,
     apiUrl,
     publicUrl,
-    gaMeasurementId,
     title,
     description,
     uiVersion,

@@ -21,6 +21,7 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 type: dev-environment
 # The name is optional, if not specified, generated randomly
 name: vscode
+fleets: [my-fleet]
 
 python: "3.11"
 # Uncomment to use a custom Docker image
@@ -37,6 +38,9 @@ resources:
 ```
 
 </div>
+
+> Explicitly specify the fleets to consider for the run, either with `fleets` in the configuration
+> or `--fleet` in `dstack apply` (see [Fleets](#fleets)).
 
 To run a dev environment, pass the configuration to [`dstack apply`](../reference/cli/dstack/apply.md):
 
@@ -185,8 +189,8 @@ If vendor is omitted, `dstack` infers it from the model or defaults to `nvidia`.
     If you are using parallel communicating processes (e.g., dataloaders in PyTorch), you may need to configure 
     `shm_size`, e.g. set it to `16GB`.
 
-> If you’re unsure which offers (hardware configurations) are available from the configured backends, use the
-> [`dstack offer`](../reference/cli/dstack/offer.md#list-gpu-offers) command to list them.
+> To inspect offers (hardware configurations) available through the fleets you are considering for the run,
+> use [`dstack offer`](../reference/cli/dstack/offer.md#fleet-offers) with `--fleet NAME` (repeatable).
 
 ### Docker
 
@@ -645,6 +649,9 @@ The `schedule` property can be combined with `max_duration` or `utilization_poli
 
 By default, `dstack` uses on-demand instances. However, you can change that
 via the [`spot_policy`](../reference/dstack.yml/dev-environment.md#spot_policy) property. It accepts `spot`, `on-demand`, and `auto`.
+
+On `aws` and `nebius`, the price of a spot instance can change while it runs.
+Set [`max_price`](../reference/dstack.yml/dev-environment.md#max_price) if you want to limit it: the instance is interrupted if its price grows above it.
 
 ### `dstack` inside `dstack`
 

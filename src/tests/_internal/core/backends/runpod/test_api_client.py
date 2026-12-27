@@ -176,6 +176,16 @@ class TestRunpodApiClientNotFound:
 
         assert _client().delete_network_volume("vol-1") is False
 
+    def test_delete_container_registry_credentials(self, http_mock):
+        # Runpod returns 400 instead of 404
+        http_mock.delete(
+            f"{API_V2_URL}/registries/creds-1",
+            status_code=400,
+            json=_error(400, "Registry auth not found"),
+        )
+
+        assert _client().delete_container_registry_credentials("creds-1") is False
+
     def test_other_errors_are_raised(self, http_mock):
         http_mock.delete(
             f"{API_V2_URL}/pods/pod-1",

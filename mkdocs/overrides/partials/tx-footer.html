@@ -14,18 +14,9 @@
       <div class="tx-footer__right-side">
         <div class="tx-footer__section">
           <div class="tx-footer__section-title">Documentation</div>
-          <a href="/docs/installation" class="tx-footer__section-link">Getting started</a>
-          <a href="/docs/concepts/backends/" class="tx-footer__section-link">Concepts</a>
-          <a href="/docs/guides/protips/" class="tx-footer__section-link">Guides</a>
-          <a href="/docs/reference/dstack.yml/dev-environment/" class="tx-footer__section-link">Reference</a>
-        </div>
-
-        <div class="tx-footer__section">
-          <div class="tx-footer__section-title">Examples</div>
-          <a href="/docs/examples/training/trl/" class="tx-footer__section-link">Training</a>
-          <a href="/docs/examples/clusters/aws/" class="tx-footer__section-link">Clusters</a>
-          <a href="/docs/examples/inference/sglang/" class="tx-footer__section-link">Inference</a>
-          <a href="/docs/examples/accelerators/amd/" class="tx-footer__section-link">Accelerators</a>
+          <a href="/docs/" class="tx-footer__section-link">dstack</a>
+          <a href="/docs/factory/" class="tx-footer__section-link">dstack Factory</a>
+          <a href="/docs/sky/" class="tx-footer__section-link">dstack Sky</a>
         </div>
 
         <div class="tx-footer__section">
@@ -38,14 +29,19 @@
           <div class="tx-footer__section-title">Company</div>
           <a href="/blog" class="tx-footer__section-link">Blog</a>
           <a href="https://calendly.com/dstackai/discovery-call" target="_blank" class="tx-footer__section-link external">Book a demo</a>
-          <a href="/terms" class="tx-footer__section-link">Terms of service</a>
-          <a href="/privacy" class="tx-footer__section-link">Privacy policy</a>
         </div>
       </div>
     </div>
 
     <div class="tx-footer__bar">
       {% include "partials/copyright.html" %}
+      <nav class="tx-footer__legal" aria-label="Legal">
+        <a href="/terms">Terms</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/imprint">Imprint</a>
+        {# noZensmooth: Swagger UI's smooth scrolling would swallow the click. #}
+        <a href="#__consent" class="noZensmooth">Cookie settings</a>
+      </nav>
       {# Footer theme toggle — after the copyright, shown only on tablet/mobile; on large screens the
          toggle lives in the header (see header-2.html). Both share the .cs-theme-toggle markup + the
          click handler in extra.js (which binds every [data-cs-theme-toggle]). #}

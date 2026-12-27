@@ -1,3 +1,5 @@
+import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
 import pytest
@@ -6,14 +8,23 @@ from dstack._internal.core.backends.vastai.profile_options import VastAIProfileO
 from dstack._internal.core.compatibility.runs import (
     get_get_plan_excludes,
     get_job_spec_excludes,
+    get_job_submission_excludes,
     get_run_spec_excludes,
 )
-from dstack._internal.core.models.configurations import TaskConfiguration
+from dstack._internal.core.models.configurations import (
+    ServiceConfiguration,
+    TaskConfiguration,
+)
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.resources import ResourcesSpec
-from dstack._internal.core.models.runs import JobSpec, Requirements
+from dstack._internal.core.models.runs import JobSpec, JobStatus, JobSubmission, Requirements
 from dstack._internal.server.schemas.runs import GetRunPlanRequest
-from dstack._internal.server.testing.common import get_run_spec
+from dstack._internal.server.testing.common import (
+    get_instance_offer_with_availability,
+    get_job_provisioning_data,
+    get_job_runtime_data,
+    get_run_spec,
+)
 
 
 class TestGetGetPlanExcludes:
@@ -54,6 +65,36 @@ class TestGetRunSpecExcludes:
             else:
                 assert options["min_inet_down"] == min_inet_down
 
+    @pytest.mark.parametrize("worker", [None, True])
+    def test_omits_unset_replica_group_worker(self, worker: Optional[bool]):
+        worker_fields = {} if worker is None else {"worker": worker}
+        configuration = ServiceConfiguration.model_validate(
+            {
+                "port": 8000,
+                "groups": [
+                    {
+                        "name": "router",
+                        "replicas": 1,
+                        "commands": ["smg"],
+                        "router": {"type": "smg"},
+                    },
+                    {"name": "worker", "replicas": 1, "commands": ["worker"], **worker_fields},
+                ],
+            }
+        )
+        run_spec = get_run_spec(repo_id="test-repo", configuration=configuration)
+
+        body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
+
+        router_group, worker_group = body["configuration"]["groups"]
+        if worker is None:
+            assert "worker" not in router_group
+            assert "worker" not in worker_group
+        else:
+            assert worker_group["worker"] is True
+        # The rest of the groups is sent
+        assert router_group["router"] is not None
+
 
 class TestGetJobSpecExcludes:
     @pytest.mark.parametrize("min_inet_down", [None, 8000])
@@ -77,3 +118,63 @@ class TestGetJobSpecExcludes:
             assert "min_inet_down" not in options
         else:
             assert options["min_inet_down"] == min_inet_down
+
+
+class TestGetJobSubmissionExcludes:
+    @pytest.mark.parametrize("blocks", [None, 2])
+    def test_omits_unset_job_blocks(self, blocks: Optional[int]):
+        total_blocks = None if blocks is None else 4
+        submission = JobSubmission(
+            id=uuid.uuid4(),
+            submission_num=0,
+            submitted_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            last_processed_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            status=JobStatus.RUNNING,
+            job_runtime_data=get_job_runtime_data(blocks=blocks, total_blocks=total_blocks),
+        )
+
+        body = submission.model_dump(exclude=get_job_submission_excludes([submission]))
+
+        runtime_data = body["job_runtime_data"]
+        if blocks is None:
+            assert "blocks" not in runtime_data
+            assert "total_blocks" not in runtime_data
+        else:
+            assert runtime_data["blocks"] == 2
+            assert runtime_data["total_blocks"] == 4
+
+    def test_omits_unset_offer_zone_prices(self):
+        offer = get_instance_offer_with_availability()
+        submission = JobSubmission(
+            id=uuid.uuid4(),
+            submission_num=0,
+            submitted_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            last_processed_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            status=JobStatus.RUNNING,
+            job_runtime_data=get_job_runtime_data(offer=offer),
+        )
+
+        body = submission.model_dump(exclude=get_job_submission_excludes([submission]))
+
+        assert "availability_zone_prices" not in body["job_runtime_data"]["offer"]
+        assert body["job_runtime_data"]["offer"]["price"] == offer.price
+
+    @pytest.mark.parametrize("max_price", [None, 0.5])
+    def test_omits_unset_max_price(self, max_price: Optional[float]):
+        job_provisioning_data = get_job_provisioning_data()
+        job_provisioning_data.max_price = max_price
+        submission = JobSubmission(
+            id=uuid.uuid4(),
+            submission_num=0,
+            submitted_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            last_processed_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            status=JobStatus.RUNNING,
+            job_provisioning_data=job_provisioning_data,
+        )
+
+        body = submission.model_dump(exclude=get_job_submission_excludes([submission]))
+
+        if max_price is None:
+            assert "max_price" not in body["job_provisioning_data"]
+        else:
+            assert body["job_provisioning_data"]["max_price"] == 0.5

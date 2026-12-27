@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.models.instances import Resources
 from dstack._internal.core.models.metrics import JobMetrics, Metric
+from dstack._internal.core.models.runs import get_job_instance_type
 from dstack._internal.server.models import JobMetricsPoint, JobModel
 from dstack._internal.server.services.jobs import get_job_provisioning_data, get_job_runtime_data
 from dstack._internal.utils.common import get_or_error
@@ -65,13 +66,9 @@ def _calculate_job_metrics(job_model: JobModel, points: Sequence[JobMetricsPoint
     memory_total: Optional[int] = None
     gpu_memory_total: Optional[int] = None
     resources: Optional[Resources] = None
-    jrd = get_job_runtime_data(job_model)
-    if jrd is not None and jrd.offer is not None:
-        resources = jrd.offer.instance.resources
-    else:
-        jpd = get_job_provisioning_data(job_model)
-        if jpd is not None:
-            resources = jpd.instance_type.resources
+    jpd = get_job_provisioning_data(job_model)
+    if jpd is not None:
+        resources = get_job_instance_type(jpd, get_job_runtime_data(job_model)).resources
     if resources is not None:
         cpus_detected_num = resources.cpus
         memory_total = resources.memory_mib * 1024 * 1024

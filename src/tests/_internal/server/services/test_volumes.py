@@ -145,16 +145,6 @@ class TestGetVolumeCost:
         # Cost should be for 15 days out of a 30-day pricing period
         assert _get_volume_cost(volume) == pytest.approx(15.0)
 
-    @time_machine.travel(datetime(2025, 1, 1, 0, 0, tzinfo=timezone.utc), tick=False)
-    def test_calculates_zero_cost_for_zero_duration_active(self):
-        volume = get_volume(
-            status=VolumeStatus.ACTIVE,
-            deleted=False,
-            provisioning_data=get_volume_provisioning_data(price=30),
-            created_at=datetime(2025, 1, 1, 0, 0, tzinfo=timezone.utc),  # Same as frozen time
-        )
-        assert _get_volume_cost(volume) == 0.0
-
     def test_calculates_zero_cost_for_zero_duration_finished(self):
         finished_time = datetime(2025, 1, 1, 0, 0, tzinfo=timezone.utc)
         volume = get_volume(

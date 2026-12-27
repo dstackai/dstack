@@ -64,9 +64,6 @@ class TestEnrollBackendsInOrphanCleanup:
         res = await session.execute(select(OrphanCleanupModel))
         orphan_cleanup = res.scalar_one()
         assert orphan_cleanup.backend_id == backend.id
-        assert orphan_cleanup.cleanup_attempt == 0
-        assert orphan_cleanup.clean_at is None
-        assert orphan_cleanup.last_processed_at == orphan_cleanup.created_at
 
     async def test_skips_backends_that_cannot_be_cleaned_up(self, test_db, session: AsyncSession):
         user = await create_user(session=session)

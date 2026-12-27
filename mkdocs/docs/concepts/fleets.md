@@ -38,6 +38,10 @@ To create a fleet, define its configuration in a YAML file. The filename must en
 
     </div>
 
+    > To explore matching offers from configured backends before creating the fleet, use
+    > [`dstack offer`](../reference/cli/dstack/offer.md) without `--fleet`.
+    > Use `--gpu`, `--backend`, and [other arguments](../reference/cli/dstack/offer.md#usage) to filter offers.
+
     Pass the fleet configuration to `dstack apply`:
 
     <div class="termy">
@@ -310,6 +314,8 @@ resources:
 
 Note that run configurations must specify their own `spot policy` which is also set to `on-demand` by default.
 
+On `aws` and `nebius`, the price of a spot instance can change while it runs. Set [`max_price`](../reference/dstack.yml/fleet.md#max_price) if you want to limit it: the instance is interrupted if its price grows above it.
+
 ### Backends
 
 Backend fleets allow you to set `backends` to specify which backends are allowed to be used.
@@ -524,7 +530,7 @@ Update the fleet in-place? [y/n]:
 If approved, `dstack` updates the fleet without re-creating it. For example, if `nodes.min` is increased, `dstack` provisions the missing instances, and if `nodes.max` is decreased, `dstack` terminates idle instances above it.
 
 ??? info "Supported properties"
-    Backend fleets support in-place changes to `nodes`, `resources`, `backends`, `regions`, `availability_zones`, `instance_types`, `spot_policy`, `max_price`, `reservation`, and `tags`. Except for `nodes`, these changes only apply to instances provisioned after the update.
+    Backend fleets support in-place changes to `nodes`, `resources`, `backends`, `regions`, `availability_zones`, `instance_types`, `spot_policy`, `max_price`, `reservation`, and `tags`. `dstack` terminates existing instances that no longer match once they're idle. Changes to `reservation` and `tags` only apply to instances provisioned after the update.
 
     SSH fleets support adding and removing `hosts`. Added hosts are provisioned, and removed hosts are terminated.
 
@@ -564,7 +570,7 @@ $ dstack offer --gpu H100 --fleet my-fleet
 
 </div>
 
-Use `--group-by gpu,backend` to aggregate offers.
+Repeat `--fleet` to include multiple fleets. Use `--group-by gpu,backend` to aggregate offers.
 
 !!! info "What's next?"
     1. Check [dev environments](dev-environments.md), [tasks](tasks.md), and

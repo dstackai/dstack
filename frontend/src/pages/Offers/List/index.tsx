@@ -363,16 +363,10 @@ export const OfferList: React.FC<OfferListProps> = ({
                         <div className={styles.propertyFilter}>
                             <PropertyFilter
                                 ref={propertyFilterRef}
-                                disabled={isLoading || isFetching}
                                 query={propertyFilterQuery}
                                 onChange={onChangePropertyFilter}
                                 customFilterActions={
-                                    <Button
-                                        variant="link"
-                                        formAction="none"
-                                        onClick={clearFilter}
-                                        disabled={isLoading || isFetching}
-                                    >
+                                    <Button variant="link" formAction="none" onClick={clearFilter}>
                                         {t('common.clearFilter')}
                                     </Button>
                                 }

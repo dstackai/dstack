@@ -742,6 +742,10 @@ class TestVolumeLifecycle:
         compute.delete_volume(SimpleNamespace(volume_id="volume-id"))
         compute.api_client.delete_volume.assert_called_once_with("volume-id")
 
+    def test_delete_volume_without_volume_id_is_noop(self, compute):
+        compute.delete_volume(SimpleNamespace(volume_id=None))
+        compute.api_client.delete_volume.assert_not_called()
+
 
 class TestVolumeMount:
     @pytest.mark.parametrize(

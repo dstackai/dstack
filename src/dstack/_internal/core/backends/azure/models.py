@@ -40,7 +40,11 @@ class AzureBackendConfig(CoreModel):
     ] = None
     regions: Annotated[
         Optional[List[str]],
-        Field(description="The list of Azure regions (locations). Omit to use all regions"),
+        Field(
+            description=(
+                "The list of Azure regions (locations). Omit to use all regions except `eastasia`"
+            )
+        ),
     ] = None
     vpc_ids: Annotated[
         Optional[Dict[str, str]],

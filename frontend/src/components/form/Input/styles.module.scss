@@ -1,0 +1,14 @@
+@use '@cloudscape-design/design-tokens/index' as awsui;
+
+.withInlineAction {
+    position: relative;
+}
+
+.inlineAction {
+    position: absolute;
+    inset-block: 0;
+    // An inline icon button has its own horizontal padding of space-static-xxs.
+    inset-inline-end: calc(#{awsui.$space-field-horizontal} - #{awsui.$space-static-xxs});
+    display: flex;
+    align-items: center;
+}

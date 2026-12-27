@@ -217,6 +217,7 @@ async def update_project(
         is_public=body.is_public,
         templates_repo=body.templates_repo,
         reset_templates_repo=body.reset_templates_repo,
+        owner=body.owner,
     )
     await session.refresh(project)
     return CustomJSONResponse(projects.project_model_to_project(project))

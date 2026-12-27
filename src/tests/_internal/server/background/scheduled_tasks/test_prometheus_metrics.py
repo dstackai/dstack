@@ -73,7 +73,9 @@ class TestCollectPrometheusMetrics:
 
     @pytest.fixture
     def ssh_tunnel_mock(self) -> Generator[Mock, None, None]:
-        with patch("dstack._internal.server.services.runner.pool.SSHTunnel") as SSHTunnelMock:
+        with patch(
+            "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+        ) as SSHTunnelMock:
             yield SSHTunnelMock
 
     @pytest.fixture

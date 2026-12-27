@@ -65,7 +65,9 @@ class TestCollectMetrics:
             instance=instance,
         )
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as SSHTunnelMock,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as SSHTunnelMock,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as RunnerClientMock,
@@ -114,7 +116,7 @@ class TestCollectMetrics:
             instance=instance,
         )
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel"),
+            patch("dstack._internal.server.services.ssh_connections.connection.SSHTunnel"),
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as RunnerClientMock,

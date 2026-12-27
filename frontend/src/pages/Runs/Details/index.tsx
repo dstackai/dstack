@@ -2,9 +2,8 @@ import React from 'react';
 import { useBus } from 'react-bus';
 import { useTranslation } from 'react-i18next';
 import { Outlet, /*useNavigate,*/ useParams } from 'react-router-dom';
-import Button from '@cloudscape-design/components/button';
 
-import { ContentLayout, DetailsHeader, Tabs } from 'components';
+import { Button, ContentLayout, DetailsHeader, Tabs } from 'components';
 
 import { useBreadcrumbs, useNotFoundPage, useNotifications } from 'hooks';
 import { getServerError } from 'libs';
@@ -140,11 +139,11 @@ export const RunDetailsPage: React.FC = () => {
                         title={runData?.run_spec?.run_name ?? ''}
                         actionButtons={
                             <>
-                                <Button onClick={abortClickHandle} disabled={isDisabledAbortButton}>
+                                <Button variant="danger-normal" onClick={abortClickHandle} disabled={isDisabledAbortButton}>
                                     {t('common.abort')}
                                 </Button>
 
-                                <Button onClick={stopClickHandle} disabled={isDisabledStopButton}>
+                                <Button variant="danger-normal" onClick={stopClickHandle} disabled={isDisabledStopButton}>
                                     {t('common.stop')}
                                 </Button>
 

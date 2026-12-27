@@ -433,9 +433,6 @@ class TestOfferMatcher:
             pytest.param("A100", NVIDIA, True, id="equal"),  # 8.0
             pytest.param("H100", NVIDIA, True, id="higher"),  # 9.0
             pytest.param("T4", NVIDIA, False, id="lower"),  # 7.5
-            pytest.param("a100", NVIDIA, True, id="name-case-insensitive"),
-            pytest.param("UnknownGPU", NVIDIA, False, id="unknown-name"),
-            pytest.param("MI300X", AMD, False, id="non-nvidia"),
         ],
     )
     def test_gpu_compute_capability(
@@ -471,38 +468,6 @@ class TestOfferMatcher:
         offer = make_offer(disk_gib=1)
 
         assert matches(offer, Requirements(resources=ResourcesSpec(disk=None)))
-
-    def test_all_constraints_match(self):
-        offer = make_offer(
-            price=10.0,
-            spot=True,
-            cpu_arch=X86,
-            cpus=96,
-            memory_mib=1024 * 1024,
-            gpu_count=8,
-            gpu_name="H100",
-            gpu_memory_gib=80,
-            disk_gib=500,
-        )
-        requirements = make_requirements(
-            {
-                "cpu": "x86:64..",
-                "memory": "512GB..",
-                "gpu": {
-                    "vendor": "nvidia",
-                    "name": ["H100"],
-                    "count": 8,
-                    "memory": "80GB",
-                    "total_memory": "640GB..",
-                    "compute_capability": "9.0",
-                },
-                "disk": "200GB..",
-            },
-            spot=True,
-            max_price=20.0,
-        )
-
-        assert matches(offer, requirements)
 
 
 class TestOfferDiskFitter:

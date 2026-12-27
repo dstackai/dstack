@@ -22,7 +22,8 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 ```yaml
 type: task
 # The name is optional, if not specified, generated randomly
-name: trl-sft    
+name: trl-sft
+fleets: [my-fleet]
 
 python: 3.12
 
@@ -47,6 +48,9 @@ resources:
 ```
 
 </div>
+
+> Explicitly specify the fleets to consider for the run, either with `fleets` in the configuration
+> or `--fleet` in `dstack apply` (see [Fleets](#fleets)).
 
 To run a task, pass the configuration to [`dstack apply`](../reference/cli/dstack/apply.md):
 
@@ -342,8 +346,10 @@ priority: 50
 </div>
 
 `dstack` tries to provision runs with higher priority first.
-Note that if a high priority run cannot be scheduled,
-it does not block other runs with lower priority from scheduling.
+While a run is retrying on `no-capacity`, runs with lower priority are not given the idle
+instances, or idle `blocks` of instances, that the retrying run could use itself: those with
+the `resources` it requests, among the fleets and instances it may use (`fleets`, `instances`).
+Runs with lower priority can still use all other idle instances and provision new instances.
 
 ## Ports
 
@@ -907,14 +913,17 @@ If vendor is omitted, `dstack` infers it from the model or defaults to `nvidia`.
     If you are using parallel communicating processes (e.g., dataloaders in PyTorch), you may need to configure 
     `shm_size`, e.g. set it to `24GB`.
 
-> If you’re unsure which offers (hardware configurations) are available from the configured backends, use the
-> [`dstack offer`](../reference/cli/dstack/offer.md#list-gpu-offers) command to list them.
+> To inspect offers (hardware configurations) available through the fleets you are considering for the run,
+> use [`dstack offer`](../reference/cli/dstack/offer.md#fleet-offers) with `--fleet NAME` (repeatable).
 
 
 ### Spot policy
 
 By default, `dstack` uses on-demand instances. However, you can change that
 via the [`spot_policy`](../reference/dstack.yml/task.md#spot_policy) property. It accepts `spot`, `on-demand`, and `auto`.
+
+On `aws` and `nebius`, the price of a spot instance can change while it runs.
+Set [`max_price`](../reference/dstack.yml/task.md#max_price) if you want to limit it: the instance is interrupted if its price grows above it.
 
 ### `dstack` inside `dstack`
 

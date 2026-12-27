@@ -22,5 +22,9 @@ class DstackBaseBackendConfig(CoreModel):
     type: str
 
 
+DSTACK_CREDS_TYPE = "dstack"
+"""The `type` of `creds` of a DstackBackend base backend."""
+
+
 class DstackConfig(CoreModel):
     type: Annotated[Literal["dstack"], Field(description="The type of backend")] = "dstack"

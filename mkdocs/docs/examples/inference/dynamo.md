@@ -43,7 +43,7 @@ groups:
   - name: frontend
     replicas: 1
     # The vLLM image provides vLLM's GLM tool call and reasoning parsers
-    image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+    image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
     commands:
       - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
       - |
@@ -65,7 +65,7 @@ groups:
     scaling:
       metric: rps
       target: 3
-    image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+    image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
     commands:
       - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
       - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
@@ -77,6 +77,7 @@ groups:
           --disaggregation-mode prefill \
           --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}' \
           --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
+    worker: true
     resources:
       gpu: H200
       disk: 200GB..
@@ -86,7 +87,7 @@ groups:
     scaling:
       metric: rps
       target: 2
-    image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.2
+    image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
     commands:
       - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
       - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
@@ -96,6 +97,7 @@ groups:
           --max-model-len 65536 \
           --disaggregation-mode decode \
           --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
+    worker: true
     resources:
       gpu: H200
       disk: 200GB..
@@ -117,6 +119,8 @@ The service consists of four replica groups:
 - `frontend` runs the Dynamo frontend, which serves the OpenAI-compatible API and routes requests to the workers
   based on KV cache overlap. Because the group sets `router`, `dstack` sends the service traffic to it.
 - `prefill-worker` and `decode-worker` run vLLM. The prefill workers pass the KV cache to the decode workers over NIXL.
+  Because the groups set [`worker`](../../concepts/services.md#router), a rolling deployment stops an old worker
+  only once the frontend routes requests to its replacement.
 
 > With the `dynamo` router, you can use SGLang, vLLM, and TensorRT-LLM prefill and decode workers.
 

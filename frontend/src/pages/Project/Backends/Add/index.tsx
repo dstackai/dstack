@@ -1,8 +1,9 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { product } from 'product';
 
-import { Container, Header } from 'components';
+import { Container, Header, Loader } from 'components';
 
 import { useBreadcrumbs, useNotifications } from 'hooks';
 import { getServerError } from 'libs';
@@ -10,6 +11,7 @@ import { ROUTES } from 'routes';
 import {
     // useCreateBackendMutation,
     useCreateBackendViaYamlMutation,
+    useGetBackendBaseTypesQuery,
 } from 'services/backend';
 
 // import { BackendForm } from '../Form';
@@ -20,8 +22,16 @@ export const BackendAdd: React.FC = () => {
     const { t } = useTranslation();
     const params = useParams();
     const paramProjectName = params.projectName ?? '';
+    const [searchParams] = useSearchParams();
+    const paramType = searchParams.get('type') ?? undefined;
     const navigate = useNavigate();
     const [pushNotification] = useNotifications();
+
+    const { data: baseTypes, isLoading: isLoadingBaseTypes } = useGetBackendBaseTypesQuery(undefined, {
+        skip: !product.hasBilling || !paramType,
+    });
+
+    const isOnMarketplace = !!baseTypes?.some((type) => type === paramType);
 
     // const [createBackend, { isLoading }] = useCreateBackendMutation();
     const [createBackendViaYaml, { isLoading: isCreatingViaYaml }] = useCreateBackendViaYamlMutation();
@@ -96,10 +106,24 @@ export const BackendAdd: React.FC = () => {
         return request;
     };
 
+    if (isLoadingBaseTypes)
+        return (
+            <Container>
+                <Loader />
+            </Container>
+        );
+
     return (
-        <Container header={<Header variant="h2">{t('backend.add_backend')}</Header>}>
+        <Container header={paramType ? undefined : <Header variant="h2">{t('backend.add_backend')}</Header>}>
             {/*<BackendForm loading={isLoading} onSubmit={onSubmitHandler} onCancel={onCancelHandler} />*/}
-            <YAMLForm loading={isCreatingViaYaml} onSubmit={onSubmitYamlHandler} onCancel={onCancelHandler} />
+            <YAMLForm
+                marketplaceType={isOnMarketplace ? paramType : undefined}
+                initialBilling={isOnMarketplace ? 'gpu_marketplace' : 'own_cloud'}
+                initialValues={paramType ? { config_yaml: `type: ${paramType}\n` } : undefined}
+                loading={isCreatingViaYaml}
+                onSubmit={onSubmitYamlHandler}
+                onCancel={onCancelHandler}
+            />
         </Container>
     );
 };

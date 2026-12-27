@@ -49,6 +49,7 @@ declare interface IBackendConfigYaml {
 declare interface IProjectBackend {
     name: string;
     config: TBackendConfig;
+    creds_type?: string | null;
 }
 
 declare interface IBackendQuota {

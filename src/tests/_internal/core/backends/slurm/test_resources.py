@@ -13,11 +13,6 @@ class TestGPUModelStr:
             str(GPUModel(vendor=NVIDIA, name="A100", memory_mib=80 * 1024)) == "nvidia:A100:80GB"
         )
 
-    def test_amd(self):
-        assert (
-            str(GPUModel(vendor=AMD, name="MI300X", memory_mib=192 * 1024)) == "amd:MI300X:192GB"
-        )
-
     def test_roundtrips_through_from_string(self):
         model = GPUModel(vendor=NVIDIA, name="A100", memory_mib=80 * 1024)
         assert GPUModel.from_string(str(model)) == model

@@ -43,7 +43,7 @@ const PLATFORMS = [
 const CLOUDS: Logo[] = [
   { key: 'nebius', label: 'Nebius', src: logoSrc('nebius.svg') },
   { key: 'crusoe', label: 'Crusoe', src: logoSrc('crusoe.svg') },
-  { key: 'runpod', label: 'RunPod', src: logoSrc('runpod.svg') },
+  { key: 'runpod', label: 'Runpod', src: logoSrc('runpod.svg') },
   { key: 'aws', label: 'AWS', src: logoSrc('aws.svg') },
 ];
 

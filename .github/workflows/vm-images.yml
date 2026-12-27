@@ -65,7 +65,7 @@ jobs:
         run: |
           ./packer build -var-file=versions.json $PROD_VARS -var image_version=${{ inputs.image_version }} -var build_prefix=$VM_IMAGE_BUILD_PREFIX aws-image${{ matrix.variant }}.json
         env:
-          PROD_VARS: ${{ !inputs.staging && '-var-file=aws-vars-prod.json' || '' }} # production ? var-file : ''
+          PROD_VARS: ${{ inputs.staging && '-var-file=aws-vars-staging.json' || '-var-file=aws-vars-prod.json' }}
 
   build-azure-images:
     if: inputs.build_azure

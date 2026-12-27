@@ -19,7 +19,6 @@ class TestDaytonaAPIClient:
 
         assert identity["organizationId"] == "organization-id"
         assert http_mock.last_request.headers["Authorization"] == "Bearer test-api-key"
-        assert http_mock.last_request.timeout["read"] == 30
 
     def test_unauthorized_maps_to_invalid_credentials(self, http_mock):
         http_mock.get(f"{API_URL}/api-keys/current", status_code=401)

@@ -2,9 +2,15 @@ import asyncio
 import logging
 
 import pytest
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.trace import TracerProvider
+
+try:
+    from opentelemetry.sdk.logs import LoggerProvider
+    from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
+except ImportError:
+    # opentelemetry<1.46.0. Drop when the lower bound is raised
+    from opentelemetry.sdk._logs import LoggerProvider
+    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 
 from dstack._internal.server.utils.logging import AsyncioCancelledErrorFilter
 from dstack._internal.utils.otel import build_log_handler

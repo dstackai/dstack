@@ -146,6 +146,11 @@ export const ROUTES = {
                 FORMAT: (projectName: string, modelName: string) =>
                     `${ROUTES.MODELS.DETAILS.FORMAT(projectName, modelName)}?tab=${ROUTES.MODELS.DETAILS.METERING.TAB}`,
             },
+            CHAT: {
+                TAB: 'chat',
+                FORMAT: (projectName: string, modelName: string) =>
+                    `${ROUTES.MODELS.DETAILS.FORMAT(projectName, modelName)}?tab=${ROUTES.MODELS.DETAILS.CHAT.TAB}`,
+            },
         },
     },
 

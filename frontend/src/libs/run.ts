@@ -2,10 +2,9 @@ import { get as _get } from 'lodash';
 import { StatusIndicatorProps } from '@cloudscape-design/components';
 
 import { capitalize } from 'libs';
-import { formatResources } from 'libs/resources';
 
 import { finishedRunStatuses } from '../pages/Runs/constants';
-import { getJobImagePullProgress, getJobProbesStatuses } from '../pages/Runs/Details/Jobs/List/helpers';
+import { getJobImagePullProgress, getJobProbesStatuses, getJobStatus } from '../pages/Runs/Details/Jobs/List/helpers';
 
 import { IModelExtended } from '../pages/Models/List/types';
 
@@ -139,27 +138,18 @@ export const getExtendedModelFromRun = (run: IRun): IModelExtended | null => {
 
     if (!model) return null;
 
-    const { status, terminationReason } = getRunStatus(run);
-
     return {
         name: model.name,
         project_name: run.project_name,
         // A finished run keeps its URL: the model is back at it when the service is applied again
-        endpoints: [{ project_name: run.project_name, base_url: model.base_url }],
+        endpoint: { project_name: run.project_name, base_url: model.base_url },
         run: {
             id: run.id,
             run_name: run?.run_spec.run_name ?? 'No run name',
-            status,
-            termination_reason: terminationReason,
-            status_message: getRunStatusMessage(run),
-            user: run.user,
-            resources: run.latest_job_submission?.job_provisioning_data?.instance_type?.resources
-                ? formatResources(run.latest_job_submission.job_provisioning_data.instance_type.resources)
-                : null,
-            price: run.latest_job_submission?.job_provisioning_data?.price ?? null,
-            submitted_at: run.submitted_at,
-            repository: getRepoNameFromRun(run),
-            backend: run.latest_job_submission?.job_provisioning_data?.backend ?? null,
+            status: getRunStatus(run).status,
+            ready: !!run.jobs?.some(
+                (job) => getJobStatus(job) === 'running' && getJobProbesStatuses(job).every((status) => status === 'success'),
+            ),
         },
     };
 };

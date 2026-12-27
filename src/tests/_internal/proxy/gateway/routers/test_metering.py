@@ -15,7 +15,7 @@ from dstack._internal.proxy.lib.testing.common import make_service
 
 @pytest.mark.asyncio
 async def test_collect_metering(tmp_path: Path):
-    caller = ProxyCaller(project_id=uuid.uuid4(), user_id=uuid.uuid4())
+    caller = ProxyCaller(project_id=uuid.uuid4(), user_id=uuid.uuid4(), owner_id=uuid.uuid4())
     service = make_service("test-proj", "test-run")
     meter = GatewayProxyMeter(tmp_path)
     with time_machine.travel(datetime(2026, 11, 20, 10, 59, tzinfo=timezone.utc), tick=False):
@@ -24,6 +24,7 @@ async def test_collect_metering(tmp_path: Path):
                 caller,
                 service,
                 None,
+                "test-model",
                 input_tokens=input_tokens,
                 cached_input_tokens=0,
                 output_tokens=1,
@@ -47,9 +48,11 @@ async def test_collect_metering(tmp_path: Path):
                         "user_id": str(caller.user_id),
                         "run_id": str(uuid.UUID(service.id)),
                         "export_id": None,
+                        "model_name": "test-model",
                         "input_tokens": 3,
                         "cached_input_tokens": 0,
                         "output_tokens": 1,
+                        "requests": 0,
                     }
                 ],
             }

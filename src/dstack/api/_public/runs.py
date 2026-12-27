@@ -41,7 +41,7 @@ from dstack._internal.core.models.runs import (
 )
 from dstack._internal.core.models.runs import Run as RunModel
 from dstack._internal.core.services.configs import ConfigManager
-from dstack._internal.core.services.logs import URLReplacer
+from dstack._internal.core.services.logs import URLReplacer, URLTarget
 from dstack._internal.core.services.ssh.attach import BaseSSHAttach, SSHAttach, SSHProxyAttach
 from dstack._internal.core.services.ssh.key_manager import UserSSHKeyManager
 from dstack._internal.core.services.ssh.ports import PortsLock
@@ -161,28 +161,23 @@ class Run(ABC):
         )
         threading.Thread(target=ws_thread).start()
 
-        hostname = "127.0.0.1"
-        secure = False
-        ports = self.ports
-        path_prefix = ""
+        targets = {
+            remote_port: URLTarget(hostname="127.0.0.1", port=local_port)
+            for remote_port, local_port in get_or_error(self.ports).items()
+        }
         if self._run.service is not None:
+            # The service port is reached through the service URL even if it's also forwarded.
             url = urlparse(self.service_url)
-            hostname = url.hostname
             secure = url.scheme == "https"
-            service_port = url.port
-            if service_port is None:
-                service_port = 443 if secure else 80
-            ports = {
-                **ports,
-                get_or_error(get_or_error(self._ssh_attach).service_port): service_port,
-            }
-            path_prefix = url.path
+            targets[get_or_error(get_or_error(self._ssh_attach).service_port)] = URLTarget(
+                hostname=get_or_error(url.hostname),
+                port=url.port or (443 if secure else 80),
+                secure=secure,
+                path_prefix=url.path,
+            )
         replace_urls = URLReplacer(
-            ports=ports,
             app_specs=self._run.jobs[0].job_spec.app_specs,
-            hostname=hostname,
-            secure=secure,
-            path_prefix=path_prefix,
+            targets=targets,
             ip_address=self.hostname,
         )
 
@@ -274,6 +269,8 @@ class Run(ABC):
 
         Args:
             ssh_identity_file: SSH keypair to access instances.
+            ports_overrides: Ports to forward. Overrides the local port of a port from
+                the configuration, or forwards a port that is not in the configuration.
             replica_num: replica_num or None to attach to any running replica, falling back to
                 the lowest-numbered replica if no replica is running.
 
@@ -762,11 +759,9 @@ def _reserve_ports(
     if job_spec.app_specs:
         for app in job_spec.app_specs:
             ports[app.port] = app.map_to_port or 0
+    # The tunnel goes to the container's sshd, so any port the container listens on can be
+    # forwarded, not only the ports from the configuration.
     for port_override in ports_overrides:
-        if port_override.container_port not in ports:
-            raise ClientError(
-                f"Cannot override port {port_override.container_port} not exposed by the run"
-            )
         ports[port_override.container_port] = port_override.local_port or 0
     logger.debug("Reserving ports: %s", ports)
     return PortsLock(ports).acquire()

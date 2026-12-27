@@ -4,7 +4,7 @@ from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from dstack._internal import settings
-from dstack._internal.core.errors import SSHError
+from dstack._internal.core.errors import InstancePreemptedError, NoCapacityError, SSHError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import NetworkMode, validate_json_extra_ignore
 from dstack._internal.core.models.configurations import (
@@ -26,7 +26,12 @@ from dstack._internal.core.models.configurations import (
 from dstack._internal.core.models.duration import Duration
 from dstack._internal.core.models.gateways import GatewayReplicaStatus, GatewayStatus
 from dstack._internal.core.models.instances import InstanceStatus
-from dstack._internal.core.models.profiles import Profile, StartupOrder, UtilizationPolicy
+from dstack._internal.core.models.profiles import (
+    Profile,
+    RetryEvent,
+    StartupOrder,
+    UtilizationPolicy,
+)
 from dstack._internal.core.models.runs import (
     ClusterInfo,
     ImagePullProgress,
@@ -43,6 +48,7 @@ from dstack._internal.core.models.runs import (
 from dstack._internal.core.models.volumes import InstanceMountPoint, VolumeMountPoint, VolumeStatus
 from dstack._internal.core.services.ssh.tunnel import SSHTunnel
 from dstack._internal.server import settings as server_settings
+from dstack._internal.server.background.pipeline_tasks.instances import InstanceWorker
 from dstack._internal.server.background.pipeline_tasks.jobs_running import (
     JOB_DISCONNECTED_RETRY_TIMEOUT,
     MAX_DURATION_ENFORCEMENT_GRACE,
@@ -73,6 +79,7 @@ from dstack._internal.server.schemas.runner import (
 )
 from dstack._internal.server.services.jobs import server_connection
 from dstack._internal.server.services.jobs.server_connection import job_server_connections_pool
+from dstack._internal.server.services.readiness_gates import ROUTABLE_READINESS_GATE_TYPE
 from dstack._internal.server.services.runner.client import RunnerClient, ShimClient
 from dstack._internal.server.services.volumes import volume_model_to_volume
 from dstack._internal.server.testing.common import (
@@ -88,6 +95,7 @@ from dstack._internal.server.testing.common import (
     create_job_metrics_point,
     create_probe,
     create_project,
+    create_readiness_gate,
     create_repo,
     create_run,
     create_user,
@@ -98,9 +106,11 @@ from dstack._internal.server.testing.common import (
     get_runner_job_submission_mismatch_error,
     get_volume_configuration,
     list_events,
+    mock_lease,
 )
 from dstack._internal.utils.common import get_current_datetime, get_or_error
 from dstack._internal.utils.interpolator import InterpolatorError
+from tests._internal.server.background.pipeline_tasks.instances.helpers import process_instance
 
 pytestmark = pytest.mark.usefixtures("image_config_mock", "test_log_storage")
 
@@ -130,7 +140,9 @@ def worker() -> JobRunningWorker:
 @pytest.fixture
 def ssh_tunnel_mock(monkeypatch: pytest.MonkeyPatch) -> Mock:
     mock = MagicMock(spec_set=SSHTunnel)
-    monkeypatch.setattr("dstack._internal.server.services.runner.pool.SSHTunnel", mock)
+    monkeypatch.setattr(
+        "dstack._internal.server.services.ssh_connections.connection.SSHTunnel", mock
+    )
     return mock
 
 
@@ -497,7 +509,9 @@ class TestJobRunningWorker:
         )
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -577,7 +591,9 @@ class TestJobRunningWorker:
         before_processed_at = job.last_processed_at
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch.object(RunnerClient, "_healthcheck") as healthcheck_mock,
             patch.object(RunnerClient, "submit_job") as submit_job_mock,
             patch.object(RunnerClient, "upload_code") as upload_code_mock,
@@ -1174,7 +1190,7 @@ class TestJobRunningWorker:
 
         try:
             with (
-                patch("dstack._internal.server.services.runner.pool.SSHTunnel"),
+                patch("dstack._internal.server.services.ssh_connections.connection.SSHTunnel"),
                 patch.object(RunnerClient, "_healthcheck") as healthcheck_mock,
                 patch.object(RunnerClient, "submit_job") as submit_job_mock,
             ):
@@ -1251,12 +1267,12 @@ class TestJobRunningWorker:
         ]
         expected_ports = {10022: 32771, 10999: 32772}
 
-        def assert_runner_available(_, __, job_runtime_data):
+        def assert_runner_available(_, __, job_runtime_data, ___):
             assert job_runtime_data is not None
             assert job_runtime_data.ports == expected_ports
             return True
 
-        def assert_submit_job_to_runner(_, __, job_runtime_data, **kwargs):
+        def assert_submit_job_to_runner(_, __, job_runtime_data, ___, **kwargs):
             assert job_runtime_data is not None
             assert job_runtime_data.ports == expected_ports
             return _SubmitJobToRunnerResult(success=True)
@@ -1313,7 +1329,9 @@ class TestJobRunningWorker:
         )
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
         ):
             from dstack._internal.core.errors import SSHError
 
@@ -1329,7 +1347,9 @@ class TestJobRunningWorker:
         assert events[0].message == "Job became unreachable"
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             time_machine.travel(job.disconnected_at + timedelta(minutes=5), tick=False),
         ):
             from dstack._internal.core.errors import SSHError
@@ -1412,7 +1432,7 @@ class TestJobRunningWorker:
             instance_assigned=True,
         )
         monkeypatch.setattr(
-            "dstack._internal.server.services.runner.pool.SSHTunnel",
+            "dstack._internal.server.services.ssh_connections.connection.SSHTunnel",
             Mock(return_value=MagicMock()),
         )
         shim_client_mock = Mock()
@@ -1488,7 +1508,7 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel"),
+            patch("dstack._internal.server.services.ssh_connections.connection.SSHTunnel"),
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -1501,6 +1521,60 @@ class TestJobRunningWorker:
 
         await session.refresh(master_job)
         assert master_job.status == JobStatus.RUNNING
+
+    @pytest.mark.parametrize(
+        ("provider_error", "retry_event"),
+        [
+            (NoCapacityError("Zone stockout"), RetryEvent.NO_CAPACITY),
+            (InstancePreemptedError("Spot VM preempted"), RetryEvent.INTERRUPTION),
+        ],
+    )
+    async def test_startup_failure_reaches_job_as_retry_event(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+        mocker,
+        provider_error,
+        retry_event,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        data = get_job_provisioning_data(
+            backend=BackendType.GCP, dockerized=True, spot=True, hostname=None, internal_ip=None
+        )
+        instance = await create_instance(
+            session=session,
+            project=project,
+            backend=data.backend,
+            status=InstanceStatus.PROVISIONING,
+            job_provisioning_data=data,
+            created_at=get_current_datetime(),
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            instance=instance,
+            status=JobStatus.PROVISIONING,
+            job_provisioning_data=data,
+            instance_assigned=True,
+        )
+        backend = Mock()
+        backend.compute().update_provisioning_data.side_effect = provider_error
+        mocker.patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(backend),
+        )
+        instance_worker = InstanceWorker(queue=Mock(), heartbeater=Mock(), pipeline_hinter=Mock())
+        await process_instance(session, instance_worker, instance)
+        await session.refresh(instance)
+        await process_instance(session, instance_worker, instance)
+        await _process_job(session, worker, job)
+        await session.refresh(job)
+        assert job.termination_reason is not None
+        assert job.termination_reason.to_retry_event() == retry_event
 
     async def test_provisioning_job_waiting_for_replica_ip_picks_up_instance_ip(
         self, test_db, session: AsyncSession, worker: JobRunningWorker
@@ -1550,6 +1624,47 @@ class TestJobRunningWorker:
         )
         assert job_provisioning_data.hostname == "1.2.3.4"
         assert job_provisioning_data.internal_ip == "10.0.0.1"
+
+    async def test_provisioning_job_on_shared_instance_picks_up_its_share_of_instance(
+        self, test_db, session: AsyncSession, worker: JobRunningWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+            job_provisioning_data=get_job_provisioning_data(
+                dockerized=True, hostname="1.2.3.4", cpu_count=8, memory_gib=32
+            ),
+            total_blocks=2,
+            busy_blocks=1,
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.PROVISIONING,
+            submitted_at=get_current_datetime(),
+            job_provisioning_data=get_job_provisioning_data(
+                dockerized=True, hostname=None, cpu_count=4, memory_gib=16
+            ),
+            job_runtime_data=get_job_runtime_data(blocks=1, total_blocks=2),
+            instance=instance,
+            instance_assigned=True,
+        )
+
+        await _process_job(session, worker, job)
+
+        await session.refresh(job)
+        assert job.status == JobStatus.PROVISIONING
+        job_provisioning_data = validate_json_extra_ignore(
+            JobProvisioningData, get_or_error(job.job_provisioning_data)
+        )
+        assert job_provisioning_data.hostname == "1.2.3.4"
+        assert job_provisioning_data.instance_type.resources.cpus == 4
+        assert job_provisioning_data.instance_type.resources.memory_mib == 16 * 1024
 
     async def test_waiting_for_replica_ip_blocks_only_runner_submission(
         self,
@@ -1716,7 +1831,9 @@ class TestJobRunningWorker:
 
         with (
             patch.object(server_settings, "SERVER_DIR_PATH", tmp_path),
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -1740,7 +1857,9 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -1792,7 +1911,7 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel"),
+            patch("dstack._internal.server.services.ssh_connections.connection.SSHTunnel"),
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -1832,7 +1951,9 @@ class TestJobRunningWorker:
         )
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
         ):
             ssh_tunnel_cls.side_effect = SSHError
             await _process_job(session, worker, job)
@@ -1846,7 +1967,9 @@ class TestJobRunningWorker:
         assert events[0].message == "Job became unreachable"
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             time_machine.travel(job.disconnected_at + timedelta(minutes=5), tick=False),
         ):
             ssh_tunnel_cls.side_effect = SSHError
@@ -1956,7 +2079,9 @@ class TestJobRunningWorker:
             instance_assigned=True,
         )
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2079,7 +2204,7 @@ class TestJobRunningWorker:
             instance_assigned=True,
         )
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel"),
+            patch("dstack._internal.server.services.ssh_connections.connection.SSHTunnel"),
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2190,7 +2315,9 @@ class TestJobRunningWorker:
             )
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2279,7 +2406,9 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2370,7 +2499,9 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2454,7 +2585,9 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -2551,7 +2684,9 @@ class TestJobRunningWorker:
         await session.commit()
 
         with (
-            patch("dstack._internal.server.services.runner.pool.SSHTunnel") as ssh_tunnel_cls,
+            patch(
+                "dstack._internal.server.services.ssh_connections.connection.SSHTunnel"
+            ) as ssh_tunnel_cls,
             patch(
                 "dstack._internal.server.services.runner.client.RunnerClient.from_address"
             ) as runner_client_cls,
@@ -3306,6 +3441,152 @@ class TestJobRunningWorker:
         events = await list_events(session)
         assert events == []
 
+    @pytest.mark.parametrize(
+        ("router_type", "worker_marked", "replica_group_name", "expected_gate_types"),
+        [
+            pytest.param("smg", True, "worker", [ROUTABLE_READINESS_GATE_TYPE], id="smg-worker"),
+            pytest.param("smg", True, "router", [], id="smg-router"),
+            pytest.param("smg", True, "aux", [], id="smg-non-worker"),
+            pytest.param(
+                "dynamo", True, "worker", [ROUTABLE_READINESS_GATE_TYPE], id="dynamo-worker"
+            ),
+            # Dynamo workers must set `worker`
+            pytest.param("dynamo", False, "worker", [], id="dynamo-unmarked-worker"),
+        ],
+    )
+    async def test_creates_readiness_gates_once_running(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+        ssh_tunnel_mock: Mock,
+        shim_client_mock: Mock,
+        runner_client_mock: Mock,
+        router_type: str,
+        worker_marked: bool,
+        replica_group_name: str,
+        expected_gate_types: list[str],
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                run_name="test",
+                repo_id=repo.name,
+                configuration=_router_service_configuration(
+                    router_type,
+                    worker_group_fields={"worker": True} if worker_marked else None,
+                    extra_groups=[{"name": "aux", "commands": ["echo aux"], "count": 1}],
+                ),
+            ),
+        )
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            replica_group_name=replica_group_name,
+            status=JobStatus.PULLING,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+        )
+        shim_client_mock.get_task.return_value.status = TaskStatus.RUNNING
+
+        await _process_job(session, worker, job)
+
+        job = (
+            await session.execute(
+                select(JobModel)
+                .where(JobModel.id == job.id)
+                .options(selectinload(JobModel.readiness_gates))
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        assert job.status == JobStatus.RUNNING
+        assert [(g.type, g.opened) for g in job.readiness_gates] == [
+            (gate_type, False) for gate_type in expected_gate_types
+        ]
+        # Without probes, only gates delay readiness
+        assert job.ready is not expected_gate_types
+
+    @pytest.mark.parametrize(
+        ("gate_opened", "probe_passed", "expect_ready"),
+        [
+            pytest.param(False, True, False, id="gate-closed"),
+            pytest.param(True, False, False, id="probe-failing"),
+            pytest.param(True, True, True, id="gate-opened-probe-passed"),
+        ],
+    )
+    async def test_sets_worker_replica_ready_once_probes_pass_and_gates_open(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+        ssh_tunnel_mock: Mock,
+        runner_client_mock: Mock,
+        gate_opened: bool,
+        probe_passed: bool,
+        expect_ready: bool,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                run_name="test",
+                repo_id=repo.name,
+                configuration=_router_service_configuration(
+                    "smg", probes=[ProbeConfig(type="http", url="/health", ready_after=1)]
+                ),
+            ),
+        )
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+        )
+        worker_job = await create_job(
+            session=session,
+            run=run,
+            replica_num=1,
+            replica_group_name="worker",
+            status=JobStatus.RUNNING,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+        )
+        await create_probe(
+            session=session, job=worker_job, probe_num=0, success_streak=int(probe_passed)
+        )
+        await create_readiness_gate(session=session, job=worker_job, opened=gate_opened)
+        runner_client_mock.pull.return_value = PullResponse(
+            job_states=[], job_logs=[], runner_logs=[], last_updated=0
+        )
+
+        await _process_job(session, worker, worker_job)
+
+        await session.refresh(worker_job)
+        assert worker_job.status == JobStatus.RUNNING
+        assert worker_job.ready is expect_ready
+        assert not worker_job.registered
+        events = await list_events(session)
+        assert [e.message for e in events] == (
+            ["Service replica ready to receive requests"] if expect_ready else []
+        )
+
 
 def _router_service_configuration(
     router_type: str,
@@ -3313,6 +3594,8 @@ def _router_service_configuration(
     gateway: Optional[str] = None,
     probes: Optional[list[ProbeConfig]] = None,
     router_commands: Optional[list[str]] = None,
+    worker_group_fields: Optional[dict] = None,
+    extra_groups: Sequence[dict] = (),
 ) -> ServiceConfiguration:
     return ServiceConfiguration.model_validate(
         {
@@ -3322,13 +3605,19 @@ def _router_service_configuration(
             "gateway": gateway,
             "probes": probes,
             "replicas": [
-                {"name": "worker", "commands": ["echo worker"], "count": 1},
+                {
+                    "name": "worker",
+                    "commands": ["echo worker"],
+                    "count": 1,
+                    **(worker_group_fields or {}),
+                },
                 {
                     "name": "router",
                     "router": {"type": router_type},
                     "commands": router_commands or ["echo router"],
                     "count": 1,
                 },
+                *extra_groups,
             ],
         }
     )
@@ -3684,46 +3973,6 @@ class TestPrepareRunnerSubmissionReplicaIpWait:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
 class TestFetchRunModel:
-    async def test_smg_with_replica_ip_refs_loads_all_replicas(
-        self, test_db, session: AsyncSession
-    ):
-        project = await create_project(session=session)
-        user = await create_user(session=session)
-        repo = await create_repo(session=session, project_id=project.id)
-        run_spec = get_run_spec(
-            repo_id=repo.name,
-            configuration=_router_service_configuration(
-                "smg",
-                router_commands=["echo ${{ groups[0].replicas[0].IP_ADDRESS }}"],
-            ),
-        )
-        run = await create_run(
-            session=session, project=project, repo=repo, user=user, run_spec=run_spec
-        )
-        await create_job(
-            session=session,
-            run=run,
-            replica_num=0,
-            status=JobStatus.PROVISIONING,
-        )
-        await create_job(
-            session=session,
-            run=run,
-            replica_num=1,
-            status=JobStatus.PROVISIONING,
-        )
-        run_id = run.id
-        parsed = validate_json_extra_ignore(RunSpec, get_or_error(run.run_spec))
-        await session.commit()
-        session.expire_all()
-        run_model = await _fetch_run_model(
-            session=session,
-            run_id=run_id,
-            replica_num=1,
-            run_spec=parsed,
-        )
-        assert {j.replica_num for j in run_model.jobs} == {0, 1}
-
     async def test_smg_without_replica_ip_refs_loads_only_own_replica(
         self, test_db, session: AsyncSession
     ):

@@ -69,7 +69,7 @@ export const backendConfigs = (
     },
     {
       id: 'runpod',
-      label: 'RunPod',
+      label: 'Runpod',
       yaml: `projects:
   - name: main
     backends:

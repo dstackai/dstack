@@ -9,7 +9,6 @@ from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import (
     InstrumentedAttribute,
-    aliased,
     joinedload,
     load_only,
     raiseload,
@@ -49,11 +48,8 @@ from dstack._internal.server.background.pipeline_tasks.base import (
 from dstack._internal.server.db import get_db, get_session_ctx
 from dstack._internal.server.models import (
     BackendModel,
-    ExportedModelModel,
-    ExportModel,
     GatewayModel,
     GatewayReplicaModel,
-    ImportModel,
     InstanceModel,
     JobModel,
     ProjectModel,
@@ -65,9 +61,9 @@ from dstack._internal.server.services import events
 from dstack._internal.server.services import gateways as gateways_services
 from dstack._internal.server.services.backends import cache as backends_cache
 from dstack._internal.server.services.exported_models import (
-    can_serve_importer_projects,
+    GatewayImportedModel,
+    get_gateway_imported_models,
     get_running_service_filters,
-    get_service_model,
 )
 from dstack._internal.server.services.exports import are_exports_enabled
 from dstack._internal.server.services.gateways import (
@@ -581,6 +577,8 @@ async def _process_provisioning_item(item: GatewayReplicaPipelineItem):
     replica_state = await _get_gateway_replica_state(connection, replica_model)
     state_sync = None
     if replica_state is not None:
+        # Before the first sync, see `register_process_running_gateway_replica_hook`.
+        await _run_process_running_gateway_replica_hooks(replica_model, connection)
         state_sync = await _sync_gateway_replica_state(
             connection, gateway_model, replica_model, replica_state
         )
@@ -739,8 +737,13 @@ def register_process_running_gateway_replica_hook(
     func: Callable[[uuid.UUID, GatewayConnection], Awaitable[None]],
 ):
     """
-    Registers `func` to be called with the ID of a running gateway replica and the connection
-    to it each time `GatewayReplicaPipeline` processes the replica and the replica responds.
+    Registers `func` to be called each time `GatewayReplicaPipeline` processes a gateway replica
+    that is running or being provisioned, if the replica responds. `func` gets the ID
+    of the replica and the connection to it.
+    For a replica that is being provisioned, `func` is called before the replica's services
+    and imports are registered for the first time, so that a new replica has
+    what `func` gives it before it serves them.
+    The registered functions are called in the order they were registered.
 
     The pipeline keeps the replica locked during the call, so server replicas do not call `func`
     for the same gateway replica at once, unless the lock expires. `func` should not take long,
@@ -757,7 +760,7 @@ async def _run_process_running_gateway_replica_hooks(
         try:
             await hook(replica_model.id, connection)
         except Exception:
-            logger.exception("%s: process running gateway replica hook failed", fmt(replica_model))
+            logger.exception("%s: gateway replica hook failed", fmt(replica_model))
 
 
 @dataclass
@@ -857,15 +860,11 @@ async def _sync_gateway_replica_state(
             return None
     run_filters = (RunModel.gateway_id == gateway_model.id, *get_running_service_filters())
     job_filters = (JobModel.status == JobStatus.RUNNING, JobModel.registered == True)
-    run_fields: list[InstrumentedAttribute[Any]] = [RunModel.id]
-    if replica_state.imports is not None:
-        # The imports that the replica should have follow from the models of its services.
-        run_fields += [RunModel.project_id, RunModel.service_spec]
     stmt = (
         select(RunModel)
         .where(*run_filters)
         .options(
-            load_only(*run_fields),
+            load_only(RunModel.id),
             joinedload(RunModel.jobs).load_only(JobModel.id, JobModel.instance_id),
             with_loader_criteria(JobModel, and_(*job_filters)),
         )
@@ -888,7 +887,10 @@ async def _sync_gateway_replica_state(
         instance_connection_info = res.all()
         expected_imports: set[_ImportRef] = set()
         if replica_state.imports is not None:
-            expected_imports = await _get_expected_imports(session, gateway_model, expected_runs)
+            expected_imports = {
+                _get_import_ref(imported_model)
+                for imported_model in await get_gateway_imported_models(session, gateway_model)
+            }
 
     # Parse keys and compare gateway state without holding a DB connection.
     instance_proxy_jump_public_keys = {}
@@ -941,64 +943,6 @@ async def _save_state_sync(
         state_sync.result,
         reconcile_records_result,
     )
-
-
-async def _get_expected_imports(
-    session: AsyncSession, gateway_model: GatewayModel, expected_runs: Sequence[RunModel]
-) -> set["_ImportRef"]:
-    """
-    Returns the imports that the replicas of the gateway should have: for each of the runs
-    that can serve its model to importer projects, one per export of the run's project
-    that holds the model and per importer project of that export.
-
-    If a project imports models with the same name from several exports, only the import
-    from the oldest export is returned, since a gateway keeps one import per project and name.
-    """
-    # (project ID, model name) of the services that can serve their models to importer projects
-    served_models: set[tuple[uuid.UUID, str]] = set()
-    for run_model in expected_runs:
-        model = get_service_model(run_model)
-        if model is not None and can_serve_importer_projects(model, gateway_model):
-            served_models.add((run_model.project_id, model.name))
-    if not served_models:
-        return set()
-    exporter_project_alias = aliased(ProjectModel)
-    importer_project_alias = aliased(ProjectModel)
-    res = await session.execute(
-        select(
-            ExportModel.id,
-            ExportModel.project_id,
-            exporter_project_alias.name,
-            ExportedModelModel.name,
-            importer_project_alias.name,
-        )
-        .join(ExportModel.project.of_type(exporter_project_alias))
-        .join(ExportModel.exported_models)
-        .join(ExportModel.imports)
-        .join(ImportModel.project.of_type(importer_project_alias))
-        .where(
-            ExportModel.project_id.in_({project_id for project_id, _ in served_models}),
-            ExportedModelModel.name.in_({name for _, name in served_models}),
-            importer_project_alias.deleted == False,
-        )
-        .order_by(ExportModel.created_at, ExportModel.id)
-    )
-    rows = res.all()
-    # (importer project, model name) -> import
-    imports: dict[tuple[str, str], _ImportRef] = {}
-    for export_id, project_id, exporter_project_name, model_name, importer_project_name in rows:
-        if (project_id, model_name) not in served_models:
-            continue
-        # The gateway keeps project names in lower case.
-        import_ref = _ImportRef(
-            importer_project=importer_project_name.lower(),
-            export_id=export_id,
-            exporter_project=exporter_project_name.lower(),
-            name=model_name,
-        )
-        # The rows start with the oldest export, whose import is the one to stay.
-        imports.setdefault((import_ref.importer_project, import_ref.name), import_ref)
-    return set(imports.values())
 
 
 async def _sync_gateway_config(
@@ -1195,30 +1139,31 @@ async def _perform_state_sync(
     # Imports are registered before the others are unregistered. When the import of a model
     # moves to another export, registering replaces it on the gateway, and unregistering
     # the previous one then changes nothing, so the model stays imported all along.
+    # The same goes for an export that becomes global: its global import is registered
+    # before the imports of its importer projects are unregistered.
     # Failures are only logged: the next sync lists the imports and tries again.
+    # A gateway that is not updated yet responds with 404 to a global import. The imports
+    # of the export's importer projects then stay until the global import is registered.
+    # (export ID, model name) of the global imports that are not registered
+    failed_global_imports: set[tuple[uuid.UUID, str]] = set()
     for import_ref in plan.register_imports:
         logger.debug("%s: registering import %s", fmt(replica_model), import_ref)
         try:
             async with connection.client() as client:
-                await client.register_import(
-                    importer_project=import_ref.importer_project,
-                    export_id=import_ref.export_id,
-                    exporter_project=import_ref.exporter_project,
-                    name=import_ref.name,
-                )
+                await _register_import(client, import_ref)
         except Exception as e:
             logger.warning(
                 "%s: failed to register import %s: %r", fmt(replica_model), import_ref, e
             )
+            if import_ref.importer_project is None:
+                failed_global_imports.add((import_ref.export_id, import_ref.name))
     for import_ref in plan.unregister_imports:
+        if (import_ref.export_id, import_ref.name) in failed_global_imports:
+            continue
         logger.debug("%s: unregistering import %s", fmt(replica_model), import_ref)
         try:
             async with connection.client() as client:
-                await client.unregister_import(
-                    importer_project=import_ref.importer_project,
-                    export_id=import_ref.export_id,
-                    name=import_ref.name,
-                )
+                await _unregister_import(client, import_ref)
         except Exception as e:
             logger.warning(
                 "%s: failed to unregister import %s: %r", fmt(replica_model), import_ref, e
@@ -1714,6 +1659,33 @@ async def _register_replica(
     )
 
 
+async def _register_import(client: GatewayClient, import_ref: "_ImportRef") -> None:
+    if import_ref.importer_project is None:
+        await client.register_global_import(
+            export_id=import_ref.export_id,
+            exporter_project=import_ref.exporter_project,
+            name=import_ref.name,
+        )
+    else:
+        await client.register_import(
+            importer_project=import_ref.importer_project,
+            export_id=import_ref.export_id,
+            exporter_project=import_ref.exporter_project,
+            name=import_ref.name,
+        )
+
+
+async def _unregister_import(client: GatewayClient, import_ref: "_ImportRef") -> None:
+    if import_ref.importer_project is None:
+        await client.unregister_global_import(export_id=import_ref.export_id, name=import_ref.name)
+    else:
+        await client.unregister_import(
+            importer_project=import_ref.importer_project,
+            export_id=import_ref.export_id,
+            name=import_ref.name,
+        )
+
+
 @dataclass(frozen=True)
 class _ServiceRef:
     id: uuid.UUID | None
@@ -1723,11 +1695,24 @@ class _ServiceRef:
 
 @dataclass(frozen=True)
 class _ImportRef:
-    importer_project: str
+    """An import as a gateway replica keeps it, with project names in lower case."""
+
+    importer_project: Optional[str]
+    """`None` for a global import, which every project on the gateway has."""
     export_id: uuid.UUID
     exporter_project: str
     name: str
     """The model's name in the exporter project."""
+
+
+def _get_import_ref(imported_model: GatewayImportedModel) -> _ImportRef:
+    importer_project = imported_model.importer_project_name
+    return _ImportRef(
+        importer_project=importer_project.lower() if importer_project is not None else None,
+        export_id=imported_model.export_id,
+        exporter_project=imported_model.exporter_project_name.lower(),
+        name=imported_model.name,
+    )
 
 
 @dataclass

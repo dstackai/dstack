@@ -36,6 +36,8 @@ PROD_REGIONS = [
     "eu-west-3",
     "eu-north-1",
     "ap-southeast-1",
+    "ap-south-2",
+    "ap-southeast-3",
 ]
 
 # Default name prefix of dstack AMIs (e.g. dstack-0.18, dstack-cuda-0.18).

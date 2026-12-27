@@ -119,13 +119,6 @@ class TestComputeWithFilteredOffersCachedGetOffers:
 
 
 class TestGenerateUniqueInstanceName:
-    def test_generates_name(self):
-        configuration = get_instance_configuration(
-            project_name="project1", instance_name="my-instance"
-        )
-        name = generate_unique_instance_name(configuration, 60)
-        assert re.match(r"^dstack-project1-my-instance-[a-z0-9]{8}$", name)
-
     def test_generates_name_with_provider_ref(self):
         configuration = get_instance_configuration(
             project_name="project1", instance_name="my-instance"

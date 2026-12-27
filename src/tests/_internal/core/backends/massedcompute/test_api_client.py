@@ -21,11 +21,22 @@ class TestLaunch:
         client = MassedComputeAPIClient("test-key")
 
         if visible:
-            assert client.launch(name, "gpu_1x_pro_6000_blackwell", "true") == vm_id
+            assert client.launch(name, "gpu_1x_pro_6000_blackwell", "true", "key") == vm_id
         else:
             with pytest.raises(ComputeError, match="ReadTimeout"):
-                client.launch(name, "gpu_1x_pro_6000_blackwell", "true")
+                client.launch(name, "gpu_1x_pro_6000_blackwell", "true", "key")
         assert [r.method for r in http_mock.request_history].count("POST") == 1
+
+    def test_error_has_the_api_message(self, http_mock):
+        http_mock.post(
+            f"{API_URL}/instance/launch",
+            status_code=422,
+            json={"message": "'sshKeys' is required", "code": "validation_error"},
+        )
+        http_mock.get(f"{API_URL}/instance", json={"runningInstances": []})
+
+        with pytest.raises(ComputeError, match="HTTP 422: 'sshKeys' is required"):
+            MassedComputeAPIClient("test-key").launch("name", "cpu_mini_amd_epyc", "true", "key")
 
 
 class TestGetInstance:

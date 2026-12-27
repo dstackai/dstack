@@ -1,156 +1,163 @@
-import React, { FC } from 'react';
-import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router-dom';
+import React, { FC, useEffect, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
+import { product } from 'product';
+import { usePresetViewer } from 'PublicApp/PresetApp';
 
-import {
-    Box,
-    Button,
-    Container,
-    ExpandableSection,
-    Header,
-    Link,
-    Loader,
-    Popover,
-    SpaceBetween,
-    StatusIndicator,
-    Tabs,
-    Wizard,
-} from 'components';
+import { Alert, Box, Button, ContentLayout, FormField, Header, Loader, SpaceBetween } from 'components';
 
-import { FLEETS_DOCS_URL } from 'consts';
-import { copyToClipboard } from 'libs';
-import { ROUTES } from 'routes';
-import { useGetPresetQuery } from 'services/preset';
+import { PRESETS_DOCS_URL } from 'consts';
+import { useAppSelector } from 'hooks';
+import { tokensToSearchParams } from 'libs/filters';
+import { useGetProjectsQuery } from 'services/project';
 
-const UV_INSTALL_COMMAND = 'uv tool install dstack -U';
-const PIP_INSTALL_COMMAND = 'pip install dstack -U';
+import { selectUserName } from 'App/slice';
+import { getOfferFilters, useFilters } from 'pages/Offers/List/hooks/useFilters';
+import { getApplyCommand } from 'pages/Runs/LaunchOptions/helpers';
+import { CopyableCode, LaunchAgentsPanel, LaunchCliPanel, LaunchFilter } from 'pages/Runs/LaunchOptions/shared';
 
-const CopyableCommand: FC<{ command: string }> = ({ command }) => {
+import { getPresetCommands, getRequiredEnv } from '../../helpers';
+import { usePresetPage } from '../usePresetPage';
+
+const placementKeys = ['project_name', 'backend', 'region', 'fleet'];
+
+export const PresetDeploy: FC = () => {
     const { t } = useTranslation();
+    const { preset, presetId, loading } = usePresetPage('deploy');
+    const { isAuthenticated } = usePresetViewer();
+    const username = useAppSelector(selectUserName);
+    const projects = useGetProjectsQuery({ username }, { skip: !isAuthenticated || !username });
+
+    const renderCommands = () => {
+        if (loading || projects.isLoading) return <Loader />;
+        if (!preset)
+            return (
+                <Alert type="error" header={t('presets.unavailable_title')}>
+                    {t('presets.unavailable_message')}
+                </Alert>
+            );
+
+        if (isAuthenticated && projects.currentData?.data.length) {
+            return <ProjectCommands key={preset.id} preset={preset} presetId={presetId} projects={projects.currentData.data} />;
+        }
+
+        return <Commands preset={preset} presetId={presetId} />;
+    };
+
+    return <ContentLayout header={<Header variant="h1">{t('presets.deploy')}</Header>}>{renderCommands()}</ContentLayout>;
+};
+
+type PresetProps = { preset: IPresetDetails; presetId: string };
+
+const ProjectCommands: FC<PresetProps & { projects: IProject[] }> = ({ preset, presetId, projects }) => {
+    const { t } = useTranslation();
+    const [params, setParams] = useSearchParams();
+    const [defaults] = useState(() => {
+        // Only placement is configurable. The preset defines the resources for each group.
+        const initial = new URLSearchParams();
+        for (const key of placementKeys) {
+            for (const value of params.getAll(key)) initial.append(key, value);
+        }
+        if (!initial.has('project_name') && projects.some((p) => p.project_name === preset.project_name)) {
+            initial.set('project_name', preset.project_name);
+        }
+        return getOfferFilters(initial);
+    });
+    const filters = useFilters({ gpus: [], withSearchParams: false, showFleetFilter: true, defaultFilters: defaults });
+    const placement = tokensToSearchParams(filters.propertyFilterQuery.tokens);
+    const query = placement.toString();
+    const project = projects.find((p) => p.project_name === placement.get('project_name'));
+
+    useEffect(() => {
+        setParams(query, { replace: true });
+    }, [query]);
 
     return (
-        <SpaceBetween size="xs" direction="horizontal" alignItems="center">
-            <Box variant="code">{command}</Box>
-            <Popover
-                dismissButton={false}
-                position="top"
-                size="small"
-                triggerType="custom"
-                content={<StatusIndicator type="success">{t('common.copied')}</StatusIndicator>}
-            >
-                <Button formAction="none" iconName="copy" variant="normal" onClick={() => copyToClipboard(command)} />
-            </Popover>
+        <SpaceBetween size="l">
+            <LaunchFilter
+                keys={placementKeys}
+                filters={{
+                    ...filters,
+                    filteringOptions: [
+                        ...filters.filteringOptions,
+                        ...(project?.backends ?? []).map(({ name }) => ({ propertyKey: 'backend', value: name })),
+                    ],
+                }}
+            />
+            {project ? (
+                <Commands
+                    preset={preset}
+                    presetId={presetId}
+                    projectName={project.project_name}
+                    placement={placement}
+                    onSelectFleet={() => filters.openFilterValues('fleet')}
+                />
+            ) : (
+                <Box color="text-body-secondary">{t('presets.select_project')}</Box>
+            )}
         </SpaceBetween>
     );
 };
 
-export const PresetDeploy: FC = () => {
+type CommandsProps = PresetProps & {
+    projectName?: string;
+    placement?: URLSearchParams;
+    onSelectFleet?: () => void;
+};
+
+const Commands: FC<CommandsProps> = ({ preset, presetId, projectName, placement = new URLSearchParams(), onSelectFleet }) => {
     const { t } = useTranslation();
-    const params = useParams();
-    const navigate = useNavigate();
-    const paramProjectName = params.projectName ?? '';
-    const paramPresetId = params.presetId ?? '';
-    const [activeStepIndex, setActiveStepIndex] = React.useState(0);
-
-    const { data: preset, isLoading } = useGetPresetQuery({
-        project_name: paramProjectName,
-        id: paramPresetId,
-    });
-
-    if (isLoading || !preset)
-        return (
-            <Container>
-                <Loader />
-            </Container>
-        );
-
-    // A preset is pulled by whatever reference reaches it: its name while one
-    // points at it, its id otherwise.
-    const reference = `${preset.project_name}/${preset.name ?? preset.id}`;
-    // Once pulled, it is referred to locally: a named preset keeps the
-    // qualified name, while one pulled by id lands untagged and is its id.
-    const localReference = preset.name ? reference : preset.id;
-    // A scratch file the next step applies, so the name stays the same for
-    // every preset rather than tracking the preset's own.
-    const configurationFile = 'preset.dstack.yml';
+    const { pull, exportCommand, file } = getPresetCommands(preset, presetId);
+    const required = getRequiredEnv(preset.spec.preset.service.env);
+    const sourceHint =
+        !product.isSky && projectName !== preset.project_name
+            ? t('presets.registry_hint', { project: preset.project_name, url: location.origin })
+            : undefined;
 
     return (
-        <Container header={<Header variant="h2">{t('presets.deploy')}</Header>}>
-            <Wizard
-                i18nStrings={{
-                    stepNumberLabel: (stepNumber) => `Step ${stepNumber}`,
-                    collapsedStepsLabel: (stepNumber, stepsCount) => `Step ${stepNumber} of ${stepsCount}`,
-                    navigationAriaLabel: 'Steps',
-                    cancelButton: t('common.cancel'),
-                    previousButton: 'Previous',
-                    nextButton: 'Next',
-                }}
-                onNavigate={({ detail }) => setActiveStepIndex(detail.requestedStepIndex)}
-                activeStepIndex={activeStepIndex}
-                onCancel={() => navigate(ROUTES.PRESETS.DETAILS.FORMAT(paramProjectName, paramPresetId))}
-                onSubmit={() => navigate(ROUTES.PRESETS.DETAILS.FORMAT(paramProjectName, paramPresetId))}
-                submitButtonText="Done"
-                steps={[
-                    {
-                        title: t('presets.step_pull'),
-                        description: t('presets.step_pull_description'),
-                        content: (
-                            <SpaceBetween size="s">
-                                <CopyableCommand command={`dstack preset pull ${reference}`} />
-
-                                <ExpandableSection headerText={t('presets.no_cli')}>
-                                    <SpaceBetween size="s">
-                                        <Box />
-                                        <Box>{t('presets.no_cli_description')}</Box>
-
-                                        <Tabs
-                                            variant="container"
-                                            tabs={[
-                                                {
-                                                    label: 'uv',
-                                                    id: 'uv',
-                                                    content: <CopyableCommand command={UV_INSTALL_COMMAND} />,
-                                                },
-                                                {
-                                                    label: 'pip',
-                                                    id: 'pip',
-                                                    content: <CopyableCommand command={PIP_INSTALL_COMMAND} />,
-                                                },
-                                            ]}
-                                        />
-                                    </SpaceBetween>
-                                </ExpandableSection>
-                            </SpaceBetween>
-                        ),
-                    },
-                    {
-                        title: t('presets.step_export'),
-                        description: t('presets.step_export_description'),
-                        content: <CopyableCommand command={`dstack preset export ${localReference} -f ${configurationFile}`} />,
-                    },
-                    {
-                        title: t('presets.step_apply'),
-                        description: t('presets.step_apply_description'),
-                        content: (
-                            <SpaceBetween size="s">
-                                <CopyableCommand command={`dstack apply -f ${configurationFile}`} />
-
-                                <ExpandableSection headerText={t('presets.no_fleet')}>
-                                    <SpaceBetween size="s">
-                                        <Box />
-                                        <Box>
-                                            {t('presets.no_fleet_description')}{' '}
-                                            <Link href={FLEETS_DOCS_URL} external>
-                                                {t('presets.fleets_link')}
-                                            </Link>
-                                        </Box>
-                                    </SpaceBetween>
-                                </ExpandableSection>
-                            </SpaceBetween>
-                        ),
-                    },
-                ]}
-            />
-        </Container>
+        <SpaceBetween size="l">
+            {!placement.get('fleet') && (
+                <Alert
+                    type="info"
+                    action={
+                        onSelectFleet && (
+                            <Button formAction="none" ariaLabel={t('presets.select_fleet')} onClick={onSelectFleet}>
+                                {t('common.select')}
+                            </Button>
+                        )
+                    }
+                >
+                    {onSelectFleet ? (
+                        t('presets.fleet_prompt')
+                    ) : (
+                        <Trans i18nKey="presets.fleet_cli_hint" values={{ file }} components={{ code: <code /> }} />
+                    )}
+                </Alert>
+            )}
+            <LaunchCliPanel standalone projectName={projectName} title={t('presets.deploy_cli')} docsUrl={PRESETS_DOCS_URL}>
+                {projectName ? (
+                    <FormField stretch label={t('presets.pull_export')} description={sourceHint}>
+                        <CopyableCode command={`${pull}\n${exportCommand}`} />
+                    </FormField>
+                ) : (
+                    <>
+                        <FormField stretch label={t('presets.pull')} description={sourceHint}>
+                            <CopyableCode command={pull} />
+                        </FormField>
+                        <FormField stretch label={t('presets.export')}>
+                            <CopyableCode command={exportCommand} />
+                        </FormField>
+                    </>
+                )}
+                <FormField
+                    stretch
+                    label={t('runs.launch_page.cli_apply')}
+                    description={required.length ? t('presets.required_env', { keys: required.join(', ') }) : undefined}
+                >
+                    <CopyableCode command={getApplyCommand(placement, file, projectName)} />
+                </FormField>
+            </LaunchCliPanel>
+            <LaunchAgentsPanel title={t('presets.deploy_agents')} />
+        </SpaceBetween>
     );
 };

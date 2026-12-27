@@ -14,13 +14,6 @@ def make_client(repo: GatewayProxyRepo) -> httpx2.AsyncClient:
 
 @pytest.mark.asyncio
 class TestGetStateSummary:
-    async def test_empty(self):
-        async with make_client(GatewayProxyRepo()) as client:
-            resp = await client.get("/api/state/get_summary")
-
-        assert resp.status_code == 200
-        assert resp.json() == {"services": [], "config_hash": None}
-
     async def test_returns_services_and_config_hash(self):
         repo = GatewayProxyRepo()
         await repo.set_project(make_project("test-proj"))

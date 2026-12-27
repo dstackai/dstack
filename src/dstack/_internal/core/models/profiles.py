@@ -303,7 +303,13 @@ class ProfileParams(CoreModel):
     ] = None
     max_price: Annotated[
         Optional[float],
-        Field(description="The maximum instance price per hour, in dollars", gt=0.0),
+        Field(
+            description=(
+                "The maximum instance price per hour, in dollars."
+                " AWS and Nebius interrupt a spot instance if its price grows above it"
+            ),
+            gt=0.0,
+        ),
     ] = None
     creation_policy: Annotated[
         Optional[CreationPolicy],
@@ -360,7 +366,10 @@ class ProfileParams(CoreModel):
         Optional[list[FleetReferenceOrShorthand]],
         Field(
             description=(
-                "The fleets considered for reuse."
+                "Limits provisioning and instance reuse to these fleets."
+                " Setting this field is recommended for every run."
+                " Avoid listing all fleets, unlikely candidates, or fleets with overlapping"
+                " configurations."
                 " For fleets owned by the current project, specify fleet names."
                 " For imported fleets, specify `<project name>/<fleet name>`"
             ),

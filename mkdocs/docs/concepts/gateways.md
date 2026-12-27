@@ -294,7 +294,7 @@ for running services. See [Exports](exports.md) for more details.
 Gateways meter the input, cached input, and output tokens of requests to the project's
 [model endpoint](services.md#model), per user and model. Requests to
 [imported models](exports.md#imported-models) are metered under the importer project.
-Project admins can view the tokens on the `Metering` tab of the model's page.
+Project admins can view the tokens on the `Usage` tab of the model's page.
 
 To meter cached input tokens, make sure the model reports them, e.g. by passing `--enable-cache-report` to SGLang or `--enable-prompt-tokens-details` to vLLM.
 

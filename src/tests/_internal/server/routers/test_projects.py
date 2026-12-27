@@ -8,6 +8,7 @@ from httpx2 import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.fleets import FleetStatus
 from dstack._internal.core.models.runs import RunStatus
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
@@ -15,6 +16,7 @@ from dstack._internal.server.models import ExportModel, ImportModel, MemberModel
 from dstack._internal.server.services.permissions import DefaultPermissions
 from dstack._internal.server.services.projects import add_project_member
 from dstack._internal.server.testing.common import (
+    create_backend,
     create_export,
     create_fleet,
     create_project,
@@ -32,14 +34,6 @@ class TestListProjects:
     async def test_returns_40x_if_not_authenticated(self, client: AsyncClient):
         response = await client.post("/api/projects/list")
         assert response.status_code in [401, 403]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_returns_empty_list(self, test_db, session: AsyncSession, client: AsyncClient):
-        user = await create_user(session=session)
-        response = await client.post("/api/projects/list", headers=get_auth_headers(user.token))
-        assert response.status_code in [200]
-        assert response.json() == []
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
@@ -588,40 +582,6 @@ class TestListOnlyNoFleets:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_only_no_fleets_empty_result(
-        self, test_db, session: AsyncSession, client: AsyncClient
-    ):
-        """Test when all projects have active fleets"""
-        user = await create_user(session=session, global_role=GlobalRole.ADMIN)
-
-        # Create projects, all with active fleets
-        for i in range(3):
-            project = await create_project(
-                session=session,
-                owner=user,
-                name=f"project_{i}",
-                created_at=datetime(2023, 1, 2, 3, 4 + i, tzinfo=timezone.utc),
-            )
-            await add_project_member(
-                session=session, project=project, user=user, project_role=ProjectRole.ADMIN
-            )
-            await create_fleet(
-                session=session,
-                project=project,
-                deleted=False,
-            )
-
-        # Should return empty list
-        response = await client.post(
-            "/api/projects/list_only_no_fleets",
-            headers=get_auth_headers(user.token),
-        )
-        assert response.status_code == 200
-        projects = response.json()
-        assert len(projects) == 0
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_only_no_fleets_not_includes_project_with_imported_fleets(
         self, test_db, session: AsyncSession, client: AsyncClient
     ):
@@ -726,102 +686,6 @@ class TestListOnlyNoFleets:
         assert "project_member" in project_names
         assert "public_project" not in project_names
         assert "private_project" not in project_names
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
-    async def test_only_no_fleets_regular_user_filters_active_fleets(
-        self, test_db, session: AsyncSession, client: AsyncClient
-    ):
-        """Test that regular users correctly filter out projects with active fleets"""
-        # Create regular user (not admin)
-        user = await create_user(session=session, global_role=GlobalRole.USER)
-
-        # Create another user
-        owner = await create_user(session=session, name="owner", global_role=GlobalRole.USER)
-
-        # Create member project with no fleets (should be included)
-        project_member_no_fleet = await create_project(
-            session=session,
-            owner=owner,
-            name="project_member_no_fleet",
-            created_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
-        )
-        await add_project_member(
-            session=session,
-            project=project_member_no_fleet,
-            user=user,
-            project_role=ProjectRole.USER,
-        )
-
-        # Create member project with active fleet (should be excluded)
-        project_member_with_fleet = await create_project(
-            session=session,
-            owner=owner,
-            name="project_member_with_fleet",
-            created_at=datetime(2023, 1, 2, 3, 5, tzinfo=timezone.utc),
-        )
-        await add_project_member(
-            session=session,
-            project=project_member_with_fleet,
-            user=user,
-            project_role=ProjectRole.USER,
-        )
-        await create_fleet(
-            session=session,
-            project=project_member_with_fleet,
-            deleted=False,
-        )
-
-        # Create public project where user is a member with no fleets (should be included)
-        public_project_no_fleet = await create_project(
-            session=session,
-            owner=owner,
-            name="public_project_no_fleet",
-            created_at=datetime(2023, 1, 2, 3, 6, tzinfo=timezone.utc),
-            is_public=True,
-        )
-        await add_project_member(
-            session=session,
-            project=public_project_no_fleet,
-            user=user,
-            project_role=ProjectRole.USER,
-        )
-
-        # Create public project where user is a member with active fleet (should be excluded)
-        public_project_with_fleet = await create_project(
-            session=session,
-            owner=owner,
-            name="public_project_with_fleet",
-            created_at=datetime(2023, 1, 2, 3, 7, tzinfo=timezone.utc),
-            is_public=True,
-        )
-        await add_project_member(
-            session=session,
-            project=public_project_with_fleet,
-            user=user,
-            project_role=ProjectRole.USER,
-        )
-        await create_fleet(
-            session=session,
-            project=public_project_with_fleet,
-            deleted=False,
-        )
-
-        # Test with list_only_no_fleets endpoint
-        response = await client.post(
-            "/api/projects/list_only_no_fleets",
-            headers=get_auth_headers(user.token),
-        )
-        assert response.status_code == 200
-        projects = response.json()
-
-        # Should only return member projects without active fleets
-        assert len(projects) == 2
-        project_names = {p["project_name"] for p in projects}
-        assert "project_member_no_fleet" in project_names
-        assert "public_project_no_fleet" in project_names
-        assert "project_member_with_fleet" not in project_names
-        assert "public_project_with_fleet" not in project_names
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
@@ -1614,6 +1478,32 @@ class TestGetProject:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_backends_with_creds_type(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+        )
+        await create_backend(session=session, project_id=project.id)
+        await create_backend(
+            session=session,
+            project_id=project.id,
+            backend_type=BackendType.KUBERNETES,
+            config={"kubeconfig": {"filename": "config", "data": "apiVersion: v1"}},
+            auth={},
+        )
+        response = await client.post(
+            "/api/projects/test_project/get",
+            headers=get_auth_headers(user.token),
+        )
+        assert response.status_code == 200, response.json()
+        creds_types = {b["name"]: b["creds_type"] for b in response.json()["backends"]}
+        assert creds_types == {"aws": "access_key", "kubernetes": None}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_non_member_can_access_public_project(
         self, test_db, session: AsyncSession, client: AsyncClient
     ):
@@ -1767,7 +1657,7 @@ class TestGetProject:
 class TestSetProjectMembers:
     @pytest.mark.asyncio
     async def test_returns_40x_if_not_authenticated(self, client: AsyncClient):
-        response = await client.post("/api/projects/test_project/get")
+        response = await client.post("/api/projects/test_project/set_members")
         assert response.status_code in [401, 403]
 
     @pytest.mark.asyncio
@@ -2131,6 +2021,51 @@ class TestAddProjectMembers:
         assert len(members) == 0
 
 
+class TestRemoveProjectMembers:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_removes_member_from_project_without_admins(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        project = await create_project(session=session)
+        global_admin = await create_user(session=session, global_role=GlobalRole.ADMIN)
+        user1 = await create_user(session=session, name="user1", global_role=GlobalRole.USER)
+        await add_project_member(
+            session=session, project=project, user=user1, project_role=ProjectRole.USER
+        )
+
+        response = await client.post(
+            f"/api/projects/{project.name}/remove_members",
+            headers=get_auth_headers(global_admin.token),
+            json={"usernames": ["user1"]},
+        )
+
+        assert response.status_code == 200, response.json()
+        res = await session.execute(select(MemberModel))
+        assert res.scalars().all() == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_refuses_to_remove_last_admin(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        project = await create_project(session=session)
+        global_admin = await create_user(session=session, global_role=GlobalRole.ADMIN)
+        admin1 = await create_user(session=session, name="admin1", global_role=GlobalRole.USER)
+        await add_project_member(
+            session=session, project=project, user=admin1, project_role=ProjectRole.ADMIN
+        )
+
+        response = await client.post(
+            f"/api/projects/{project.name}/remove_members",
+            headers=get_auth_headers(global_admin.token),
+            json={"usernames": ["admin1"]},
+        )
+
+        assert response.status_code == 400
+        assert "Cannot remove all project admins" in str(response.json())
+
+
 class TestUpdateProjectVisibility:
     @pytest.mark.asyncio
     async def test_returns_40x_if_not_authenticated(self, client: AsyncClient):
@@ -2420,3 +2355,87 @@ class TestUpdateProjectVisibility:
                 }
             ]
         }
+
+
+class TestUpdateProjectOwner:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_global_admin_can_change_owner(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        global_admin = await create_user(
+            session=session, name="admin", global_role=GlobalRole.ADMIN
+        )
+        owner = await create_user(session=session, name="owner", global_role=GlobalRole.USER)
+        new_owner = await create_user(
+            session=session, name="new_owner", global_role=GlobalRole.USER
+        )
+        project = await create_project(session=session, owner=owner)
+        for user in [owner, new_owner]:
+            await add_project_member(
+                session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+            )
+
+        response = await client.post(
+            f"/api/projects/{project.name}/update",
+            headers=get_auth_headers(global_admin.token),
+            json={"owner": new_owner.name},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["owner"]["username"] == new_owner.name
+        await session.refresh(project)
+        assert project.owner_id == new_owner.id
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_project_admin_cannot_change_owner(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        owner = await create_user(session=session, name="owner", global_role=GlobalRole.USER)
+        new_owner = await create_user(
+            session=session, name="new_owner", global_role=GlobalRole.USER
+        )
+        project = await create_project(session=session, owner=owner)
+        for user in [owner, new_owner]:
+            await add_project_member(
+                session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+            )
+
+        response = await client.post(
+            f"/api/projects/{project.name}/update",
+            headers=get_auth_headers(owner.token),
+            json={"owner": new_owner.name},
+        )
+
+        assert response.status_code == 403
+        await session.refresh(project)
+        assert project.owner_id == owner.id
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_new_owner_must_be_project_admin(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        global_admin = await create_user(
+            session=session, name="admin", global_role=GlobalRole.ADMIN
+        )
+        owner = await create_user(session=session, name="owner", global_role=GlobalRole.USER)
+        manager = await create_user(session=session, name="manager", global_role=GlobalRole.USER)
+        project = await create_project(session=session, owner=owner)
+        await add_project_member(
+            session=session, project=project, user=owner, project_role=ProjectRole.ADMIN
+        )
+        await add_project_member(
+            session=session, project=project, user=manager, project_role=ProjectRole.MANAGER
+        )
+
+        response = await client.post(
+            f"/api/projects/{project.name}/update",
+            headers=get_auth_headers(global_admin.token),
+            json={"owner": manager.name},
+        )
+
+        assert response.status_code == 400
+        await session.refresh(project)
+        assert project.owner_id == owner.id

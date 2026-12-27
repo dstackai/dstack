@@ -1,16 +1,21 @@
 import {
     DEFAULT_PERIOD,
     DEFAULT_TIME_RANGES,
+    formatCost,
     getFilteringOptions,
     getMeteringRequestParams,
     getMeteringTotal,
     getUserOptionsRequestParams,
 } from './helpers';
 
-const model = {
+import { IModelExtended } from '../../List/types';
+
+// exporter-proj deploys the model
+const model: IModelExtended = {
     name: 'Qwen/Qwen3.8-Flash-Next',
     project_name: 'exporter-proj',
-    endpoints: [],
+    endpoint: { project_name: 'exporter-proj', base_url: null },
+    run: { id: 'run-id', run_name: 'qwen', status: 'running', ready: true },
 };
 
 const now = new Date('2026-11-18T23:30:00Z');
@@ -174,6 +179,36 @@ describe('Model metering total', () => {
             },
         ];
 
-        expect(getMeteringTotal(rows)).toEqual({ input_tokens: 58918, cached_input_tokens: 49668, output_tokens: 6543 });
+        expect(getMeteringTotal(rows)).toEqual({
+            input_tokens: 58918,
+            cached_input_tokens: 49668,
+            output_tokens: 6543,
+            cost: null,
+        });
+    });
+
+    test('the cost of the total is the sum of the rows that have one', () => {
+        const tokens = { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 };
+        const rows: IMeteringRow[] = [
+            { ...tokens, project_name: 'importer-proj', cost: 0.0001 },
+            { ...tokens, project_name: 'importer-proj', cost: 0.0003 },
+            { ...tokens, project_name: 'importer2-proj', cost: 0.0096 },
+            { ...tokens, project_name: 'importer2-proj', cost: 0 },
+            { ...tokens, project_name: 'exporter-proj', cost: null },
+        ];
+
+        // Exactly a cent, which a sum of floats misses
+        expect(getMeteringTotal(rows).cost).toBe(0.01);
+    });
+
+    test('a cost is rounded up to the cent, and one under a cent shows as such', () => {
+        expect([null, 0, 0.0028, 0.07, 38.091, 1829.975].map(formatCost)).toEqual([
+            '-',
+            '$0.00',
+            '<$0.01',
+            '$0.07',
+            '$38.10',
+            '$1829.98',
+        ]);
     });
 });

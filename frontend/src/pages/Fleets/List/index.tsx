@@ -97,7 +97,12 @@ export const FleetList: React.FC = () => {
                         variant="awsui-h1-sticky"
                         actions={
                             <SpaceBetween size="xs" direction="horizontal">
-                                <Button formAction="none" onClick={deleteClickHandle} disabled={isDisabledDeleteButton}>
+                                <Button
+                                    variant="danger-normal"
+                                    formAction="none"
+                                    onClick={deleteClickHandle}
+                                    disabled={isDisabledDeleteButton}
+                                >
                                     {t('common.delete')}
                                 </Button>
 

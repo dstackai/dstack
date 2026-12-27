@@ -17,6 +17,7 @@ export const DOCS_URL = `${SITE_BASE}/docs`;
 export const BLOG_URL = `${SITE_BASE}/blog`;
 export const TERMS_URL = `${SITE_BASE}/terms`;
 export const PRIVACY_URL = `${SITE_BASE}/privacy`;
+export const IMPRINT_URL = `${SITE_BASE}/imprint`;
 
 // Deep link into the docs, e.g. docsUrl('concepts/fleets') -> `${SITE_BASE}/docs/concepts/fleets`.
 export const docsUrl = (path: string) => `${DOCS_URL}/${path.replace(/^\/+/, '')}`;

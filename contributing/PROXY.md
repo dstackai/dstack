@@ -38,7 +38,7 @@ The OpenAI interface emulates the real OpenAI API for chat completion models. It
 
 Only members of the project and global admins can use the interface.
 
-On gateways, the models of a project include the models it imports through exports. `GatewayReplicaPipeline` registers an import on the gateway for each exported model and importer project, and the gateway app finds the model in the exporter project by its name when a request arrives.
+On gateways, the models of a project include the models it imports through exports. `GatewayReplicaPipeline` registers an import on the gateway for each exported model and importer project, and the gateway app finds the model in the exporter project by its name when a request arrives. A model of a global export is registered once, as a global import, which every project has.
 
 The in-server proxy forwards requests directly to service replicas.
 
@@ -48,7 +48,7 @@ sequenceDiagram
     dstack server->>Service replica: http+unix:///path/to/ssh/socket
 ```
 
-The gateway uses Nginx to forward requests so they are included in access logs and service stats. The project is part of the URL path, so one domain serves the models of every project on the gateway.
+The gateway uses Nginx to forward requests so they are included in access logs and service stats. The project is part of the URL path, so one domain serves the models of every project on the gateway. The gateway app reads, parses, and forwards requests over 1 MiB one at a time, so its memory doesn't grow with the number of requests in flight. A waiting request stays buffered in Nginx.
 
 ```mermaid
 sequenceDiagram
@@ -60,9 +60,17 @@ sequenceDiagram
 
 ### Token metering
 
-`dstack-proxy` meters the tokens of requests to models with the `openai` format: input, cached input, and output tokens per hour, project, user, service, and export. It reads them from `usage` in the model's responses. For streaming requests, it asks the model for `usage` on every chunk (`stream_options.include_usage` and `stream_options.continuous_usage_stats`), so a stream stopped by the client is metered up to its last chunk, and removes the `usage` that the client did not ask for.
+`dstack-proxy` meters the requests to models with the `openai` format and their tokens: the requests that it forwards and their input, cached input, and output tokens per hour, project, user, service, export, and model name. It reads the tokens from `usage` in the model's responses. For streaming requests, it asks the model for `usage` on every chunk (`stream_options.include_usage` and `stream_options.continuous_usage_stats`), so a stream stopped by the client is metered up to its last chunk, and removes the `usage` that the client did not ask for.
 
-Metering is only supported on gateways. The gateway app writes the counts every 5 seconds to batch files in `~/dstack/metering/` and returns them from `POST /api/metering/collect`, deleting the batches that the caller has saved. Batches that nobody collects are deleted after 7 days. The open-source `dstack` server does not collect them. A server extension can collect them in a hook registered with `register_process_running_gateway_replica_hook`.
+Metering is only supported on gateways. The gateway app writes the counts every 5 seconds to batch files in `~/dstack/metering/` and returns them from `POST /api/metering/collect`, deleting the batches that the caller has saved. Batches that nobody collects are deleted after 7 days. The open-source `dstack` server does not collect them. A server extension can collect them in a hook registered with `register_process_running_gateway_replica_hook`. `GatewayReplicaPipeline` calls the hook each time it processes a replica that is running or being provisioned, if the replica responds.
+
+### Quotas on imported models
+
+Before forwarding a request to an imported model, the gateway app checks it against what the server has set with `POST /api/registry/imports/quotas/set`: the quotas of each import on requests and tokens, and the project owners who have a balance. It counts requests and tokens per importer project and responds with 429 and `Retry-After` over a quota. For an import with prices, it responds with 402 if the project's owner is not among the owners with a balance, and with 400 to a streaming request with `n` above 1, since its tokens cannot be metered reliably.
+
+A gateway can run several replicas, and each replica counts only the requests that it serves. So the server can send, with the quotas, what the whole gateway has metered today for each importer project and imported model: the tokens of the hour and of the day, the requests of the day, and the number of the replica's last metering batch that these totals include. The replica then checks the hour and day quotas against the totals plus its own tokens in later batches, and takes out of the per-minute buckets what the totals rose by since the previous sync, less its own batches in between, which is what the other replicas have served.
+
+The gateway app keeps the counts in memory, and the last sync also in `~/dstack/import-quotas.json`, so a restarted app has the quotas, the owners, and the gateway's totals at once. The open-source `dstack` server does not set quotas. A server extension can set them in a hook registered with `register_process_running_gateway_replica_hook`. For a replica that is being provisioned, the hook is called before the replica's services and imports are registered, so a new replica has the quotas before it serves imported models.
 
 ### Stats collector
 
@@ -97,7 +105,7 @@ The gateway maintains its own in-memory storage repo. A copy of the repo is also
 
 ## Dependency injection
 
-When a module has to be implemented differently for the in-server proxy and the gateway, `dstack-proxy` uses interfaces with multiple implementations. For example, there are common interfaces for the storage repo, for auth checks, and for token metering. The in-server proxy and the gateway provide their own implementations for these interfaces.
+When a module has to be implemented differently for the in-server proxy and the gateway, `dstack-proxy` uses interfaces with multiple implementations. For example, there are common interfaces for the storage repo, for auth checks, for token metering, and for quotas on imported models. The in-server proxy and the gateway provide their own implementations for these interfaces.
 
 ```mermaid
 classDiagram
@@ -118,6 +126,12 @@ classDiagram
     }
     BaseProxyMeter <|-- ServerProxyMeter
     BaseProxyMeter <|-- GatewayProxyMeter
+
+    class BaseProxyQuotas {
+        <<abstract>>
+    }
+    BaseProxyQuotas <|-- ServerProxyQuotas
+    BaseProxyQuotas <|-- GatewayProxyQuotas
 ```
 
 `dstack-proxy` then uses dependency injection to select the relevant implementation. Both the in-server proxy and the gateway provide an "injector" class that is used to obtain concrete interface implementations.
@@ -129,24 +143,27 @@ classDiagram
         +get_repo() BaseProxyRepo
         +get_auth_provider() BaseProxyAuthProvider
         +get_meter() BaseProxyMeter
+        +get_quotas() BaseProxyQuotas
     }
     class ServerProxyDependencyInjector {
         +get_repo() ServerProxyRepo
         +get_auth_provider() ServerProxyAuthProvider
         +get_meter() ServerProxyMeter
+        +get_quotas() ServerProxyQuotas
     }
     class GatewayDependencyInjector {
         +get_repo() GatewayProxyRepo
         +get_auth_provider() GatewayProxyAuthProvider
         +get_meter() GatewayProxyMeter
+        +get_quotas() GatewayProxyQuotas
     }
     ProxyDependencyInjector <|-- ServerProxyDependencyInjector
     ProxyDependencyInjector <|-- GatewayDependencyInjector
 ```
 
-An instance of the relevant injector class is stored in the FastAPI global app state and can be accessed from FastAPI path operations. There are helper functions that can be used as FastAPI path operation dependencies to obtain the injector or a module implementation: `get_injector`, `get_proxy_repo`, `get_proxy_auth_provider`, `get_proxy_meter`, etc.
+An instance of the relevant injector class is stored in the FastAPI global app state and can be accessed from FastAPI path operations. There are helper functions that can be used as FastAPI path operation dependencies to obtain the injector or a module implementation: `get_injector`, `get_proxy_repo`, `get_proxy_auth_provider`, `get_proxy_meter`, `get_proxy_quotas`, etc.
 
-There are also similar gateway-specific helper functions to obtain gateway-specific module implementations: `get_gateway_proxy_repo` (guaranteed to return the gateway repo, which has more methods than the base repo interface), `get_nginx`, `get_stats_collector`, `get_gateway_proxy_meter`, etc.
+There are also similar gateway-specific helper functions to obtain gateway-specific module implementations: `get_gateway_proxy_repo` (guaranteed to return the gateway repo, which has more methods than the base repo interface), `get_nginx`, `get_stats_collector`, `get_gateway_proxy_meter`, `get_gateway_proxy_quotas`, etc.
 
 ## Gateway operations
 

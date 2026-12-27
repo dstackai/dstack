@@ -2,7 +2,7 @@ import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { ThemeToggle } from './ThemeToggle';
 import { asset } from '../asset';
-import { BLOG_URL, DOCS_URL, docsUrl, PRIVACY_URL, TERMS_URL } from '../routes';
+import { BLOG_URL, DOCS_URL, docsUrl, IMPRINT_URL, PRIVACY_URL, TERMS_URL } from '../routes';
 import { ThemeMode } from '../theme';
 
 type FooterLinkItem = { label: string; href: string; external?: boolean };
@@ -38,16 +38,10 @@ const socialLinks: { label: string; href: string; path: string }[] = [
 const footerColumns: FooterColumn[] = [
   {
     heading: 'Documentation',
-    // TODO: Add the dstack Factory and dstack Sky docs once they're published.
-    links: [{ label: 'dstack', href: DOCS_URL }],
-  },
-  {
-    heading: 'Examples',
     links: [
-      { label: 'Training', href: docsUrl('examples/training/trl/') },
-      { label: 'Clusters', href: docsUrl('examples/clusters/aws/') },
-      { label: 'Inference', href: docsUrl('examples/inference/sglang/') },
-      { label: 'Accelerators', href: docsUrl('examples/accelerators/amd/') },
+      { label: 'dstack', href: DOCS_URL },
+      { label: 'dstack Factory', href: docsUrl('factory/') },
+      { label: 'dstack Sky', href: docsUrl('sky/') },
     ],
   },
   {
@@ -62,8 +56,6 @@ const footerColumns: FooterColumn[] = [
     links: [
       { label: 'Blog', href: BLOG_URL },
       { label: 'Book a demo', href: 'https://calendly.com/dstackai/discovery-call', external: true },
-      { label: 'Terms of service', href: TERMS_URL },
-      { label: 'Privacy policy', href: PRIVACY_URL },
     ],
   },
 ];
@@ -118,7 +110,13 @@ export function SiteFooter({
           </nav>
         </div>
         <div className="footer-bar">
-          <span className="footer-copyright">© 2026, dstack Inc. All rights reserved.</span>
+          <span className="footer-copyright">© 2026 dstack GmbH</span>
+          <nav className="footer-legal" aria-label="Legal">
+            <a href={TERMS_URL}>Terms</a>
+            <a href={PRIVACY_URL}>Privacy</a>
+            <a href={IMPRINT_URL}>Imprint</a>
+            <a href="#__consent">Cookie settings</a>
+          </nav>
           {/* After the copyright; shown only on tablet/mobile (on large screens the toggle lives in
               the header nav). */}
           <ThemeToggle theme={theme} onToggle={onToggleTheme} className="theme-toggle--footer" />

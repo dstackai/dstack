@@ -73,7 +73,7 @@ export const Login: React.FC<{ tokenOnly?: boolean }> = ({ tokenOnly = false }) 
                     {!tokenOnly &&
                         !isLoading &&
                         enabledProviders.map(([name, ProviderButton]) => <ProviderButton key={name} />)}
-                    {!tokenOnly && !isLoading && enabledProviders.length > 0 && product.isSky && (
+                    {!isLoading && product.isSky && (
                         <Box color="text-body-secondary" fontSize="body-s">
                             By continuing, you agree to the{' '}
                             <Link href="https://dstack.ai/terms/" target="_blank" external>

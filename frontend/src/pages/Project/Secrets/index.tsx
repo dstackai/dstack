@@ -154,6 +154,7 @@ export const ProjectSecrets: React.FC<IProps> = ({ project, loading }) => {
 
             <ButtonWithConfirmation
                 key="delete"
+                variant="danger-normal"
                 disabled={isDisabledActions || !selectedItems?.length}
                 formAction="none"
                 onClick={deleteSelectedSecrets}

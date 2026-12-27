@@ -1,100 +1,23 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
-import { format } from 'date-fns';
 
 import type { PropertyFilterProps, ToggleProps } from 'components';
-import { Button, ListEmptyMessage, NavigateLink, TableProps } from 'components';
+import { Button, ListEmptyMessage } from 'components';
 
-import { DATE_TIME_FORMAT } from 'consts';
 import { useLocalStorageState } from 'hooks';
+import { useRememberedProject } from 'hooks/useRememberedProject';
 import {
-    EMPTY_QUERY,
     getNamePatternFilterRequestParams,
+    openPropertyFilterValues,
     requestParamsToTokens,
     tokensToRequestParams,
     tokensToSearchParams,
 } from 'libs/filters';
-import { ROUTES } from 'routes';
 import { useLazyGetProjectsQuery } from 'services/project';
 import { useLazyGetUserListQuery } from 'services/user';
 
-import { ModelStatus } from '../components/ModelStatus';
-
-import { IModelExtended, TModelsFilters } from './types';
-
-export const useColumnsDefinitions = () => {
-    const { t } = useTranslation();
-
-    const columns: TableProps.ColumnDefinition<IModelExtended>[] = [
-        {
-            id: 'model_name',
-            header: t('models.model_name'),
-            cell: (item) => {
-                return (
-                    <NavigateLink href={ROUTES.MODELS.DETAILS.FORMAT(item.project_name, item.name)}>{item.name}</NavigateLink>
-                );
-            },
-        },
-        {
-            id: 'status',
-            header: `${t('models.status')}`,
-            cell: (item) => <ModelStatus model={item} />,
-        },
-        {
-            id: 'project',
-            header: `${t('models.project')}`,
-            cell: (item) => (
-                <NavigateLink href={ROUTES.PROJECT.DETAILS.FORMAT(item.project_name)}>{item.project_name}</NavigateLink>
-            ),
-        },
-        {
-            id: 'run',
-            header: `${t('models.run')}`,
-            cell: (item) =>
-                item.run ? (
-                    <NavigateLink href={ROUTES.PROJECT.DETAILS.RUNS.DETAILS.FORMAT(item.project_name, item.run.id)}>
-                        {item.run.run_name}
-                    </NavigateLink>
-                ) : (
-                    '-'
-                ),
-        },
-        {
-            id: 'resources',
-            header: `${t('models.resources')}`,
-            cell: (item) => item.run?.resources ?? '-',
-        },
-        {
-            id: 'price',
-            header: `${t('models.price')}`,
-            cell: (item) => (item.run?.price ? `$${item.run.price}` : '-'),
-        },
-        {
-            id: 'submitted_at',
-            header: `${t('models.submitted_at')}`,
-            cell: (item) => (item.run ? format(new Date(item.run.submitted_at), DATE_TIME_FORMAT) : '-'),
-        },
-        {
-            id: 'user',
-            header: `${t('models.user')}`,
-            cell: (item) =>
-                item.run ? <NavigateLink href={ROUTES.USER.DETAILS.FORMAT(item.run.user)}>{item.run.user}</NavigateLink> : '-',
-        },
-        {
-            id: 'repository',
-            header: `${t('models.repository')}`,
-            cell: (item) => item.run?.repository ?? '-',
-        },
-        {
-            id: 'backend',
-            header: `${t('models.backend')}`,
-            cell: (item) => item.run?.backend ?? '-',
-        },
-    ];
-
-    return { columns } as const;
-};
+import { TModelsFilters } from './types';
 
 export const useEmptyMessages = ({
     clearFilter,
@@ -140,6 +63,7 @@ const limit = 100;
 export const useFilters = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const [onlyActive, setOnlyActive] = useLocalStorageState('model-list-filter-only-active', true);
+    const propertyFilterRef = useRef<PropertyFilterProps.Ref>(null);
     const [filteringOptions, setFilteringOptions] = useState<PropertyFilterProps.FilteringOption[]>([]);
     const [filteringStatusType, setFilteringStatusType] = useState<PropertyFilterProps.StatusType | undefined>();
     const [getProjects] = useLazyGetProjectsQuery();
@@ -148,11 +72,6 @@ export const useFilters = () => {
     const [propertyFilterQuery, setPropertyFilterQuery] = useState<PropertyFilterProps.Query>(() =>
         requestParamsToTokens<RequestParamsKeys>({ searchParams, filterKeys }),
     );
-
-    const clearFilter = () => {
-        setSearchParams({});
-        setPropertyFilterQuery(EMPTY_QUERY);
-    };
 
     const filteringProperties = [
         {
@@ -169,9 +88,7 @@ export const useFilters = () => {
         },
     ];
 
-    const onChangePropertyFilter: PropertyFilterProps['onChange'] = ({ detail }) => {
-        const { tokens, operation } = detail;
-
+    const setQuery = ({ tokens, operation }: PropertyFilterProps.Query) => {
         const filteredTokens = tokens.filter((token, tokenIndex) => {
             return !tokens.some((item, index) => token.propertyKey === item.propertyKey && index > tokenIndex);
         });
@@ -184,6 +101,13 @@ export const useFilters = () => {
         });
     };
 
+    const onChangePropertyFilter: PropertyFilterProps['onChange'] = ({ detail }) => setQuery(detail);
+
+    const isProjectToken = ({ propertyKey }: PropertyFilterProps.Token) => propertyKey === filterKeys.PROJECT_NAME;
+
+    // Keeps the project
+    const clearFilter = () => setQuery({ ...propertyFilterQuery, tokens: propertyFilterQuery.tokens.filter(isProjectToken) });
+
     const onChangeOnlyActive: ToggleProps['onChange'] = ({ detail }) => {
         setOnlyActive(detail.checked);
     };
@@ -193,6 +117,20 @@ export const useFilters = () => {
             tokens: propertyFilterQuery.tokens,
         }) as TModelsFilters;
     }, [propertyFilterQuery]);
+
+    // The page shows the models of one project, so its filter always has one, as on the Offers page
+    useRememberedProject({
+        projectName: filteringRequestParams.project_name,
+        selectProject: (projectName) =>
+            setQuery({
+                ...propertyFilterQuery,
+                tokens: [
+                    ...propertyFilterQuery.tokens,
+                    { operator: '=', propertyKey: filterKeys.PROJECT_NAME, value: projectName },
+                ],
+            }),
+        askForProject: () => openPropertyFilterValues(propertyFilterRef.current, 'Project'),
+    });
 
     const handleLoadItems: PropertyFilterProps['onLoadItems'] = async ({ detail: { filteringProperty, filteringText } }) => {
         setFilteringOptions([]);
@@ -229,6 +167,8 @@ export const useFilters = () => {
     return {
         filteringRequestParams,
         clearFilter,
+        isDisabledClearFilter: propertyFilterQuery.tokens.every(isProjectToken),
+        propertyFilterRef,
         propertyFilterQuery,
         onChangePropertyFilter,
         filteringOptions,

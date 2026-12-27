@@ -1,6 +1,6 @@
 # dstack offer
 
-Displays available offers (hardware configurations) from configured backends or from fleets you’ve already provisioned. Supports filtering and grouping.
+Displays available offers (hardware configurations) from configured backends or through selected fleets. Supports filtering and grouping.
 
 The output shows backend, region, instance type, resources, spot availability, and pricing.
 
@@ -19,11 +19,14 @@ $ dstack offer --help
 
 ## Fleet offers
 
-By default, `dstack offer` ignores fleet configurations and shows all available offers that match the request.
+Use `dstack offer` in two main cases:
 
-Use `--fleet` to inspect offers available through specific fleets. With one `--fleet`,
-`dstack offer` shows offers available through that fleet. With multiple `--fleet`, it
-combines offers available through the selected fleets.
+- **Exploring offers before creating a backend fleet:** omit `--fleet` to explore matching offers from
+  configured backends and help decide how to configure the fleet.
+- **Inspecting offers in existing fleets:** pass `--fleet` to inspect offers available through specific
+  fleets, for example when deciding which fleets to use for a run.
+
+Repeat `--fleet` to combine offers from several fleets.
 
 <div class="termy">
 
@@ -37,6 +40,8 @@ The same fleet filtering applies to `--group-by` output, e.g. `--group-by gpu,ba
 or `--group-by gpu,backend,region`.
 
 ## Examples
+
+The examples below explore backend offers. Add `--fleet NAME` to inspect offers available through a fleet.
 
 ### Filtering offers { #list-gpu-offers }
 

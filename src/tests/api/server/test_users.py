@@ -48,6 +48,16 @@ class TestUsersAPIClientList:
         assert result.total_count == 1
         assert result.users[0].username == "user"
 
+    def test_omits_unset_fields_and_parses_info_list(self):
+        recorder = RequestRecorder({"total_count": 1, "users": [USER_PAYLOAD]})
+        client = UsersAPIClient(_request=recorder, _logger=logging.getLogger("test"))
+
+        result = client.list(return_total_count=True)
+
+        assert json.loads(get_or_error(recorder.last_body)) == {"return_total_count": True}
+        assert isinstance(result, UsersInfoList)
+        assert result.users[0].username == "user"
+
     def test_parses_list_response(self):
         recorder = RequestRecorder([USER_PAYLOAD])
         client = UsersAPIClient(_request=recorder, _logger=logging.getLogger("test"))

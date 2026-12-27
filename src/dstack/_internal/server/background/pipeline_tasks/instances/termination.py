@@ -15,9 +15,8 @@ from dstack._internal.server.background.pipeline_tasks.instances.common import (
 from dstack._internal.server.models import InstanceModel
 from dstack._internal.server.services.backends import cache as backends_cache
 from dstack._internal.server.services.instances import get_instance_provisioning_data
-from dstack._internal.server.services.runner.pool import (
-    instance_connection_pool,
-)
+from dstack._internal.server.services.ssh_targets.instances import get_instance_owner
+from dstack._internal.server.services.ssh_targets.pool import get_ssh_connection_pool
 from dstack._internal.utils.common import get_current_datetime, run_async
 from dstack._internal.utils.logging import get_logger
 
@@ -74,7 +73,9 @@ async def terminate_instance(instance_model: InstanceModel) -> ProcessResult:
             )
 
     if job_provisioning_data is not None:
-        instance_connection_pool.drop_by_jpd(job_provisioning_data)
+        owner = get_instance_owner(job_provisioning_data)
+        if owner is not None:
+            get_ssh_connection_pool().drop_owner(owner)
 
     result.instance_update_map["deleted"] = True
     result.instance_update_map["deleted_at"] = NOW_PLACEHOLDER

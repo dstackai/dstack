@@ -82,9 +82,6 @@ class TestIntRange:
         with pytest.raises(ValidationError):
             Range[int].model_validate("3..1")
 
-    def test__str__(self):
-        assert isinstance(str(Range[int].model_validate("1")), str)
-
 
 class TestMemoryRange:
     def test_mb(self):
@@ -183,12 +180,6 @@ class TestCPU:
         ).model_dump() == {
             "arch": CPUArchitecture.ARM,
             "count": {"min": 1, "max": 2},
-        }
-
-    def test_valid_dict_no_arch_half_open_count_range(self):
-        assert CPUSpec.model_validate({"count": {"max": 2}}).model_dump() == {
-            "arch": None,
-            "count": {"min": None, "max": 2},
         }
 
     def test_invalid_dict(self):

@@ -149,6 +149,11 @@ def format_mib_as_gb(mib: int) -> str:
     return f"{round(mib / 1024, 1):g}GB"
 
 
+def format_price(price: float) -> str:
+    """Format a price in dollars with up to 3 decimals, e.g. 16.94678 → '$16.947', 2.0 → '$2'."""
+    return f"${price:.3f}".rstrip("0").rstrip(".")
+
+
 def pretty_resources(
     *,
     cpu_arch: Optional[Any] = None,

@@ -7,8 +7,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT
 from dstack._internal.core.errors import ConfigurationError
-from dstack._internal.core.models.configurations import TaskConfiguration
+from dstack._internal.core.models.configurations import PortMapping, TaskConfiguration
 from dstack._internal.core.models.logs import JobSubmissionLogs, LogEvent, LogEventSource
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import (
@@ -23,8 +24,8 @@ from dstack._internal.core.models.runs import (
 from dstack._internal.core.models.runs import Run as RunModel
 from dstack._internal.server.schemas.logs import PollLogsRequest
 from dstack.api import Client
-from dstack.api._public.runs import Run, RunCollection
-from tests._internal.utils.test_ssh import PRIVATE_KEY, PUBLIC_KEY, PUBLIC_KEY_NO_COMMENT
+from dstack.api._public.runs import Run, RunCollection, _reserve_ports
+from tests._internal.utils.test_ssh import PRIVATE_KEY, PUBLIC_KEY
 
 
 def _get_run_collection(api_client: MagicMock) -> RunCollection:
@@ -182,19 +183,6 @@ class TestRunCollectionGetRunPlan:
         assert plan == "run-plan"
         return api_client.runs.get_plan.call_args.kwargs["run_spec"]
 
-    def test_uses_public_key_file(self, tmp_path: Path):
-        private_key_path = tmp_path / "id_ed25519"
-        private_key_path.write_text(PRIVATE_KEY)
-        (tmp_path / "id_ed25519.pub").write_text(PUBLIC_KEY)
-
-        assert self._get_run_plan(private_key_path).ssh_key_pub == PUBLIC_KEY
-
-    def test_generates_public_key(self, tmp_path: Path):
-        private_key_path = tmp_path / "id_ed25519"
-        private_key_path.write_text(PRIVATE_KEY)
-
-        assert self._get_run_plan(private_key_path).ssh_key_pub == PUBLIC_KEY_NO_COMMENT
-
     def test_accepts_public_key(self, tmp_path: Path):
         public_key_path = tmp_path / "id_ed25519.pub"
         public_key_path.write_text(PUBLIC_KEY)
@@ -224,3 +212,15 @@ class TestRunCollectionGetRunPlan:
 
         with pytest.raises(ConfigurationError, match="Unsupported or invalid SSH key"):
             self._get_run_plan(key_path)
+
+
+class TestReservePorts:
+    def test_reserves_port_not_in_configuration(self):
+        job_spec = _get_job(replica_num=0, status=JobStatus.RUNNING).job_spec
+        assert not job_spec.app_specs
+
+        ports_lock = _reserve_ports(job_spec, [PortMapping.parse("*:9090")])
+        try:
+            assert set(ports_lock.dict()) == {DSTACK_RUNNER_HTTP_PORT, 9090}
+        finally:
+            ports_lock.release()

@@ -6,6 +6,8 @@ import { product } from 'product';
 import { useBreadcrumbs } from 'hooks';
 import { ROUTES } from 'routes';
 
+import { useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
+
 import { getOfferSearchParams, OfferCard } from './List/helpers';
 import { Button, Header } from '../../components';
 import { OfferList } from './List';
@@ -16,6 +18,7 @@ export const ListPage: React.FC = () => {
     const [searchParams] = useSearchParams();
     const [selectedOffers, setSelectedOffers] = useState<OfferCard[]>([]);
     const [noOffers, setNoOffers] = useState(false);
+    const hasNoProjects = useHasNoProjects();
 
     useBreadcrumbs([
         {
@@ -43,8 +46,12 @@ export const ListPage: React.FC = () => {
                 <Header
                     variant="awsui-h1-sticky"
                     actions={
-                        // Nothing to launch on without offers, e.g. when no backend is configured.
-                        <Button variant="primary" disabled={noOffers} onClick={launch}>
+                        // Nothing to launch on without offers, e.g. when no backend is configured, or without a project.
+                        <Button
+                            variant="primary"
+                            disabled={noOffers || (hasNoProjects && !searchParams.get('project_name'))}
+                            onClick={launch}
+                        >
                             {t('runs.launch_button')}
                         </Button>
                     }

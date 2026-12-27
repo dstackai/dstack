@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Outlet, useMatch, useParams } from 'react-router-dom';
+import { Outlet, useMatch, useParams, useSearchParams } from 'react-router-dom';
 import { product } from 'product';
 
 import { ContentLayout, DetailsHeader, Tabs } from 'components';
@@ -16,6 +16,11 @@ export const ProjectDetails: React.FC = () => {
     const params = useParams();
     const paramProjectName = params.projectName ?? '';
     const { t } = useTranslation();
+    const [searchParams] = useSearchParams();
+
+    const matchBackendAdd = useMatch(ROUTES.PROJECT.BACKEND.ADD.TEMPLATE);
+    const matchBackendEdit = useMatch(ROUTES.PROJECT.BACKEND.EDIT.TEMPLATE);
+    const backendType = matchBackendAdd ? searchParams.get('type') : matchBackendEdit?.params.backend;
 
     const matchSettings = useMatch(ROUTES.PROJECT.DETAILS.SETTINGS.FORMAT(paramProjectName));
     const matchQuotas = useMatch(ROUTES.PROJECT.DETAILS.QUOTAS.FORMAT(paramProjectName));
@@ -52,7 +57,7 @@ export const ProjectDetails: React.FC = () => {
 
     return (
         <div className={styles.page}>
-            <ContentLayout header={<DetailsHeader title={paramProjectName} />}>
+            <ContentLayout header={<DetailsHeader title={backendType ?? paramProjectName} />}>
                 {showTabs && (
                     <Tabs
                         withNavigation

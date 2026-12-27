@@ -1,0 +1,50 @@
+// The chat fills the page down to its bottom
+.modelForm {
+    height: calc(100vh - 335px);
+    min-height: 300px;
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr auto;
+}
+
+.buttons {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 12px;
+
+    & > button {
+        flex-shrink: 0;
+    }
+}
+
+.chat {
+    overflow-y: auto;
+    padding-bottom: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+
+    .message {
+        p {
+            white-space: pre-wrap;
+        }
+    }
+}
+
+.messageForm {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: 20px;
+    border-top: 1px solid #b6bec9;
+    padding-top: 20px;
+
+    textarea {
+        resize: none !important;
+        max-height: calc(100vh - 550px);
+    }
+
+    .buttons {
+        align-self: flex-end;
+    }
+}

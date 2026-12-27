@@ -10,19 +10,13 @@ import { getModelGateway } from '../helpers';
 import { IModelExtended } from '../List/types';
 import { Message } from './types';
 
-// The most tokens of a reply in the chat and in the code. A thinking model's thinking counts too
+// The most tokens of a reply in the chat. A thinking model's thinking counts too
 export const MAX_TOKENS = 4096;
 
 /**
- * The URL through which the user accesses the model, for the chat and the code: the model endpoint of `projectName`,
- * else the first one, which is of the model's own project for its members, else of the first of the user's projects
- * that imports it.
+ * The URL through which the page's project accesses the model, for the chat and the code.
  */
-export const getModelUrl = (model?: IModelExtended, projectName?: IProject['project_name']) => {
-    const endpoint = model?.endpoints.find(({ project_name }) => project_name === projectName) ?? model?.endpoints[0];
-
-    return getModelGateway(endpoint?.base_url);
-};
+export const getModelUrl = (model?: IModelExtended) => getModelGateway(model?.endpoint.base_url);
 
 type TChatCompletionChunk = OpenAI.Chat.Completions.ChatCompletionChunk;
 
@@ -51,22 +45,20 @@ export const addChunkToMessage = (message: Message, chunk: TChatCompletionChunk)
 
 /**
  * An imported model's name comes from another project and can be any string, so the code has it as a JSON string,
- * which is a Python string too.
+ * which is a Python string and a JavaScript string too.
  */
 const getModelNameLiteral = (model?: IModelExtended) => JSON.stringify(model?.name ?? '');
 
 type TModelCodeParams = {
     model?: IModelExtended;
-    // The project whose model endpoint the code uses
-    projectName?: IProject['project_name'];
     token?: string;
 };
 
-export const getPythonModelCode = ({ model, projectName, token }: TModelCodeParams) => {
+export const getPythonModelCode = ({ model, token }: TModelCodeParams) => {
     return `from openai import OpenAI
 client = OpenAI(
     api_key="${token}",
-    base_url="${getModelUrl(model, projectName)}"
+    base_url="${getModelUrl(model)}"
 )
 
 response = client.chat.completions.create(
@@ -77,13 +69,13 @@ response = client.chat.completions.create(
             "content": "Hello world",
         },
     ],
-    stream=True,
-    max_tokens=${MAX_TOKENS},
-)`;
+)
+
+print(response.choices[0].message)`;
 };
 
-export const getCurlModelCode = ({ model, projectName, token }: TModelCodeParams) => {
-    const url = getModelUrl(model, projectName).replace(/\/$/, '') + '/chat/completions';
+export const getCurlModelCode = ({ model, token }: TModelCodeParams) => {
+    const url = getModelUrl(model).replace(/\/$/, '') + '/chat/completions';
     // The body is in single quotes, which a single quote of the name would end
     const modelName = getModelNameLiteral(model).replace(/'/g, `'\\''`);
 
@@ -97,10 +89,29 @@ export const getCurlModelCode = ({ model, projectName, token }: TModelCodeParams
       "role": "user",
       "content": "Hello world"
     }
-  ],
-  "stream": true,
-  "max_tokens": ${MAX_TOKENS}
+  ]
 }'`;
+};
+
+export const getJavaScriptModelCode = ({ model, token }: TModelCodeParams) => {
+    return `import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: "${token}",
+  baseURL: "${getModelUrl(model)}",
+});
+
+const response = await client.chat.completions.create({
+  model: ${getModelNameLiteral(model)},
+  messages: [
+    {
+      role: "user",
+      content: "Hello world",
+    },
+  ],
+});
+
+console.log(response.choices[0].message);`;
 };
 
 /**
@@ -116,7 +127,7 @@ export const hasModelMetering = (model: IModelExtended, projects: IProject[], us
         return true;
     }
 
-    const modelProjectNames = [model.project_name, ...model.endpoints.map(({ project_name }) => project_name)];
+    const modelProjectNames = [model.project_name, model.endpoint.project_name];
 
     return projects.some(
         (project) =>

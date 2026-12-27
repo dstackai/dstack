@@ -50,7 +50,10 @@ class AttachCommand(APIBaseCommand):
             "--port",
             type=port_mapping,
             action="append",
-            help="Port mapping overrides",
+            help=(
+                "Port or mapping to forward, e.g. [code]8888[/] or [code]18888:8888[/]."
+                " Can be any container port, not only the configured ones."
+            ),
             dest="ports",
             metavar="MAPPING",
         )

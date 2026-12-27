@@ -1,6 +1,8 @@
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
+from nebius.api.nebius.billing.v1alpha1 import ListSpotPriceSeriesResponse, SpotPriceSeries
 from nebius.api.nebius.capacity.v1 import ListResourceAdviceResponse, ResourceAdvice
 from nebius.api.nebius.common.v1 import ResourceMetadata
 
@@ -68,3 +70,55 @@ class TestListResourceAdvice:
 
         with pytest.raises(TimeoutError):
             resources.list_resource_advice(Mock(), "tenant-id")
+
+
+class TestListSpotPriceSeries:
+    def test_requests_a_long_period_in_parts(self, mocker):
+        client = mocker.patch.object(resources, "SpotPriceServiceClient").return_value
+        client.list_series.return_value.wait.return_value = ListSpotPriceSeriesResponse(
+            items=[SpotPriceSeries()]
+        )
+        start_time = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+        end_time = start_time + timedelta(days=8)
+
+        series = resources.list_spot_price_series(Mock(), start_time, end_time)
+
+        assert len(series) == 2
+        requests = [call.args[0] for call in client.list_series.call_args_list]
+        # The first point of a response is one step after the start time of the request
+        second_start_time = start_time + timedelta(days=7) - resources.SPOT_PRICE_STEP
+        assert [(r.filters.start_time, r.filters.end_time) for r in requests] == [
+            (start_time - resources.SPOT_PRICE_STEP, second_start_time),
+            (second_start_time, end_time),
+        ]
+
+
+class TestCreateInstance:
+    def test_requests_managed_boot_disk(self, mocker):
+        client = mocker.patch.object(resources, "InstanceServiceClient").return_value
+
+        resources.create_instance(
+            sdk=Mock(),
+            name="dstack-main-fleet-0",
+            project_id="project-id",
+            user_data="",
+            platform="gpu-h100-sxm",
+            preset="1gpu-16vcpu-200gb",
+            cluster_id=None,
+            disk_size_mib=100 * 1024,
+            image_family="ubuntu24.04-cuda13.0",
+            subnet_id="subnet-1",
+            preemptible=False,
+            pricing_policy_id=None,
+            labels={"owner": "dstack"},
+        )
+
+        # Nebius deletes a managed disk with its instance
+        boot_disk = client.create.call_args.args[0].spec.boot_disk
+        assert boot_disk.existing_disk is None
+        assert boot_disk.managed_disk.name == "dstack-main-fleet-0"
+        assert boot_disk.managed_disk.labels == {"owner": "dstack"}
+        assert boot_disk.managed_disk.spec.size_mebibytes == 100 * 1024
+        assert boot_disk.managed_disk.spec.source_image_family.image_family == (
+            "ubuntu24.04-cuda13.0"
+        )

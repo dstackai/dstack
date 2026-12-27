@@ -1,7 +1,8 @@
-import { Fragment, useId, useState } from 'react';
+import { Fragment, Ref, useEffect, useId, useRef, useState } from 'react';
 import CodeView from '@cloudscape-design/code-view/code-view';
 import shHighlight from '@cloudscape-design/code-view/highlight/sh';
-import Button from '@cloudscape-design/components/button';
+import Button, { ButtonProps } from '@cloudscape-design/components/button';
+import { track } from '../../analytics';
 import { mainButtonStyle } from '../../cloudscape-theme';
 import { CloudGlyph, GithubGlyph, LayersGlyph } from '../../components/Capabilities';
 import { ContentTabs } from '../../components/ContentTabs';
@@ -11,6 +12,7 @@ import { installMethods, maxInstallLines, padYamlToLines } from '../../data/snip
 import { DOCS_URL, docsUrl } from '../../routes';
 import { FactoryGetStartedBox } from './FactoryGetStartedBox';
 import { SkyGetStartedBox } from './SkyGetStartedBox';
+import { WhitepaperForm } from './WhitepaperForm';
 
 // The docs' product menu (`extra.products` in mkdocs.yml) uses a shorter dstack description.
 const products = [
@@ -41,8 +43,46 @@ type ProductId = (typeof products)[number]['id'];
 
 export function GetStartedSection() {
   const [product, setProduct] = useState<ProductId>('dstack');
+  // dstack Factory's "Whitepaper" button turns its box into a form; Cancel or Download turn it back.
+  const [whitepaper, setWhitepaper] = useState(false);
+  const whitepaperButton = useRef<ButtonProps.Ref>(null);
+  const detail = useRef<HTMLDivElement>(null);
   const id = useId();
-  const footer = <ProductFooter product={product} />;
+  const footer = (
+    <ProductFooter
+      product={product}
+      onWhitepaper={() => {
+        setWhitepaper(true);
+        track('whitepaper_form_open');
+      }}
+      whitepaperButton={whitepaperButton}
+    />
+  );
+  const closeWhitepaper = () => {
+    setWhitepaper(false);
+    requestAnimationFrame(() => whitepaperButton.current?.focus());
+  };
+
+  // "/#whitepaper" (the dstack Factory docs link to it) opens dstack Factory's whitepaper form.
+  const openedFromLink = useRef(false);
+  useEffect(() => {
+    const openFromHash = () => {
+      if (window.location.hash !== '#whitepaper') return;
+      openedFromLink.current = true;
+      setProduct('factory');
+      setWhitepaper(true);
+      track('whitepaper_form_open');
+    };
+    openFromHash();
+    window.addEventListener('hashchange', openFromHash);
+    return () => window.removeEventListener('hashchange', openFromHash);
+  }, []);
+  // Once the form is rendered, bring it into view.
+  useEffect(() => {
+    if (!whitepaper || !openedFromLink.current) return;
+    openedFromLink.current = false;
+    detail.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }, [whitepaper]);
 
   return (
     <section className="docs-section" id="resources">
@@ -61,7 +101,11 @@ export function GetStartedSection() {
                 className={`gs-opt ${option.id === 'dstack' ? 'gs-opt--feat' : 'gs-opt--row'}${product === option.id ? ' gs-opt--on' : ''}`}
                 aria-pressed={product === option.id}
                 aria-controls={`${id}-detail`}
-                onClick={() => setProduct(option.id)}
+                onClick={() => {
+                  setProduct(option.id);
+                  setWhitepaper(false);
+                  track('get_started_select', { product: option.id });
+                }}
               >
                 <span className="gs-opt__ic">{option.icon}</span>
                 <span className="gs-opt__body">
@@ -73,7 +117,7 @@ export function GetStartedSection() {
           ))}
         </div>
 
-        <div className="gs-detail" id={`${id}-detail`} role="region" aria-labelledby={`${id}-${product}`}>
+        <div className="gs-detail" ref={detail} id={`${id}-detail`} role="region" aria-labelledby={`${id}-${product}`}>
           {product === 'dstack' && (
             <ContentTabs
               ariaLabel="Install method"
@@ -86,7 +130,8 @@ export function GetStartedSection() {
               }))}
             />
           )}
-          {product === 'factory' && <FactoryGetStartedBox footer={footer} />}
+          {product === 'factory' &&
+            (whitepaper ? <WhitepaperForm onClose={closeWhitepaper} /> : <FactoryGetStartedBox footer={footer} />)}
           {product === 'sky' && <SkyGetStartedBox footer={footer} />}
         </div>
       </div>
@@ -94,7 +139,11 @@ export function GetStartedSection() {
   );
 }
 
-function ProductFooter({ product }: { product: ProductId }) {
+function ProductFooter({ product, onWhitepaper, whitepaperButton }: {
+  product: ProductId;
+  onWhitepaper: () => void;
+  whitepaperButton: Ref<ButtonProps.Ref>;
+}) {
   if (product === 'dstack') {
     return (
       <>
@@ -120,6 +169,11 @@ function ProductFooter({ product }: { product: ProductId }) {
         )}
       </span>
       <div className="gs-foot__actions">
+        {!isSky && (
+          <Button ref={whitepaperButton} onClick={onWhitepaper} iconName="download" iconAlign="right" style={mainButtonStyle}>
+            Whitepaper
+          </Button>
+        )}
         <Button
           variant="primary"
           href={isSky ? 'https://sky.dstack.ai/' : 'https://calendly.com/dstackai/discovery-call'}

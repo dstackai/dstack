@@ -39,31 +39,6 @@ def test_get_user_info_rejects_non_json_success_response(http_mock):
         JarvisLabsAPIClient("token").get_user_info()
 
 
-def test_add_ssh_key_if_needed_reuses_existing_key(http_mock):
-    public_key = "ssh-rsa AAAA test-comment"
-    http_mock.get(
-        f"{API_URL}/ssh/",
-        json=[{"ssh_key": "ssh-rsa AAAA another-comment", "key_name": "existing"}],
-    )
-
-    JarvisLabsAPIClient("token").add_ssh_key_if_needed(public_key)
-
-    assert http_mock.call_count == 1
-
-
-def test_add_ssh_key_if_needed_adds_missing_key(http_mock):
-    public_key = "ssh-rsa AAAA test-comment"
-    http_mock.get(f"{API_URL}/ssh/", json=[])
-    http_mock.post(f"{API_URL}/ssh/", json={"success": True})
-
-    JarvisLabsAPIClient("token").add_ssh_key_if_needed(public_key)
-
-    assert http_mock.last_request.json() == {
-        "ssh_key": public_key,
-        "key_name": "dstack-36deb09319b2204c",
-    }
-
-
 def test_create_ssh_key_adds_key_and_returns_created_key_id(http_mock):
     public_key = "ssh-rsa AAAA test-comment"
     http_mock.post(f"{API_URL}/ssh/", json={"success": True})

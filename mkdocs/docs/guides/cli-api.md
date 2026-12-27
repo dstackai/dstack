@@ -65,7 +65,9 @@ $ dstack fleet
 
 ??? info "Offers"
     Offers are available instance configurations that match resource
-    requirements.
+    requirements. Before creating a backend fleet, use
+    [`dstack offer`](../reference/cli/dstack/offer.md) without `--fleet` to
+    explore matching offers from configured backends:
 
     <div class="termy">
 
@@ -75,12 +77,17 @@ $ dstack fleet
 
     </div>
 
-    If no fleet is specified,
-    [`dstack offer`](../reference/cli/dstack/offer.md) shows offers from all
-    configured backends.
+    To inspect offers available through existing fleets, pass `--fleet`:
 
-    Use `--fleet NAME` to restrict offers to a fleet. Listing offers does not
-    create capacity.
+    <div class="termy">
+
+    ```shell
+    $ dstack offer --gpu H100 --fleet my-fleet
+    ```
+
+    </div>
+
+    Repeat `--fleet` to include multiple fleets.
 
 Define a fleet configuration in a YAML file. The filename must end with
 `.dstack.yml`, for example `fleet.dstack.yml`:
@@ -125,12 +132,19 @@ configuration. The example below submits a task.
 ```yaml
 type: task
 name: hello
+fleets: [default]
 
 commands:
   - echo hello world
 ```
 
 </div>
+
+> When submitting a run, specify fleets explicitly using [`fleets`](../concepts/tasks.md#fleets)
+> in the configuration or `--fleet` in `dstack apply`. Use `--fleet` when you don't want to hardcode
+> fleet names in the configuration. Include only fleets you are considering
+> for the run. Listing all fleets, fleets unlikely to be used, or fleets with overlapping
+> configurations is not recommended.
 
 Submit the run:
 
@@ -300,8 +314,8 @@ $ curl "&lt;server URL&gt;/api/project/&lt;project name&gt;/fleets/list" \
 
 ??? info "Offers"
     To check available offers via the HTTP API, call
-    [`/runs/get_plan`](../reference/http/runs.md) with the same lightweight
-    task specification used by `dstack offer`:
+    [`/runs/get_plan`](../reference/http/runs.md) with `for_offers_only: true`
+    and the same lightweight task specification used by `dstack offer`:
 
     <div class="termy">
 
@@ -322,15 +336,16 @@ $ curl "&lt;server URL&gt;/api/project/&lt;project name&gt;/fleets/list" \
               }
             }
           },
-          "max_offers": 5
+          "max_offers": 5,
+          "for_offers_only": true
         }'
     ```
 
     </div>
 
-    If `fleets` is not set in the run configuration, offers are returned from
-    all configured backends. Use `"fleets": ["default"]` to restrict offers to
-    a fleet.
+    Before creating a backend fleet, omit `fleets` to explore matching offers from
+    configured backends. To inspect offers available through existing fleets,
+    set `fleets` in `configuration` (e.g. `"fleets": ["default"]`).
 
     To group offers by GPU and other fields, use the
     [gpus](../reference/http/gpus.md) API.
@@ -411,6 +426,7 @@ $ curl "&lt;server URL&gt;/api/project/&lt;project name&gt;/runs/apply" \
           "run_name": "hello-api",
           "configuration": {
             "type": "task",
+            "fleets": ["cpu-fleet"],
             "commands": ["echo hello world"]
           }
         }

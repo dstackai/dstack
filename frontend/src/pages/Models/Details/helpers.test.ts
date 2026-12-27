@@ -21,7 +21,7 @@ jest.mock('product', () => ({
 const model: IModelExtended = {
     name: 'Qwen/Qwen3.6-27B-FP8',
     project_name: 'exporter-proj',
-    endpoints: [{ project_name: 'importer-proj', base_url: 'https://gateway.example.com/importer-proj' }],
+    endpoint: { project_name: 'importer-proj', base_url: 'https://gateway.example.com/importer-proj' },
 };
 
 const makeUser = (globalRole: TUserRole): IUser => ({
@@ -63,24 +63,6 @@ describe('Model address', () => {
 });
 
 describe('Model code', () => {
-    test('is for the chosen project, else for the first of the projects that have the model', () => {
-        const twoProjects = {
-            ...model,
-            endpoints: [
-                ...model.endpoints,
-                { project_name: 'importer2-proj', base_url: 'https://gateway.example.com/importer2-proj' },
-            ],
-        };
-
-        expect(getPythonModelCode({ model: twoProjects })).toContain('base_url="https://gateway.example.com/importer-proj"');
-        expect(getPythonModelCode({ model: twoProjects, projectName: 'importer2-proj' })).toContain(
-            'base_url="https://gateway.example.com/importer2-proj"',
-        );
-        expect(getCurlModelCode({ model: twoProjects, projectName: 'importer2-proj' })).toContain(
-            'curl https://gateway.example.com/importer2-proj/chat/completions ',
-        );
-    });
-
     test('quotes in the name of a model end neither the Python string nor the curl body', () => {
         const quotedModel = { ...model, name: `it's a "model"` };
 

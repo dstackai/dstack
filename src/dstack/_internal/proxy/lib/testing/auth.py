@@ -22,4 +22,5 @@ def make_caller(project_name: str, token: str) -> ProxyCaller:
     return ProxyCaller(
         project_id=uuid.uuid5(uuid.NAMESPACE_DNS, project_name),
         user_id=uuid.uuid5(uuid.NAMESPACE_DNS, token),
+        owner_id=uuid.uuid5(uuid.NAMESPACE_DNS, f"owner.{project_name}"),
     )

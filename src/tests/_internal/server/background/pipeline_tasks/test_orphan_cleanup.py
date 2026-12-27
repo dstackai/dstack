@@ -5,9 +5,12 @@ from typing import Optional
 from unittest.mock import Mock, patch
 
 import pytest
+from nebius.api.nebius.billing.v1 import PricingPolicyStatus
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from dstack._internal.core.backends.base.compute import ComputeWithResourceListingSupport
+from dstack._internal.core.backends.nebius import resources as nebius_resources
+from dstack._internal.core.backends.nebius.compute import NebiusCompute
 from dstack._internal.core.errors import BackendError, NotYetTerminated
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import (
@@ -54,6 +57,7 @@ from dstack._internal.server.testing.common import (
     mock_lease,
 )
 from dstack._internal.utils.common import get_current_datetime
+from tests._internal.core.backends.nebius import test_compute as nebius_test
 
 LISTED_AT = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
 PROVIDER_REF = "abc123def456"
@@ -401,7 +405,7 @@ async def _lock(session: AsyncSession, orphan_cleanup: OrphanCleanupModel) -> Pi
     )
 
 
-def _patch_compute(compute: _ListingCompute):
+def _patch_compute(compute: ComputeWithResourceListingSupport):
     backend = Mock()
     backend.compute.return_value = compute
     return patch(
@@ -447,6 +451,62 @@ class TestOrphanCleanupWorker:
         events = await list_events(session)
         assert len(events) == 1
         assert events[0].message.startswith("Orphaned resources found in aws/us-east-1")
+
+    @pytest.mark.parametrize(
+        ("primary_id", "description", "expected_alert"),
+        [
+            (
+                None,
+                "pricing policy pricingpolicy-1",
+                f"Detected orphaned resources {PROVIDER_REF}"
+                " in test_project/nebius (nebius/us-central1): pricing policy pricingpolicy-1",
+            ),
+            (
+                "instance-1",
+                "instance instance-1 (gpu-h200-sxm 1gpu, RUNNING)",
+                f"Detected orphaned instance {PROVIDER_REF}"
+                " in test_project/nebius (nebius/us-central1):"
+                " instance instance-1 (gpu-h200-sxm 1gpu, RUNNING)",
+            ),
+        ],
+    )
+    async def test_report_mode_sentry_alert_identifies_leftover_resources(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker,
+        primary_id: Optional[str],
+        description: str,
+        expected_alert: str,
+    ):
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        orphan_cleanup = await _create_orphan_cleanup(
+            session,
+            project,
+            last_processed_at=get_current_datetime(),
+            backend_type=BackendType.NEBIUS,
+        )
+        await _create_instance_with_provider_ref(session, project, InstanceStatus.TERMINATED)
+        resource_group = ListedResourceGroup(
+            backend=BackendType.NEBIUS,
+            owner_type=OwnerType.INSTANCE,
+            provider_ref=PROVIDER_REF,
+            primary_id=primary_id,
+            region="us-central1",
+            created_at=LISTED_AT - timedelta(minutes=5),
+            description=description,
+            backend_data=None,
+        )
+        compute = _ListingCompute(ResourceListing(resource_groups=[resource_group]))
+        item = await _lock(session, orphan_cleanup)
+        with (
+            patch.object(settings, "ORPHAN_CLEANUP_MODE", OrphanCleanupMode.REPORT),
+            patch.object(orphan_cleanup_pipeline.sentry_sdk, "capture_message") as capture_message,
+            _patch_compute(compute),
+        ):
+            await worker.process(item)
+        capture_message.assert_called_once_with(expected_alert)
 
     @pytest.mark.parametrize(
         "activity",
@@ -595,6 +655,76 @@ class TestOrphanCleanupWorker:
         assert compute.deleted == [resource_group]
         events = await list_events(session)
         assert [e.message.split(" in ")[0] for e in events] == ["Orphaned resources deleted"]
+
+    async def test_nebius_policy_cleanup_stays_due_until_policy_is_absent(
+        self, test_db, session: AsyncSession, worker, mocker
+    ):
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        now = get_current_datetime()
+        clean_at = now - timedelta(hours=3)
+        orphan_cleanup = await _create_orphan_cleanup(
+            session,
+            project,
+            last_processed_at=now,
+            clean_at=clean_at,
+            clean_mode=OrphanCleanupMode.DELETE,
+            backend_type=BackendType.NEBIUS,
+        )
+        await _create_instance_with_provider_ref(
+            session, project, InstanceStatus.TERMINATED, created_at=now - timedelta(hours=2)
+        )
+        # A failed launch's policy can still be creating when orphan cleanup first sees it.
+        policy = nebius_test.make_pricing_policy(
+            name=nebius_test.make_name(PROVIDER_REF),
+            state=PricingPolicyStatus.State.STATE_CREATING,
+            created_at=now - timedelta(hours=2),
+        )
+        mocker.patch.object(settings, "ORPHAN_CLEANUP_MODE", OrphanCleanupMode.DELETE)
+        mocker.patch.object(NebiusCompute, "_sdk", Mock())
+        mocker.patch.object(NebiusCompute, "_region_to_project_id", {"eu-north1": "project-id"})
+        mocker.patch.object(nebius_resources, "list_disks", return_value=[])
+        mocker.patch.object(nebius_resources, "list_instances", return_value=[])
+        list_policies = mocker.patch.object(
+            nebius_resources, "list_pricing_policies", return_value=[policy]
+        )
+        mocker.patch.object(nebius_resources, "get_pricing_policy", return_value=policy)
+        # Keep the backend and resource deletion helper real; only mock the SDK boundary.
+        # An accepted delete request returns an operation, not confirmation of deletion.
+        client = mocker.patch.object(nebius_resources, "PricingPolicyServiceClient").return_value
+        delete_op = client.delete.return_value.wait.return_value
+        delete_op.done.return_value = False
+        delete_op.successful.return_value = False
+        with _patch_compute(nebius_test.make_compute()):
+            for state, expected_deletes in [
+                (PricingPolicyStatus.State.STATE_CREATING, 0),
+                (PricingPolicyStatus.State.STATE_ACTIVE, 1),
+                (PricingPolicyStatus.State.STATE_DELETING, 1),
+                # The asynchronous deletion failed; the policy remains and is retried.
+                (PricingPolicyStatus.State.STATE_ACTIVE, 2),
+            ]:
+                policy.status.state = state
+                await worker.process(await _lock(session, orphan_cleanup))
+                await session.refresh(orphan_cleanup)
+                assert orphan_cleanup.clean_at == clean_at
+                assert orphan_cleanup.cleanup_attempt == 0
+                assert client.delete.call_count == expected_deletes
+                assert await list_events(session) == []
+                await session.commit()
+                # There is no new project activity. A fresh worker must resume cleanup.
+                worker = OrphanCleanupWorker(
+                    queue=Mock(), heartbeater=Mock(), pipeline_hinter=Mock()
+                )
+                delete_op.done.return_value = True
+
+            assert list_policies.call_count == 4
+            list_policies.return_value = []
+            await worker.process(await _lock(session, orphan_cleanup))
+            await session.refresh(orphan_cleanup)
+            assert orphan_cleanup.clean_at is not None
+            assert orphan_cleanup.clean_at > clean_at
+            assert list_policies.call_count == 5
+            assert client.delete.call_count == 2
 
     async def test_keeps_backend_due_without_backoff_after_partial_listing(
         self, test_db, session: AsyncSession, worker

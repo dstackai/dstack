@@ -1,3 +1,4 @@
+from typing import Optional
 from unittest.mock import Mock
 
 import gpuhunt
@@ -497,3 +498,51 @@ class TestPerGroupOverrides:
         )
         assert ServiceJobConfigurator(run_spec, replica_group_name="a")._reservation() == "res-a"
         assert ServiceJobConfigurator(run_spec, replica_group_name="b")._reservation() == "res-b"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("image_config_mock")
+class TestReadinessGateEnv:
+    @pytest.mark.parametrize(
+        ("router_type", "worker_marked", "replica_group_name", "expected"),
+        [
+            pytest.param("dynamo", True, "worker", "8000", id="dynamo-worker"),
+            pytest.param("dynamo", True, "router", None, id="dynamo-router"),
+            pytest.param("dynamo", True, "etcd", None, id="dynamo-non-worker"),
+            pytest.param("dynamo", False, "worker", None, id="dynamo-unmarked-worker"),
+            pytest.param("smg", True, "worker", None, id="smg-worker"),
+        ],
+    )
+    async def test_sets_dynamo_system_port_for_dynamo_workers(
+        self,
+        router_type: str,
+        worker_marked: bool,
+        replica_group_name: str,
+        expected: Optional[str],
+    ):
+        worker_group: dict = {"name": "worker", "commands": ["worker"], "count": 1}
+        if worker_marked:
+            worker_group["worker"] = True
+        configuration = ServiceConfiguration.model_validate(
+            {
+                "type": "service",
+                "port": 8000,
+                "image": "debian",
+                "replicas": [
+                    {
+                        "name": "router",
+                        "commands": ["router"],
+                        "count": 1,
+                        "router": {"type": router_type},
+                    },
+                    {"name": "etcd", "commands": ["etcd"], "count": 1},
+                    worker_group,
+                ],
+            }
+        )
+        run_spec = get_run_spec(run_name="run", repo_id="id", configuration=configuration)
+        configurator = ServiceJobConfigurator(run_spec, replica_group_name=replica_group_name)
+
+        job_specs = await configurator.get_job_specs(replica_num=0)
+
+        assert job_specs[0].env.get("DYN_SYSTEM_PORT") == expected

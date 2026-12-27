@@ -176,6 +176,17 @@ export const userApi = createApi({
             providesTags: ['Billing'],
         }),
 
+        getUserBillingCard: builder.query<IBillingCard | null, { username: string }>({
+            query: ({ username }) => {
+                return {
+                    url: API.USER_BILLING.CARD(username),
+                    method: 'POST',
+                };
+            },
+
+            providesTags: ['Billing'],
+        }),
+
         userBillingCheckoutSession: builder.mutation<{ url: string }, { username: string; amount: number }>({
             query: ({ username, ...body }) => {
                 return {
@@ -198,6 +209,34 @@ export const userApi = createApi({
 
             invalidatesTags: ['Billing'],
         }),
+
+        // Returns the URL of the bank's page if the card has to be confirmed before the settings are saved.
+        userBillingSetAutoTopUp: builder.mutation<
+            { confirmation_url: string | null },
+            { username: string } & Pick<IAutoTopUp, 'enabled' | 'threshold' | 'amount'>
+        >({
+            query: ({ username, ...body }) => {
+                return {
+                    url: API.USER_BILLING.SET_AUTO_TOP_UP(username),
+                    method: 'POST',
+                    body,
+                };
+            },
+
+            invalidatesTags: ['Billing'],
+        }),
+
+        userBillingConfirmAutoTopUp: builder.mutation<void, { username: string; setup_intent: string }>({
+            query: ({ username, ...body }) => {
+                return {
+                    url: API.USER_BILLING.CONFIRM_AUTO_TOP_UP(username),
+                    method: 'POST',
+                    body,
+                };
+            },
+
+            invalidatesTags: ['Billing'],
+        }),
     }),
 });
 
@@ -214,6 +253,9 @@ export const {
     useGetUserPaymentsQuery,
     useAddUserPaymentMutation,
     useGetUserBillingInfoQuery,
+    useGetUserBillingCardQuery,
     useUserBillingCheckoutSessionMutation,
     useUserBillingPortalSessionMutation,
+    useUserBillingSetAutoTopUpMutation,
+    useUserBillingConfirmAutoTopUpMutation,
 } = userApi;

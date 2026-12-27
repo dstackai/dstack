@@ -22,6 +22,7 @@ from dstack._internal.core.models.instances import InstanceOfferWithAvailability
 from dstack._internal.core.models.profiles import SpotPolicy
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import Requirements, RunPlan, RunSpec, get_policy_map
+from dstack._internal.utils.common import format_price
 
 
 class OfferCommand(APIBaseCommand):
@@ -188,11 +189,7 @@ def _print_offers_header(
     props.add_column()  # value
 
     pretty_req = requirements.pretty_format(resources_only=True)
-    max_price = (
-        f"${requirements.max_price:3f}".rstrip("0").rstrip(".")
-        if requirements.max_price
-        else "off"
-    )
+    max_price = format_price(requirements.max_price) if requirements.max_price else "off"
 
     if requirements.spot is None:
         spot_policy = "auto"

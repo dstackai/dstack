@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { product } from 'product';
 
 import type { TableProps } from 'components';
 import { Alert, Header, ListEmptyMessage, NavigateLink, Table } from 'components';
@@ -8,7 +9,7 @@ import { useCollection } from 'hooks';
 import { getServerError } from 'libs';
 import { ROUTES } from 'routes';
 
-import { TModelExport, TModelExportProject } from './helpers';
+import { formatPrice, formatQuotas, PRICES, TModelExport, TModelExportProject } from './helpers';
 import { useModelExports } from './hooks';
 
 import { IModelExtended } from '../../List/types';
@@ -18,16 +19,9 @@ type TItem = TModelExport | TModelExportProject;
 
 const isExport = (item: TItem): item is TModelExport => 'projects' in item;
 
-type Props = {
-    model: IModelExtended;
-    // The user's projects and their import lists
-    projects: IProject[];
-    projectsImports: TProjectImports[];
-};
-
-export const ModelExports: React.FC<Props> = ({ model, projects, projectsImports }) => {
+export const ModelExports: React.FC<{ model: IModelExtended }> = ({ model }) => {
     const { t } = useTranslation();
-    const { modelExports, isLoading, error } = useModelExports(model, projects, projectsImports);
+    const { modelExports, isLoading, error } = useModelExports(model);
 
     const [collapsedExports, setCollapsedExports] = useState<TModelExport['export_name'][]>([]);
 
@@ -40,10 +34,37 @@ export const ModelExports: React.FC<Props> = ({ model, projects, projectsImports
         {
             id: 'project',
             header: t('models.project'),
-            cell: (item) =>
-                isExport(item) ? null : (
+            cell: (item) => {
+                if (isExport(item)) {
+                    return null;
+                }
+
+                return item.project_name === null ? (
+                    t('models.exports.all_projects')
+                ) : (
                     <NavigateLink href={ROUTES.PROJECT.DETAILS.FORMAT(item.project_name)}>{item.project_name}</NavigateLink>
-                ),
+                );
+            },
+        },
+    ];
+
+    // The export's prices and quotas are on its row. An export without them shows a dash
+    const policyColumns: TableProps.ColumnDefinition<TItem>[] = [
+        ...PRICES.map((price) => ({
+            id: `${price}_price`,
+            header: t(`models.exports.${price}_price`),
+            cell: (item: TItem) => {
+                if (!isExport(item)) {
+                    return null;
+                }
+
+                return item.policy?.prices ? formatPrice(item.policy.prices[price]) : '-';
+            },
+        })),
+        {
+            id: 'quotas',
+            header: t('models.exports.quotas'),
+            cell: (item) => (isExport(item) ? (item.policy && formatQuotas(item.policy.quotas)) || '-' : null),
         },
     ];
 
@@ -63,9 +84,10 @@ export const ModelExports: React.FC<Props> = ({ model, projects, projectsImports
     return (
         <Table
             {...collectionProps}
-            columnDefinitions={columns}
+            // Prices and quotas exist only where the server has billing
+            columnDefinitions={product.hasBilling ? [...columns, ...policyColumns] : columns}
             items={items}
-            trackBy={(item) => (isExport(item) ? item.export_name : `${item.export_name}/${item.project_name}`)}
+            trackBy={(item) => (isExport(item) ? item.export_name : `${item.export_name}/${item.project_name ?? ''}`)}
             // Exports are expanded until the user collapses them
             expandableRows={{
                 getItemChildren: (item) => (isExport(item) ? item.projects : []),

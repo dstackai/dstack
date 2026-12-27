@@ -21,6 +21,16 @@ class VerdaBackendConfig(CoreModel):
         Optional[List[str]],
         Field(description="The list of Verda regions. Omit to use all regions"),
     ] = None
+    experimental_instance_types: Annotated[
+        Optional[List[str]],
+        Field(
+            description=(
+                "The list of instance type names to allow provisioning in addition to"
+                " the standard supported instance families. Only works for instance types"
+                " included in `dstack`'s pricing catalog (`gpuhunt`)"
+            )
+        ),
+    ] = None
 
 
 class VerdaBackendConfigWithCreds(VerdaBackendConfig):

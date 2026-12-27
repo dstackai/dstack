@@ -38,6 +38,7 @@ from dstack._internal.server.background.pipeline_tasks.gateway_replicas import (
     GatewayReplicaPipeline,
     GatewayReplicaPipelineItem,
     GatewayReplicaWorker,
+    register_process_running_gateway_replica_hook,
 )
 from dstack._internal.server.models import (
     ExportedModelModel,
@@ -817,6 +818,44 @@ class TestGatewayReplicaWorkerRunning:
         await session.refresh(replica)
         assert replica.status == GatewayReplicaStatus.RUNNING
         assert replica.lock_token is None
+
+    async def test_calls_hooks_in_the_order_they_were_registered(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        project = await create_project(session=session)
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.RUNNING,
+        )
+        _lock_replica(replica)
+        await session.commit()
+        _get_client_mock(
+            mock_gateway_connection
+        ).get_state_summary.return_value = _get_state_summary(replica, [])
+        monkeypatch.setattr(gateway_replicas, "_PROCESS_RUNNING_GATEWAY_REPLICA_HOOKS", [])
+        calls = []
+        for name in ("first", "second", "third"):
+            register_process_running_gateway_replica_hook(
+                AsyncMock(side_effect=lambda *_, name=name: calls.append(name))
+            )
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        assert calls == ["first", "second", "third"]
 
 
 def _get_client_mock(mock_gateway_connection: AsyncMock) -> AsyncMock:
@@ -2499,7 +2538,7 @@ class TestGatewayReplicaWorkerRunningImportsSync:
     """
     Covers `_process_running_item`'s sync of imports: registering/unregistering imports
     so the gateway has one for each exported model that its services serve
-    and each importer project.
+    and each importer project, and one global import for each such model of a global export.
     """
 
     @pytest.fixture(autouse=True)
@@ -2768,6 +2807,159 @@ class TestGatewayReplicaWorkerRunningImportsSync:
         client_mock.unregister_import.assert_called_once_with(
             importer_project="importer", export_id=export.id, name="test-model"
         )
+
+    async def test_registers_and_unregisters_global_import(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="Exporter")
+        importer_projects = [
+            await create_project(session=session, owner=user, name=name)
+            for name in ("importer-1", "importer-2")
+        ]
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=importer_projects,
+            exported_fleets=[],
+            exported_models=["test-model"],
+            is_global=True,
+        )
+        export_id = export.id
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        client_mock.list_imports.return_value = []
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        # Once per model, whatever the number of projects that import the global export
+        client_mock.register_global_import.assert_called_once_with(
+            export_id=export_id, exporter_project="exporter", name="test-model"
+        )
+        client_mock.register_import.assert_not_called()
+        client_mock.unregister_global_import.assert_not_called()
+
+        # Second tick: the export is deleted.
+        client_mock.reset_mock()
+        client_mock.list_imports.return_value = [
+            ImportListItem(
+                importer_project=None,
+                export_id=export_id.hex,
+                exporter_project="exporter",
+                name="test-model",
+            )
+        ]
+        await session.delete(export)
+        await session.refresh(replica)
+        _lock_replica(replica)
+        await session.commit()
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.unregister_global_import.assert_called_once_with(
+            export_id=export_id, name="test-model"
+        )
+        client_mock.unregister_import.assert_not_called()
+        client_mock.register_global_import.assert_not_called()
+
+    async def test_registers_global_import_before_unregistering_import_of_export_made_global(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[],
+            exported_models=["test-model"],
+            is_global=True,
+        )
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        # Registered while the export named its importer project.
+        client_mock.list_imports.return_value = [
+            ImportListItem(
+                importer_project="importer",
+                export_id=export.id.hex,
+                exporter_project="exporter",
+                name="test-model",
+            )
+        ]
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_global_import.assert_called_once_with(
+            export_id=export.id, exporter_project="exporter", name="test-model"
+        )
+        client_mock.unregister_import.assert_called_once_with(
+            importer_project="importer", export_id=export.id, name="test-model"
+        )
+        client_mock.register_import.assert_not_called()
+        client_mock.unregister_global_import.assert_not_called()
+        # The importer project has the model all along.
+        called = [c[0] for c in client_mock.method_calls]
+        assert called.index("register_global_import") < called.index("unregister_import")
+
+    async def test_keeps_import_of_export_made_global_if_global_import_is_not_registered(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        gateway, replica = await self._create_gateway_and_replica(session, exporter_project)
+        await self._create_service_run(
+            session, exporter_project, user, gateway, "test-service", "test-model"
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[],
+            exported_models=["test-model"],
+            is_global=True,
+        )
+        client_mock = _get_client_mock(mock_gateway_connection)
+        client_mock.get_state_summary.return_value = _get_state_summary(replica, [])
+        client_mock.list_imports.return_value = [
+            ImportListItem(
+                importer_project="importer",
+                export_id=export.id.hex,
+                exporter_project="exporter",
+                name="test-model",
+            )
+        ]
+        # The gateway is not updated yet.
+        request = Request("POST", "http://gateway/api/registry/global-imports/register")
+        client_mock.register_global_import.side_effect = HTTPStatusError(
+            "Not Found", request=request, response=Response(404, request=request)
+        )
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        client_mock.register_global_import.assert_called_once()
+        client_mock.unregister_import.assert_not_called()
 
     async def test_syncs_services_but_not_imports_if_gateway_has_no_import_routes(
         self,
@@ -3146,6 +3338,69 @@ class TestGatewayReplicaWorkerProvisioning:
         assert replica_registration.is_registered is True
         events = await list_events(session)
         assert {"Service registered", "Service replica registered"} <= {e.message for e in events}
+
+    async def test_provisioning_calls_hooks_before_first_state_sync(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: GatewayReplicaWorker,
+        mock_gateway_connection: AsyncMock,
+        client_mock: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        monkeypatch.setattr(exports_service, "_EXPORTS_ENABLED", True)
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user, name="exporter")
+        importer_project = await create_project(session=session, owner=user, name="importer")
+        backend = await create_backend(session=session, project_id=project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+            wildcard_domain="example.com",
+        )
+        replica = await create_gateway_replica(
+            session=session,
+            gateway_id=gateway.id,
+            backend=backend,
+            status=GatewayReplicaStatus.PROVISIONING,
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        await create_service_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            gateway=gateway,
+            model=OpenAIChatModel(name="test-model", format="openai"),
+        )
+        await create_export(
+            session=session,
+            exporter_project=project,
+            importer_projects=[importer_project],
+            exported_fleets=[],
+            exported_models=["test-model"],
+        )
+        _lock_replica(replica)
+        await session.commit()
+        client_mock.list_imports.return_value = []
+        calls = []
+        hook = AsyncMock(side_effect=lambda *_: calls.append("hook"))
+        monkeypatch.setattr(gateway_replicas, "_PROCESS_RUNNING_GATEWAY_REPLICA_HOOKS", [hook])
+        client_mock.submit_gateway_config.side_effect = lambda *_: calls.append(
+            "submit_gateway_config"
+        )
+        client_mock.register_service.side_effect = lambda **_: calls.append("register_service")
+        client_mock.register_import.side_effect = lambda **_: calls.append("register_import")
+
+        await worker.process(_replica_to_pipeline_item(replica))
+
+        hook.assert_awaited_once_with(replica.id, mock_gateway_connection.return_value)
+        # A new replica has what the hooks give it before it gets its services and imports
+        assert calls == ["hook", "submit_gateway_config", "register_service", "register_import"]
+        await session.refresh(replica)
+        assert replica.status == GatewayReplicaStatus.RUNNING
 
     @pytest.mark.parametrize("failing_method", ["get_state_summary", "submit_gateway_config"])
     async def test_provisioning_to_terminating_if_state_sync_fails(

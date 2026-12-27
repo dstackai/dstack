@@ -19,4 +19,4 @@ class ServerProxyAuthProvider(BaseProxyAuthProvider):
             user, project = await get_project_member(self.session, project_name, token)
         except HTTPException:
             return None
-        return ProxyCaller(project_id=project.id, user_id=user.id)
+        return ProxyCaller(project_id=project.id, user_id=user.id, owner_id=project.owner_id)

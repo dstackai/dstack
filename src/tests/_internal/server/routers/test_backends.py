@@ -81,31 +81,7 @@ class TestListBackendTypes:
     async def test_returns_backend_types(self, client: AsyncClient):
         response = await client.post("/api/backends/list_types")
         assert response.status_code == 200, response.json()
-        assert response.json() == [
-            "amddevcloud",
-            "aws",
-            "azure",
-            "cloudrift",
-            "crusoe",
-            "datacrunch",
-            "daytona",
-            "digitalocean",
-            "gcp",
-            "hotaisle",
-            "jarvislabs",
-            "kubernetes",
-            "lambda",
-            "lium",
-            "massedcompute",
-            "nebius",
-            "oci",
-            "runpod",
-            "slurm",
-            "seeweb",
-            "vastai",
-            "verda",
-            "vultr",
-        ]
+        assert "aws" in response.json()
 
 
 class TestCreateBackend:

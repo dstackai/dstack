@@ -8,6 +8,7 @@ from dstack._internal.cli.utils.common import console
 from dstack._internal.core.models.gpus import GpuGroup
 from dstack._internal.core.models.profiles import SpotPolicy
 from dstack._internal.core.models.runs import Requirements, RunSpec, get_policy_map
+from dstack._internal.utils.common import format_price
 
 
 def print_gpu_json(
@@ -151,7 +152,7 @@ def print_filter_info(run_spec: RunSpec, group_by: List[str], project: str):
     )
 
     pretty_req = req.pretty_format(resources_only=True)
-    max_price = f"${req.max_price:3f}".rstrip("0").rstrip(".") if req.max_price else "-"
+    max_price = format_price(req.max_price) if req.max_price else "-"
 
     if req.spot is None:
         spot_policy = "auto"

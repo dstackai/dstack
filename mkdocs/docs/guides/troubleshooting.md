@@ -54,15 +54,15 @@ If you run `dstack apply` and don't see any instance offers, it means that
 `dstack` could not find instances that match the requirements in your configuration.
 Below are some of the reasons why this might happen.
 
-Feel free to use `dstack offer` to inspect available offers:
+Use `dstack offer` with `--fleet` to inspect offers available through the fleets
+selected for the run, using the run's resource filters. Repeat `--fleet` for multiple fleets:
 
 ```shell
-# All matching offers, ignoring fleet configurations
-$ dstack offer --gpu H100
-
-# Offers available through a specific fleet
 $ dstack offer --gpu H100 --fleet my-fleet
 ```
+
+If you are considering creating a new backend fleet, omit `--fleet` to explore
+matching offers from configured backends, without restricting them to existing fleet configurations.
 
 #### Cause 1: No backends
 

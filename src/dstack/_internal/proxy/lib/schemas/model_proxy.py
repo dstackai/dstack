@@ -45,6 +45,7 @@ class ChatCompletionsPassthroughRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     model: str
+    n: Optional[int] = None
     stream: Optional[bool] = None
     stream_options: Optional[ChatCompletionsStreamOptions] = None
 

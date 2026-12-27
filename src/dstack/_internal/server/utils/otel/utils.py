@@ -2,7 +2,6 @@ import re
 from typing import List, Optional
 
 from fastapi import FastAPI
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.prometheus import PrometheusMetricReader
@@ -17,6 +16,12 @@ from opentelemetry.sdk.trace.sampling import ParentBased
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+try:
+    from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
+except ImportError:
+    # opentelemetry<1.46.0. Drop when the lower bound is raised
+    from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 
 from dstack._internal import settings as core_settings
 from dstack._internal.server import settings

@@ -1,24 +1,11 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import {
-    Box,
-    Button,
-    ColumnLayout,
-    Container,
-    Header,
-    Link,
-    Loader,
-    Popover,
-    SpaceBetween,
-    StatusIndicator,
-    TokenVisibilityButton,
-} from 'components';
+import { Box, Button, ColumnLayout, Container, Header, Link, Loader, SpaceBetween, TokenField } from 'components';
 import { PermissionGuard } from 'components/PermissionGuard';
 
 import { useAppSelector, useBreadcrumbs, usePermissionGuard } from 'hooks';
-import { copyToClipboard, TOKEN_MASK } from 'libs';
 import { ROUTES } from 'routes';
 import { useDeleteUsersMutation, useGetUserQuery } from 'services/user';
 import { GlobalUserRole } from 'types';
@@ -26,8 +13,6 @@ import { GlobalUserRole } from 'types';
 import { selectUserData } from 'App/slice';
 
 import { PublicKeys } from '../PublicKeys';
-
-import styles from './styles.module.scss';
 
 export const Settings: React.FC = () => {
     const { t } = useTranslation();
@@ -38,7 +23,6 @@ export const Settings: React.FC = () => {
 
     const { isLoading, data } = useGetUserQuery({ name: paramUserName }, { skip: !params.userName });
     const [, { isLoading: isDeleting }] = useDeleteUsersMutation();
-    const [isTokenVisible, setIsTokenVisible] = useState(false);
 
     const [isAvailableDelete] = usePermissionGuard({ allowedGlobalRoles: [GlobalUserRole.ADMIN] });
 
@@ -59,10 +43,6 @@ export const Settings: React.FC = () => {
 
     const isDisabledUserEditing = () => {
         return isDeleting || (!isAvailableDelete && userData?.username !== paramUserName);
-    };
-
-    const onCopyToken = () => {
-        copyToClipboard(data?.creds.token ?? '');
     };
 
     return (
@@ -106,25 +86,9 @@ export const Settings: React.FC = () => {
                             <div>
                                 <Box variant="awsui-key-label">{t('users.token')}</Box>
 
-                                <div className={styles.token}>
-                                    <Popover
-                                        dismissButton={false}
-                                        position="top"
-                                        size="small"
-                                        triggerType="custom"
-                                        content={<StatusIndicator type="success">{t('users.token_copied')}</StatusIndicator>}
-                                    >
-                                        <Button formAction="none" iconName="copy" variant="link" onClick={onCopyToken} />
-                                    </Popover>
-
-                                    <div className={styles.tokenValue}>{isTokenVisible ? data.creds.token : TOKEN_MASK}</div>
-
-                                    <TokenVisibilityButton
-                                        visible={isTokenVisible}
-                                        onChange={setIsTokenVisible}
-                                        variant="inline-link"
-                                    />
-                                </div>
+                                <Box margin={{ top: 'xxs' }}>
+                                    <TokenField token={data.creds.token} />
+                                </Box>
                             </div>
                         </SpaceBetween>
                     </ColumnLayout>

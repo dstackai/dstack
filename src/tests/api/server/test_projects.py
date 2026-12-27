@@ -55,6 +55,19 @@ class TestProjectsAPIClientList:
         assert result.total_count == 1
         assert result.projects[0].project_name == "p"
 
+    def test_projects_list_omits_unset_fields_and_parses_info_list(self):
+        request = RequestRecorder(payload={"total_count": 1, "projects": [PROJECT_PAYLOAD]})
+        client = ProjectsAPIClient(_request=request, _logger=logging.getLogger("test"))
+
+        result = client.list(return_total_count=True)
+
+        assert json.loads(get_or_error(request.last_body)) == {
+            "include_not_joined": True,
+            "return_total_count": True,
+        }
+        assert result.total_count == 1
+        assert result.projects[0].project_name == "p"
+
     def test_projects_list_parses_list_response(self):
         request = RequestRecorder(payload=[PROJECT_PAYLOAD])
         client = ProjectsAPIClient(_request=request, _logger=logging.getLogger("test"))

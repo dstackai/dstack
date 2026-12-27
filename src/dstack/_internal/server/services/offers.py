@@ -2,6 +2,7 @@ import asyncio
 import heapq
 import itertools
 import time
+from collections import deque
 from collections.abc import Container, Iterable, Iterator
 from typing import List, Literal, Optional, Tuple, TypeVar, Union
 
@@ -169,6 +170,29 @@ def merge_offer_iterables(
     return heapq.merge(*iterables, key=lambda i: i[1].price)
 
 
+def pop_next_offer(
+    offers: deque[tuple[T, InstanceOfferWithAvailability]],
+    deferred_offers: list[tuple[T, InstanceOfferWithAvailability]],
+    new_offers_allowed: bool,
+) -> Optional[tuple[T, InstanceOfferWithAvailability]]:
+    """
+    Pops the offer to try next: the cheapest of `deferred_offers` if it costs no more than
+    the first of `offers`, otherwise the first of `offers`. `deferred_offers` are the offers
+    to try again at a higher price, see `NoCapacityAtPriceError`.
+    If `new_offers_allowed` is `False`, only `deferred_offers` are popped.
+    Returns `None` if no offer is left to try.
+    """
+    deferred_offers.sort(key=lambda i: i[1].price)
+    new_offer = offers[0] if new_offers_allowed and len(offers) > 0 else None
+    if len(deferred_offers) > 0 and (
+        new_offer is None or deferred_offers[0][1].price <= new_offer[1].price
+    ):
+        return deferred_offers.pop(0)
+    if new_offer is not None:
+        return offers.popleft()
+    return None
+
+
 def is_divisible_into_blocks(
     cpu_count: int, gpu_count: int, blocks: Union[int, Literal["auto"]]
 ) -> tuple[bool, int]:
@@ -190,20 +214,9 @@ def is_divisible_into_blocks(
 def generate_shared_offer(
     offer: InstanceOfferWithAvailability, blocks: int, total_blocks: int
 ) -> InstanceOfferWithAvailability:
-    full_resources = offer.instance.resources
-    resources = Resources(
-        cpus=full_resources.cpus // total_blocks * blocks,
-        memory_mib=full_resources.memory_mib // total_blocks * blocks,
-        gpus=full_resources.gpus[: len(full_resources.gpus) // total_blocks * blocks],
-        spot=full_resources.spot,
-        disk=full_resources.disk,
-    )
     return InstanceOfferWithAvailability(
         backend=offer.backend,
-        instance=InstanceType(
-            name=offer.instance.name,
-            resources=resources,
-        ),
+        instance=get_shared_instance_type(offer.instance, blocks, total_blocks),
         region=offer.region,
         price=offer.price,
         backend_data=offer.backend_data,
@@ -211,6 +224,24 @@ def generate_shared_offer(
         blocks=blocks,
         total_blocks=total_blocks,
     )
+
+
+def get_shared_instance_type(
+    instance_type: InstanceType, blocks: int, total_blocks: int
+) -> InstanceType:
+    """
+    Returns the share of `blocks` out of `total_blocks` of the instance type's resources.
+    """
+    full_resources = instance_type.resources
+    resources = Resources(
+        cpu_arch=full_resources.cpu_arch,
+        cpus=full_resources.cpus // total_blocks * blocks,
+        memory_mib=full_resources.memory_mib // total_blocks * blocks,
+        gpus=full_resources.gpus[: len(full_resources.gpus) // total_blocks * blocks],
+        spot=full_resources.spot,
+        disk=full_resources.disk,
+    )
+    return InstanceType(name=instance_type.name, resources=resources)
 
 
 def get_instance_offer_with_restricted_az(
@@ -273,6 +304,9 @@ def _filter_offers(
             ]
             if not new_offer.availability_zones:
                 continue
+            # If the price depends on the zone, `price` may now be lower than the price of
+            # any zone left. The backend then has nothing to try at `price` and reports
+            # the offer's next price, see `NoCapacityAtPriceError`.
             offer = new_offer
         # Offer is futher filtered against volumes AZs in Compute implementation, see
         # ComputeWithCreateInstanceSupport._restrict_instance_offer_az_to_volumes_az()

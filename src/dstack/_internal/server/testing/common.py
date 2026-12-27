@@ -133,6 +133,7 @@ from dstack._internal.server.models import (
     PlacementGroupModel,
     ProbeModel,
     ProjectModel,
+    ReadinessGateModel,
     RepoCredsModel,
     RepoModel,
     RunModel,
@@ -148,6 +149,7 @@ from dstack._internal.server.services.permissions import (
     get_default_permissions,
     set_default_permissions,
 )
+from dstack._internal.server.services.readiness_gates import ROUTABLE_READINESS_GATE_TYPE
 from dstack._internal.server.services.runner.client import RunnerJobSubmissionMismatchError
 from dstack._internal.server.services.services.options import get_service_options
 from dstack._internal.server.services.users import get_token_hash
@@ -620,6 +622,8 @@ def get_job_runtime_data(
     memory: Optional[float] = None,
     ports: Optional[dict[int, int]] = None,
     offer: Optional[InstanceOfferWithAvailability] = None,
+    blocks: Optional[int] = None,
+    total_blocks: Optional[int] = None,
     volume_names: Optional[list[str]] = None,
     working_dir: Optional[str] = None,
     username: Optional[str] = None,
@@ -631,6 +635,8 @@ def get_job_runtime_data(
         memory=Memory(memory) if memory is not None else None,
         ports=ports,
         offer=offer,
+        blocks=blocks,
+        total_blocks=total_blocks,
         volume_names=volume_names,
         working_dir=working_dir,
         username=username,
@@ -727,6 +733,18 @@ async def create_probe(
     return probe
 
 
+async def create_readiness_gate(
+    session: AsyncSession,
+    job: JobModel,
+    type: str = ROUTABLE_READINESS_GATE_TYPE,
+    opened: bool = False,
+) -> ReadinessGateModel:
+    gate = ReadinessGateModel(job=job, type=type, opened=opened)
+    session.add(gate)
+    await session.commit()
+    return gate
+
+
 async def create_gateway(
     session: AsyncSession,
     project_id: UUID,
@@ -786,7 +804,7 @@ async def create_gateway_replica(
     session: AsyncSession,
     backend: BackendModel,
     gateway_id: Optional[UUID] = None,
-    ip_address: Optional[str] = "1.1.1.1",
+    ip_address: Optional[str] = "192.0.2.1",
     region: Optional[str] = "us",
     instance_id: Optional[str] = "i-1234567890",
     ssh_private_key: str = "",
@@ -986,7 +1004,12 @@ async def create_instance(
         instance_id = uuid.uuid4()
     if region is None:
         region = "" if backend == BackendType.KUBERNETES else "eu-west"
+    if offer == "auto":
+        offer = get_instance_offer_with_availability(
+            backend=backend, region=region, spot=spot, price=price
+        )
     if job_provisioning_data == "auto":
+        # Like most backends, provision what the offer has
         job_provisioning_data = get_job_provisioning_data(
             dockerized=True,
             backend=backend,
@@ -995,10 +1018,8 @@ async def create_instance(
             spot=spot,
             hostname="running_instance.ip",
             internal_ip=None,
-        )
-    if offer == "auto":
-        offer = get_instance_offer_with_availability(
-            backend=backend, region=region, spot=spot, price=price
+            instance_type=offer.instance if offer is not None else None,
+            price=offer.price if offer is not None else price,
         )
     if profile is None:
         profile = Profile(name="test_name")
@@ -1111,6 +1132,24 @@ def get_instance_offer_with_availability(
         blocks=blocks,
         total_blocks=total_blocks,
     )
+
+
+def get_instance_offer_with_zone_prices(
+    zone_prices: Dict[str, float],
+    backend: BackendType = BackendType.AWS,
+    region: str = "eu-west",
+) -> InstanceOfferWithAvailability:
+    """
+    Returns an offer whose price depends on the availability zone, e.g. AWS spot.
+    """
+    offer = get_instance_offer_with_availability(
+        backend=backend,
+        region=region,
+        availability_zones=list(zone_prices),
+        price=min(zone_prices.values()),
+    )
+    offer.availability_zone_prices = dict(zone_prices)
+    return offer
 
 
 def get_remote_connection_info(

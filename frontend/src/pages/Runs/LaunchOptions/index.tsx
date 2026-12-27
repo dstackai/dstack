@@ -3,27 +3,10 @@ import { Trans, useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { product } from 'product';
 
-import {
-    Box,
-    Button,
-    Cards,
-    Code,
-    Container,
-    ContentLayout,
-    FormField,
-    Header,
-    InfoLink,
-    Popover,
-    PropertyFilter,
-    SpaceBetween,
-    Spinner,
-    StatusIndicator,
-    TokenVisibilityButton,
-} from 'components';
+import { Box, Button, Cards, Container, ContentLayout, FormField, Header, InfoLink, SpaceBetween, Spinner } from 'components';
 
 import { QUICK_START_URL } from 'consts';
 import { useBreadcrumbs, useHelpPanel } from 'hooks';
-import { copyToClipboard } from 'libs';
 import { tokensToSearchParams } from 'libs/filters';
 import { ROUTES } from 'routes';
 import { useLazyGetGpusListQuery } from 'services/gpu';
@@ -32,16 +15,15 @@ import { useGetAllTemplatesQuery } from 'services/templates';
 
 import { getRequestParams } from 'pages/Offers/List';
 import { getOfferFilters, toRangeTokens, useFilters } from 'pages/Offers/List/hooks/useFilters';
+import { NoProjectsMessage, useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
 import { useCheckAvailableProjectPermission } from 'pages/Project/hooks/useCheckAvailableProjectPermission';
-import { useConfigProjectCliCommand } from 'pages/Project/hooks/useConfigProjectCliComand';
 
 import { AGENTS_INFO, CLI_INFO, getTemplatesInfo } from './constants';
 import { getApplyCommand } from './helpers';
+import { CopyableCode, LaunchAgentsPanel, LaunchCliPanel, LaunchFilter } from './shared';
 
 import styles from './styles.module.scss';
 
-const INSTALL_COMMAND = 'uv tool install dstack -U';
-const SKILLS_COMMAND = 'npx skills add dstackai/dstack';
 // The page layout's padding below the content.
 const PAGE_BOTTOM_PADDING = 40;
 // Matches the breakpoint in styles.module.scss where the columns stack.
@@ -75,17 +57,15 @@ export const LaunchOptions: FC = () => {
         setGpus(data.gpus);
     };
 
-    const {
-        filteringRequestParams,
-        clearFilter,
-        propertyFilterRef,
-        propertyFilterQuery,
-        onChangePropertyFilter,
-        filteringOptions,
-        filteringProperties,
-        filteringStatusType,
-        handleLoadItems,
-    } = useFilters({ gpus, withSearchParams: false, showFleetFilter: true, defaultFilters: initialFilters, loadGpus });
+    const filters = useFilters({
+        gpus,
+        withSearchParams: false,
+        showFleetFilter: true,
+        defaultFilters: initialFilters,
+        loadGpus,
+    });
+
+    const { propertyFilterQuery, filteringRequestParams } = filters;
 
     // The filter owns the URL, apart from the selected template.
     useEffect(() => {
@@ -112,9 +92,19 @@ export const LaunchOptions: FC = () => {
         { skip: !product.hasTemplates || !projectName },
     );
 
+    const hasNoProjects = useHasNoProjects();
+
     const renderWaysToLaunch = () => {
         if (!projectName) {
-            return <Box color="text-body-secondary">{t('runs.launch_page.select_project')}</Box>;
+            return (
+                <Box color="text-body-secondary">
+                    {hasNoProjects ? (
+                        <NoProjectsMessage message={t('projects.run.no_projects_message_text')} />
+                    ) : (
+                        t('runs.launch_page.select_project')
+                    )}
+                </Box>
+            );
         }
 
         // Templates are an Enterprise feature; without them, the CLI is the only way to launch.
@@ -133,37 +123,7 @@ export const LaunchOptions: FC = () => {
     return (
         <ContentLayout header={<Header variant="h1">{t('runs.launch_page.title')}</Header>}>
             <SpaceBetween size="l">
-                <div className={styles.filter}>
-                    <PropertyFilter
-                        ref={propertyFilterRef}
-                        query={propertyFilterQuery}
-                        onChange={onChangePropertyFilter}
-                        customFilterActions={
-                            <Button variant="link" formAction="none" onClick={clearFilter}>
-                                {t('common.clearFilter')}
-                            </Button>
-                        }
-                        expandToViewport
-                        hideOperations
-                        i18nStrings={{
-                            clearFiltersText: t('common.clearFilter'),
-                            filteringAriaLabel: t('offer.filter_property_placeholder'),
-                            filteringPlaceholder: t('offer.filter_property_placeholder'),
-                        }}
-                        filteringOptions={
-                            product.hasTemplates
-                                ? filteringOptions
-                                : filteringOptions.filter(({ propertyKey }) => propertyKey === 'project_name')
-                        }
-                        filteringProperties={
-                            product.hasTemplates
-                                ? filteringProperties
-                                : filteringProperties.filter(({ key }) => key === 'project_name')
-                        }
-                        filteringStatusType={filteringStatusType}
-                        onLoadItems={handleLoadItems}
-                    />
-                </div>
+                <LaunchFilter filters={filters} keys={product.hasTemplates ? undefined : ['project_name']} />
 
                 {renderWaysToLaunch()}
             </SpaceBetween>
@@ -190,88 +150,48 @@ const Columns: FC<{ projectName: string; templates: ITemplate[] }> = ({ projectN
     );
 };
 
-const CliColumn: FC<{ projectName: string }> = ({ projectName }) => (
-    <div className={styles.cliColumn}>
-        <div className={styles.cliFill}>
-            <CliPanel projectName={projectName} />
+const CliColumn: FC<{ projectName: string }> = ({ projectName }) => {
+    const { t } = useTranslation();
+    const [openHelpPanel] = useHelpPanel();
+
+    return (
+        <div className={styles.cliColumn}>
+            <div className={styles.cliFill}>
+                <CliPanel projectName={projectName} />
+            </div>
+            <LaunchAgentsPanel
+                title={t('runs.launch_page.agents_title')}
+                description={
+                    <Trans i18nKey="runs.launch_page.agents_description" components={{ code: <Box variant="code" /> }} />
+                }
+                info={<InfoLink onFollow={() => openHelpPanel(AGENTS_INFO)} />}
+            />
         </div>
-        <AgentsPanel />
-    </div>
-);
+    );
+};
 
 const CliPanel: FC<{ projectName: string }> = ({ projectName }) => {
     const { t } = useTranslation();
     const [searchParams] = useSearchParams();
     const [openHelpPanel] = useHelpPanel();
-    const [configCliCommand, copyCliCommand, isTokenVisible, setIsTokenVisible] = useConfigProjectCliCommand({ projectName });
 
     return (
-        <Container
-            fitHeight
-            header={
-                <Header
-                    variant="h2"
-                    info={<InfoLink onFollow={() => openHelpPanel(CLI_INFO)} />}
-                    actions={
-                        <Button href={QUICK_START_URL} target="_blank" iconName="external" iconAlign="right">
-                            {t('runs.launch_page.docs')}
-                        </Button>
-                    }
-                >
-                    {t('runs.launch_page.cli_title')}
-                </Header>
-            }
+        <LaunchCliPanel
+            projectName={projectName}
+            title={t('runs.launch_page.cli_title')}
+            info={<InfoLink onFollow={() => openHelpPanel(CLI_INFO)} />}
+            docsUrl={QUICK_START_URL}
         >
-            <SpaceBetween size="m">
-                <FormField label={t('runs.launch_page.cli_install')}>
-                    <CopyableCode command={INSTALL_COMMAND} />
-                </FormField>
+            <FormField label={t('runs.launch_page.cli_define')} info={<InfoLink onFollow={() => openHelpPanel(CLI_INFO)} />}>
+                <Box>
+                    <Trans i18nKey="runs.launch_page.cli_define_text" components={{ code: <Box variant="code" /> }} />
+                </Box>
+            </FormField>
 
-                <FormField label={t('runs.launch_page.cli_add_project')}>
-                    <CopyableCode
-                        command={configCliCommand}
-                        onCopy={copyCliCommand}
-                        actions={<TokenVisibilityButton visible={isTokenVisible} onChange={setIsTokenVisible} />}
-                    />
-                </FormField>
-
-                <FormField
-                    label={t('runs.launch_page.cli_define')}
-                    info={<InfoLink onFollow={() => openHelpPanel(CLI_INFO)} />}
-                >
-                    <Box>
-                        <Trans i18nKey="runs.launch_page.cli_define_text" components={{ code: <Box variant="code" /> }} />
-                    </Box>
-                </FormField>
-
-                <FormField label={t('runs.launch_page.cli_apply')}>
-                    <CopyableCode command={getApplyCommand(searchParams)} />
-                </FormField>
-            </SpaceBetween>
-        </Container>
-    );
-};
-
-const AgentsPanel: FC = () => {
-    const { t } = useTranslation();
-    const [openHelpPanel] = useHelpPanel();
-
-    return (
-        <Container
-            header={
-                <Header
-                    variant="h2"
-                    description={
-                        <Trans i18nKey="runs.launch_page.agents_description" components={{ code: <Box variant="code" /> }} />
-                    }
-                    info={<InfoLink onFollow={() => openHelpPanel(AGENTS_INFO)} />}
-                >
-                    {t('runs.launch_page.agents_title')}
-                </Header>
-            }
-        >
-            <CopyableCode command={SKILLS_COMMAND} />
-        </Container>
+            <FormField label={t('runs.launch_page.cli_apply')}>
+                <CopyableCode command={getApplyCommand(searchParams)} />
+            </FormField>
+        </LaunchCliPanel>
     );
 };
 
@@ -389,34 +309,4 @@ const useHeightToWindowBottom = (ref: React.RefObject<HTMLElement>): number | un
     }, []);
 
     return height;
-};
-
-const CopyableCode: FC<{ command: string; onCopy?: () => void; actions?: React.ReactNode }> = ({
-    command,
-    onCopy = () => copyToClipboard(command),
-    actions,
-}) => {
-    const { t } = useTranslation();
-
-    return (
-        <div className={styles.codeWrapper}>
-            <Code className={styles.code}>{command}</Code>
-
-            <div className={styles.copy}>
-                <SpaceBetween direction="horizontal" size="xs">
-                    {actions}
-
-                    <Popover
-                        dismissButton={false}
-                        position="top"
-                        size="small"
-                        triggerType="custom"
-                        content={<StatusIndicator type="success">{t('common.copied')}</StatusIndicator>}
-                    >
-                        <Button formAction="none" iconName="copy" variant="normal" onClick={onCopy} />
-                    </Popover>
-                </SpaceBetween>
-            </div>
-        </div>
-    );
 };

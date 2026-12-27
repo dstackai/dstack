@@ -122,6 +122,7 @@ export const PublicKeys: React.FC = () => {
                         actions={
                             <SpaceBetween size="xs" direction="horizontal">
                                 <ButtonWithConfirmation
+                                    variant="danger-normal"
                                     disabled={!selectedItems.length || isDeleting}
                                     onClick={handleDelete}
                                     confirmTitle={t('users.public_keys.delete_confirm_title')}

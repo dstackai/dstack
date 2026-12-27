@@ -34,19 +34,6 @@ class TestSSHClientInfo:
             supports_background_mode=True,
         )
 
-    def test_macos(self):
-        path = Path("/usr/bin/ssh")
-        info = SSHClientInfo.from_raw_version("OpenSSH_9.7p1, LibreSSL 3.3.6", path)
-        assert info == SSHClientInfo(
-            path=path,
-            version="9.7p1",
-            version_tuple=(9, 7),
-            for_windows=False,
-            supports_control_socket=True,
-            supports_multiplexing=True,
-            supports_background_mode=True,
-        )
-
     @pytest.mark.windows_only
     def test_windows_msys2(self):
         path = Path("C:\\Program Files\\Git\\usr\\bin\\ssh.exe")

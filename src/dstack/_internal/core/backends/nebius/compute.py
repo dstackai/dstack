@@ -5,7 +5,8 @@ import time
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from decimal import ROUND_CEILING, Decimal
+from datetime import datetime, timedelta
+from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from functools import cached_property
 from typing import List, Optional
 
@@ -14,6 +15,7 @@ from cachetools.keys import hashkey
 from grpc import StatusCode
 from nebius.aio.service_error import RequestError
 from nebius.api.nebius.billing.v1 import PricingPolicy, PricingPolicyStatus
+from nebius.api.nebius.billing.v1alpha1 import SpotPriceSeries
 from nebius.api.nebius.capacity.v1 import ResourceAdvice, ResourceAdviceStatus
 from nebius.api.nebius.common.v1 import ResourceMetadata
 from nebius.api.nebius.compute.v1 import Disk, DiskStatus, Instance, InstanceStatus
@@ -30,6 +32,7 @@ from dstack._internal.core.backends.base.compute import (
     ComputeWithPlacementGroupSupport,
     ComputeWithPrivilegedSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithSpotPriceHistorySupport,
     generate_unique_instance_name,
     get_user_data,
     is_valid_provider_ref,
@@ -57,6 +60,11 @@ from dstack._internal.core.models.backends.orphans import (
     ResourceListing,
     ResourceListingFailure,
 )
+from dstack._internal.core.models.backends.spot_prices import (
+    SpotInstancePeriod,
+    SpotPrice,
+    SpotPriceHistory,
+)
 from dstack._internal.core.models.common import (
     CoreModel,
     validate_extra_ignore,
@@ -67,6 +75,7 @@ from dstack._internal.core.models.instances import (
     InstanceConfiguration,
     InstanceOffer,
     InstanceOfferWithAvailability,
+    InstanceType,
 )
 from dstack._internal.core.models.placement import (
     PlacementGroup,
@@ -75,7 +84,7 @@ from dstack._internal.core.models.placement import (
 )
 from dstack._internal.core.models.resources import Memory, Range
 from dstack._internal.core.models.runs import JobProvisioningData
-from dstack._internal.utils.common import get_or_error
+from dstack._internal.utils.common import get_current_datetime, get_or_error
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -85,11 +94,10 @@ CONFIGURABLE_DISK_SIZE = Range[Memory](
 )
 RESOURCE_ADVICE_CACHE_TTL = 600
 """Seconds to cache tenant advice across offer refreshes; matches AWS's quota cache."""
-WAIT_FOR_DISK_TIMEOUT = 20
 WAIT_FOR_PRICING_POLICY_TIMEOUT = 30
+WAIT_FOR_PRICING_POLICY_UPDATE_INTERVAL = 1
 WAIT_FOR_INSTANCE_TIMEOUT = 30
 WAIT_FOR_INSTANCE_UPDATE_INTERVAL = 2.5
-DELETE_INSTANCE_TIMEOUT = 25
 DOCKER_DAEMON_CONFIG = {
     "runtimes": {"nvidia": {"args": [], "path": "nvidia-container-runtime"}},
     # Workaround for https://github.com/NVIDIA/nvidia-container-toolkit/issues/48
@@ -118,8 +126,25 @@ PROVIDER_NAME_LABEL_KEY = "dstack_provider_name"
 """
 The label that groups resources created by one `create_instance()` call for orphan cleanup.
 Its value is the provider resource name that dstack generated for the call and that
-the disk, the pricing policy, and the instance share. Unlike the name itself, it survives
+the boot disk and the instance share. Unlike the name itself, it survives
 renaming the resource.
+"""
+PRICING_POLICY_NAME_PREFIX = "dstack-spot"
+"""
+The name prefix of pricing policies that spot instances share. Their names have no
+`provider_ref`, so orphan cleanup ignores them.
+"""
+UNUSED_PRICING_POLICY_MIN_AGE = timedelta(hours=1)
+"""
+How long a pricing policy is kept after its creation even if no instance references it:
+a policy is created before the instance that will reference it.
+"""
+PRICING_POLICY_MAX_PRICE_LIMIT = Decimal("89.999")
+"""The highest max price per GPU that Nebius accepts in a pricing policy."""
+SPOT_PRICE_HISTORY_PERIOD = timedelta(days=30) - timedelta(hours=1)
+"""
+Nebius keeps the spot prices of the last 30 days and rejects a request that starts earlier.
+An hour less, so that a request stays within them.
 """
 
 
@@ -131,6 +156,7 @@ class NebiusCompute(
     ComputeWithMultinodeSupport,
     ComputeWithPlacementGroupSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithSpotPriceHistorySupport,
     Compute,
 ):
     def __init__(
@@ -253,14 +279,13 @@ class NebiusCompute(
         instance_config: InstanceConfiguration,
         placement_group: Optional[PlacementGroup],
     ) -> JobProvisioningData:
-        # NOTE: This method can block for a long time as it waits for the boot disk to be created
-        # and the instance to enter the STARTING state. This has to be done in create_instance so
-        # that we can handle quota and availability errors that may occur even after creating an
-        # instance.
-        # The disk, the pricing policy, and the instance share this name. Pricing policies
-        # don't keep labels, so orphan cleanup finds them by `provider_ref` in the name.
+        # NOTE: This method can block for a long time as it waits for the instance to enter
+        # the STARTING state. This has to be done in create_instance so that we can handle quota
+        # and availability errors that may occur even after creating an instance.
+        # The boot disk and the instance share this name.
         instance_name = generate_unique_instance_name(instance_config, with_provider_ref=True)
         platform, preset = instance_offer.instance.name.split()
+        project_id = self._region_to_project_id[instance_offer.region]
         offer_backend_data = validate_extra_ignore(
             NebiusOfferBackendData, instance_offer.backend_data
         )
@@ -288,101 +313,52 @@ class NebiusCompute(
         if instance_config.provider_ref is not None:
             labels[PROVIDER_REF_TAG_KEY] = instance_config.provider_ref
             labels[PROVIDER_NAME_LABEL_KEY] = instance_name
-        create_disk_op = resources.create_disk(
+        pricing_policy_id = None
+        max_price = None
+        if (
+            instance_offer.instance.resources.spot
+            and not offer_backend_data.is_preemptible_flat_rate
+            and instance_config.max_price is not None
+        ):
+            pricing_policy_max_price = _get_pricing_policy_max_price(
+                instance_offer, instance_config.max_price
+            )
+            pricing_policy_id = _get_or_create_pricing_policy(
+                self._sdk,
+                project_id=project_id,
+                platform=platform,
+                max_price=pricing_policy_max_price,
+            )
+            max_price = float(pricing_policy_max_price * _get_price_units(instance_offer.instance))
+        create_instance_op = resources.create_instance(
             sdk=self._sdk,
             name=instance_name,
-            project_id=self._region_to_project_id[instance_offer.region],
-            size_mib=instance_offer.instance.resources.disk.size_mib,
+            project_id=project_id,
+            user_data=get_user_data(
+                instance_config.get_public_keys(),
+                backend_specific_commands=SETUP_COMMANDS,
+            ),
+            platform=platform,
+            preset=preset,
+            cluster_id=cluster_id,
+            disk_size_mib=instance_offer.instance.resources.disk.size_mib,
             image_family="ubuntu24.04-cuda13.0",
+            subnet_id=self._get_subnet_id(instance_offer.region),
+            preemptible=instance_offer.instance.resources.spot,
+            pricing_policy_id=pricing_policy_id,
             labels=labels,
         )
-        create_instance_op = None
-        create_pricing_policy_op = None
         try:
-            logger.debug("Blocking until disk %s is created", create_disk_op.resource_id)
-            resources.wait_for_operation(create_disk_op, timeout=WAIT_FOR_DISK_TIMEOUT)
-            if not create_disk_op.successful():
-                raise ProvisioningError(
-                    "Create disk operation failed."
-                    f" {resources.get_operation_error(create_disk_op)}"
-                )
-            if (
-                instance_offer.instance.resources.spot
-                and not offer_backend_data.is_preemptible_flat_rate
-            ):
-                create_pricing_policy_op = resources.create_pricing_policy(
-                    sdk=self._sdk,
-                    name=instance_name,
-                    project_id=self._region_to_project_id[instance_offer.region],
-                    platform=platform,
-                    # Prevent the spot price from growing above what dstack shows
-                    max_price=str(_get_pricing_policy_max_price(instance_offer)),
-                )
-                resources.wait_for_operation(
-                    create_pricing_policy_op, timeout=WAIT_FOR_PRICING_POLICY_TIMEOUT
-                )
-                if not create_pricing_policy_op.successful():
-                    raise ProvisioningError(
-                        "Create pricing policy operation failed."
-                        f" {resources.get_operation_error(create_pricing_policy_op)}"
-                    )
-            create_instance_op = resources.create_instance(
-                sdk=self._sdk,
-                name=instance_name,
-                project_id=self._region_to_project_id[instance_offer.region],
-                user_data=get_user_data(
-                    instance_config.get_public_keys(),
-                    backend_specific_commands=SETUP_COMMANDS,
-                ),
-                platform=platform,
-                preset=preset,
-                cluster_id=cluster_id,
-                disk_id=create_disk_op.resource_id,
-                subnet_id=self._get_subnet_id(instance_offer.region),
-                preemptible=instance_offer.instance.resources.spot,
-                pricing_policy_id=(
-                    create_pricing_policy_op.resource_id
-                    if create_pricing_policy_op is not None
-                    else None
-                ),
-                labels=labels,
-            )
             _wait_for_instance(self._sdk, create_instance_op)
         except BaseException:
-            # Best-effort rollback. It may leave resources behind, e.g. the boot disk if
-            # the instance is not deleted within DELETE_INSTANCE_TIMEOUT. This is accepted:
-            # leftovers carry provider_ref in labels or names and are handled by orphan cleanup.
-            if create_instance_op is not None:
-                try:
-                    with resources.ignore_errors([StatusCode.NOT_FOUND]):
-                        delete_instance_op = resources.delete_instance(
-                            self._sdk, create_instance_op.resource_id
-                        )
-                        resources.wait_for_operation(
-                            delete_instance_op, timeout=DELETE_INSTANCE_TIMEOUT
-                        )
-                except Exception as e:
-                    logger.exception(
-                        "Could not delete instance %s: %s", create_instance_op.resource_id, e
-                    )
-            if create_pricing_policy_op is not None:
-                try:
-                    with resources.ignore_errors([StatusCode.NOT_FOUND]):
-                        resources.delete_pricing_policy(
-                            self._sdk, create_pricing_policy_op.resource_id
-                        )
-                except Exception as e:
-                    logger.exception(
-                        "Could not delete pricing policy %s: %s",
-                        create_pricing_policy_op.resource_id,
-                        e,
-                    )
+            # Nebius deletes the boot disk with the instance. If the request fails, the instance
+            # carries provider_ref in labels and is handled by orphan cleanup.
             try:
                 with resources.ignore_errors([StatusCode.NOT_FOUND]):
-                    resources.delete_disk(self._sdk, create_disk_op.resource_id)
+                    resources.delete_instance(self._sdk, create_instance_op.resource_id)
             except Exception as e:
                 logger.exception(
-                    "Could not delete boot disk %s: %s", create_disk_op.resource_id, e
+                    "Could not delete instance %s: %s", create_instance_op.resource_id, e
                 )
             raise
         return JobProvisioningData(
@@ -392,16 +368,13 @@ class NebiusCompute(
             hostname=None,
             region=instance_offer.region,
             price=instance_offer.price,
+            max_price=max_price,
             ssh_port=22,
             username="ubuntu",
             dockerized=True,
             backend_data=NebiusInstanceBackendData(
-                boot_disk_id=create_disk_op.resource_id,
-                pricing_policy_id=(
-                    create_pricing_policy_op.resource_id
-                    if create_pricing_policy_op is not None
-                    else None
-                ),
+                create_operation_id=create_instance_op.id,
+                is_preemptible_flat_rate=offer_backend_data.is_preemptible_flat_rate,
             ).model_dump_json(),
         )
 
@@ -419,7 +392,8 @@ class NebiusCompute(
             InstanceStatus.InstanceState.DELETING,
             InstanceStatus.InstanceState.ERROR,
         ]:
-            raise ProvisioningError(f"Instance failed to start. Instance state: {state.name}")
+            backend_data = NebiusInstanceBackendData.load(provisioning_data.backend_data)
+            raise _get_instance_start_error(self._sdk, instance, backend_data.create_operation_id)
         # Nebius assigns addresses to an instance that is still starting, and this method
         # is no longer called once the hostname is set. So the hostname is set only when
         # the instance is running. Otherwise, a failed start would go unnoticed.
@@ -430,6 +404,11 @@ class NebiusCompute(
         interface = instance.status.network_interfaces[0]
         provisioning_data.hostname, _ = interface.public_ip_address.address.split("/")
         provisioning_data.internal_ip, _ = interface.ip_address.address.split("/")
+        boot_disk_id = _get_managed_boot_disk_id(instance)
+        if boot_disk_id is not None:
+            backend_data = NebiusInstanceBackendData.load(provisioning_data.backend_data)
+            backend_data.boot_disk_id = boot_disk_id
+            provisioning_data.backend_data = backend_data.model_dump_json()
 
     def terminate_instance(
         self, instance_id: str, region: str, backend_data: Optional[str] = None
@@ -472,6 +451,29 @@ class NebiusCompute(
             )
         except RequestError as e:
             raise ComputeError(f"Failed to delete resource group {group.provider_ref}: {e}") from e
+
+    def get_spot_price_history(self, periods: list[SpotInstancePeriod]) -> list[SpotPriceHistory]:
+        if len(periods) == 0:
+            return []
+        history_start_time = _get_quarter_start(get_current_datetime() - SPOT_PRICE_HISTORY_PERIOD)
+        start_time = _get_quarter_start(min(period.start for period in periods))
+        end_time = _get_quarter_start(max(period.end for period in periods))
+        try:
+            series = resources.list_spot_price_series(
+                self._sdk,
+                start_time=max(start_time, history_start_time),
+                end_time=end_time + resources.SPOT_PRICE_STEP,
+            )
+        except RequestError as e:
+            logger.warning("Failed to get spot prices: %s", e)
+            return []
+        history: list[SpotPriceHistory] = []
+        for period in periods:
+            prices = _get_instance_spot_prices(period, series, history_start_time)
+            if prices is not None:
+                instance_id = period.provisioning_data.instance_id
+                history.append(SpotPriceHistory(instance_id=instance_id, prices=prices))
+        return history
 
     def create_placement_group(
         self,
@@ -550,8 +552,17 @@ class NebiusCompute(
 
 
 class NebiusInstanceBackendData(CoreModel):
-    boot_disk_id: str
-    pricing_policy_id: str | None = None
+    boot_disk_id: Optional[str] = None
+    """Nebius deletes a managed boot disk with its instance and reports the disk's ID only
+    once the instance is running. The ID is stored then because earlier versions require it
+    to terminate an instance. They find the disk already gone."""
+    pricing_policy_id: Optional[str] = None
+    """Set only for instances created before spot instances started to share pricing policies."""
+    create_operation_id: Optional[str] = None
+    """The create instance operation. If the instance fails to start, the operation
+    tells whether Nebius had no capacity."""
+    is_preemptible_flat_rate: bool = False
+    """`NebiusOfferBackendData.is_preemptible_flat_rate` of the instance's offer."""
 
     @classmethod
     def load(cls, raw: Optional[str]) -> "NebiusInstanceBackendData":
@@ -629,11 +640,7 @@ def _apply_resource_advice(
         else:
             # Presets without GPU clustering can use any fabric in the region.
             availability = _get_best_availability(advice_by_fabric.values())
-    return offer.with_availability(
-        availability=availability,
-        price=_get_price_adjusted_for_pricing_policy(offer),
-        backend_data=backend_data,
-    )
+    return offer.with_availability(availability=availability, backend_data=backend_data)
 
 
 def _get_best_availability(availabilities: Iterable[InstanceAvailability]) -> InstanceAvailability:
@@ -655,9 +662,10 @@ def _wait_for_instance(sdk: SDK, op: resources.NebiusOperation) -> None:
     start = time.monotonic()
     while True:
         if op.done() and not op.successful():
-            raise ProvisioningError(
-                f"Create instance operation failed. {resources.get_operation_error(op)}"
-            )
+            message = f"Create instance operation failed. {resources.get_operation_error(op)}"
+            if _is_resource_exhausted(op):
+                raise NoCapacityError(message)
+            raise ProvisioningError(message)
         instance = resources.get_instance(sdk, op.resource_id)
         if instance.status.state in [
             instance.status.InstanceState.STARTING,
@@ -682,6 +690,178 @@ def _wait_for_instance(sdk: SDK, op: resources.NebiusOperation) -> None:
         )
 
 
+def _get_managed_boot_disk_id(instance: Instance) -> Optional[str]:
+    for disk_attachment in instance.status.disk_attachments:
+        if disk_attachment.is_managed:
+            return disk_attachment.id
+    return None
+
+
+def _get_instance_start_error(
+    sdk: SDK, instance: Instance, create_operation_id: Optional[str]
+) -> ComputeError:
+    """
+    Returns `NoCapacityError` if the instance failed to start because Nebius had no capacity
+    or the spot price rose above the max price of the instance's pricing policy.
+    Nebius can accept a request, start the instance, and stop it later.
+    """
+    message = f"Instance failed to start. Instance state: {instance.status.state.name}"
+    if create_operation_id is None:
+        return ProvisioningError(message)
+    try:
+        op = resources.get_instance_operation(sdk, create_operation_id)
+    except RequestError as e:
+        logger.warning("Could not get create instance operation %s: %s", create_operation_id, e)
+        return ProvisioningError(message)
+    if op.done() and not op.successful():
+        message = f"{message}. {resources.get_operation_error(op)}"
+        if _is_resource_exhausted(op) or _is_spot_price_above_max_price(sdk, instance):
+            return NoCapacityError(message)
+    return ProvisioningError(message)
+
+
+def _is_resource_exhausted(op: resources.NebiusOperation) -> bool:
+    status = op.status()
+    return status is not None and status.code == StatusCode.RESOURCE_EXHAUSTED
+
+
+def _is_spot_price_above_max_price(sdk: SDK, instance: Instance) -> bool:
+    # Nebius stops such an instance and fails its create operation with `INTERNAL`,
+    # so the reason is read from the instance's pricing policy
+    if instance.spec.spot_pricing_policy is None:
+        return False
+    try:
+        pricing_policy = resources.get_pricing_policy(sdk, instance.spec.spot_pricing_policy.id)
+    except RequestError as e:
+        logger.warning("Could not get pricing policy of instance %s: %s", instance.metadata.id, e)
+        return False
+    return _is_scheduling_blocked(pricing_policy)
+
+
+def _is_scheduling_blocked(pricing_policy: PricingPolicy) -> bool:
+    return (
+        pricing_policy.status.scheduling_state
+        == PricingPolicyStatus.SchedulingState.SCHEDULING_STATE_BLOCKED
+    )
+
+
+def _get_or_create_pricing_policy(
+    sdk: SDK, project_id: str, platform: str, max_price: Decimal
+) -> str:
+    """
+    Returns the ID of the project's active pricing policy for the platform and `max_price`.
+    Spot instances launched with the same max price share one policy. Creates the policy
+    if it doesn't exist and waits until it's active.
+    """
+    name = _get_pricing_policy_name(platform, max_price)
+    try:
+        pricing_policy = resources.get_pricing_policy_by_name(sdk, project_id, name)
+    except RequestError as e:
+        if e.status.code != StatusCode.NOT_FOUND:
+            raise
+        try:
+            op = resources.create_pricing_policy(
+                sdk=sdk,
+                name=name,
+                project_id=project_id,
+                platform=platform,
+                max_price=str(max_price),
+            )
+        except RequestError as e:
+            # Another `create_instance()` call created the policy concurrently
+            if e.status.code != StatusCode.ALREADY_EXISTS:
+                raise
+            pricing_policy = resources.get_pricing_policy_by_name(sdk, project_id, name)
+        else:
+            _delete_unused_pricing_policies(sdk, project_id, platform, keep_name=name)
+            pricing_policy = resources.get_pricing_policy(sdk, op.resource_id)
+    pricing_policy = _wait_for_pricing_policy(sdk, pricing_policy)
+    if not _is_shared_pricing_policy(pricing_policy, platform):
+        raise BackendError(
+            f"Pricing policy {name} was changed: its platform or max price doesn't match its name"
+        )
+    if _is_scheduling_blocked(pricing_policy):
+        raise NoCapacityError(
+            f"The spot price is above the max price of pricing policy {pricing_policy.metadata.id}"
+        )
+    return pricing_policy.metadata.id
+
+
+def _wait_for_pricing_policy(sdk: SDK, pricing_policy: PricingPolicy) -> PricingPolicy:
+    start = time.monotonic()
+    while pricing_policy.status.state != PricingPolicyStatus.State.STATE_ACTIVE:
+        if pricing_policy.status.state == PricingPolicyStatus.State.STATE_DELETING:
+            raise BackendError(f"Pricing policy {pricing_policy.metadata.id} is being deleted")
+        # The policy stays for the next `create_instance()` calls, so there is nothing to roll back
+        if (
+            time.monotonic() + WAIT_FOR_PRICING_POLICY_UPDATE_INTERVAL - start
+            > WAIT_FOR_PRICING_POLICY_TIMEOUT
+        ):
+            raise BackendError(
+                f"Pricing policy {pricing_policy.metadata.id} did not become active in time."
+                f" State: {pricing_policy.status.state.name}"
+            )
+        logger.debug(
+            "Waiting for pricing policy %s. State: %s",
+            pricing_policy.metadata.id,
+            pricing_policy.status.state.name,
+        )
+        time.sleep(WAIT_FOR_PRICING_POLICY_UPDATE_INTERVAL)
+        pricing_policy = resources.get_pricing_policy(sdk, pricing_policy.metadata.id)
+    return pricing_policy
+
+
+def _delete_unused_pricing_policies(
+    sdk: SDK, project_id: str, platform: str, keep_name: str
+) -> None:
+    """
+    Deletes the platform's pricing policies of other max prices that no instance references.
+    Each max price gets its own policy, so policies no longer in use are deleted
+    when a policy of a new max price is created. Nebius refuses to delete
+    a policy that an instance references. Policies younger than
+    `UNUSED_PRICING_POLICY_MIN_AGE` are kept.
+    """
+    try:
+        pricing_policies = resources.list_pricing_policies(sdk, project_id)
+    except RequestError as e:
+        logger.warning("Could not list pricing policies in %s: %s", project_id, e)
+        return
+    now = get_current_datetime()
+    for pricing_policy in pricing_policies:
+        name = pricing_policy.metadata.name
+        if name == keep_name or not _is_shared_pricing_policy(pricing_policy, platform):
+            continue
+        if pricing_policy.status.state != PricingPolicyStatus.State.STATE_ACTIVE:
+            continue
+        created_at = pricing_policy.metadata.created_at
+        if created_at is None or now - created_at < UNUSED_PRICING_POLICY_MIN_AGE:
+            continue
+        try:
+            with resources.ignore_errors([StatusCode.NOT_FOUND, StatusCode.FAILED_PRECONDITION]):
+                resources.delete_pricing_policy(sdk, pricing_policy.metadata.id)
+        except RequestError as e:
+            logger.warning("Could not delete pricing policy %s: %s", pricing_policy.metadata.id, e)
+
+
+def _is_shared_pricing_policy(pricing_policy: PricingPolicy, platform: str) -> bool:
+    """Checks that the name is the one `_get_pricing_policy_name()` gives for the policy's spec."""
+    spec = pricing_policy.spec
+    if spec.compute_instance_spec.v1 is None or spec.pricing.max_price_v1 is None:
+        return False
+    if spec.compute_instance_spec.v1.platform != platform:
+        return False
+    try:
+        max_price = Decimal(spec.pricing.max_price_v1.max_price)
+    except InvalidOperation:
+        return False
+    return pricing_policy.metadata.name == _get_pricing_policy_name(platform, max_price)
+
+
+def _get_pricing_policy_name(platform: str, max_price: Decimal) -> str:
+    # Names allow no dots. `max_price` always has 3 decimal places
+    return f"{PRICING_POLICY_NAME_PREFIX}-{platform}-{max_price:.3f}".replace(".", "-")
+
+
 def _delete_resources(
     sdk: SDK,
     instance_id: Optional[str],
@@ -690,8 +870,8 @@ def _delete_resources(
 ) -> None:
     """
     Deletes the instance, then its boot disk and pricing policy.
-    Raises `NotYetTerminated` while the instance exists, since an attached disk can't be deleted,
-    and while a pricing policy is being created, since Nebius rejects its deletion.
+    Raises `NotYetTerminated` until all resources are confirmed absent. Accepted deletion
+    requests may still be running or fail later, so subsequent calls check the resources again.
     """
     if instance_id is not None:
         try:
@@ -712,39 +892,55 @@ def _delete_resources(
                 "Waiting for instance deletion before deleting the boot disk."
                 f" Instance state: {instance.status.state.name}"
             )
-    if disk_id is not None:
-        with resources.ignore_errors([StatusCode.NOT_FOUND]):
-            resources.delete_disk(sdk, disk_id)
-    if pricing_policy_id is not None:
-        _delete_pricing_policy(sdk, pricing_policy_id)
+    disk_deleted = disk_id is None or _delete_disk(sdk, disk_id)
+    pricing_policy_deleted = pricing_policy_id is None or _delete_pricing_policy(
+        sdk, pricing_policy_id
+    )
+    if not disk_deleted or not pricing_policy_deleted:
+        raise NotYetTerminated("Waiting for boot disk and pricing policy deletion")
 
 
-def _delete_pricing_policy(sdk: SDK, pricing_policy_id: str) -> None:
+def _delete_disk(sdk: SDK, disk_id: str) -> bool:
+    """Requests deletion if needed. Returns True only when the disk is absent."""
     try:
-        pricing_policy = resources.get_pricing_policy(sdk, pricing_policy_id)
+        disk = resources.get_disk(sdk, disk_id)
+        if disk.status.state == DiskStatus.State.DELETING:
+            return False
+        resources.delete_disk(sdk, disk_id)
     except RequestError as e:
         if e.status.code == StatusCode.NOT_FOUND:
-            return
+            return True
         raise
-    if pricing_policy.status.state == PricingPolicyStatus.State.STATE_DELETING:
-        return
-    if pricing_policy.status.state == PricingPolicyStatus.State.STATE_CREATING:
-        raise NotYetTerminated(
-            f"Waiting for pricing policy {pricing_policy_id} to be created before deleting it"
-        )
-    with resources.ignore_errors([StatusCode.NOT_FOUND]):
+    return False
+
+
+def _delete_pricing_policy(sdk: SDK, pricing_policy_id: str) -> bool:
+    """Requests deletion when allowed. Returns True only when the policy is absent."""
+    try:
+        pricing_policy = resources.get_pricing_policy(sdk, pricing_policy_id)
+        if pricing_policy.status.state in (
+            PricingPolicyStatus.State.STATE_CREATING,
+            PricingPolicyStatus.State.STATE_DELETING,
+        ):
+            return False
         resources.delete_pricing_policy(sdk, pricing_policy_id)
+    except RequestError as e:
+        if e.status.code == StatusCode.NOT_FOUND:
+            return True
+        raise
+    return False
 
 
 def _list_resource_groups(sdk: SDK, region: str, project_id: str) -> list[ListedResourceGroup]:
     """
     Lists the resources of `create_instance()` calls, grouped by the name they share.
-    Instances being deleted are not listed, but their ids are kept in the groups
-    of their disks and pricing policies, so that these are deleted after the instances.
+    Resources being deleted remain in their groups until absent, so cleanup keeps checking
+    them. A deleting instance is not a primary resource, but its id is kept to ensure that
+    its disk and pricing policy are deleted only after it is gone.
     """
-    # Disks and pricing policies are created before their instance and deleted after it,
-    # so listing them first ensures the instance of a listed disk or pricing policy
-    # is listed too unless it's gone or created after the instances are listed.
+    # Disks and pricing policies are listed before instances. So the instance of a listed
+    # disk or pricing policy is listed too unless it's gone or, for resources that older
+    # versions created before their instance, created after the instances are listed.
     # The latter is a provisioning in progress, which the server skips.
     disks = resources.list_disks(sdk, project_id)
     pricing_policies = resources.list_pricing_policies(sdk, project_id)
@@ -752,11 +948,9 @@ def _list_resource_groups(sdk: SDK, region: str, project_id: str) -> list[Listed
 
     collector = _ProvisioningAttemptCollector()
     for disk in disks:
-        if disk.status.state != DiskStatus.State.DELETING:
-            collector.add_disk(disk)
+        collector.add_disk(disk)
     for pricing_policy in pricing_policies:
-        if pricing_policy.status.state != PricingPolicyStatus.State.STATE_DELETING:
-            collector.add_pricing_policy(pricing_policy)
+        collector.add_pricing_policy(pricing_policy)
     for instance in instances:
         collector.add_instance(instance)
 
@@ -771,7 +965,8 @@ def _list_resource_groups(sdk: SDK, region: str, project_id: str) -> list[Listed
 @dataclass
 class _ProvisioningAttempt:
     """
-    Resources created by one `create_instance()` call.
+    Resources created by one `create_instance()` call. Only an older version's call
+    has a pricing policy: it created one per instance.
     """
 
     provider_ref: str
@@ -804,7 +999,8 @@ class _ProvisioningAttemptCollector:
 
     def add_pricing_policy(self, pricing_policy: PricingPolicy) -> None:
         # Pricing policies don't keep labels. Their names are unique within the project,
-        # so there are no duplicates.
+        # so there are no duplicates. Pricing policies that spot instances share
+        # have no `provider_ref` in their names and are skipped.
         attempt = self._get_or_add(
             pricing_policy.metadata, _get_attempt_key_from_name(pricing_policy.metadata)
         )
@@ -897,20 +1093,20 @@ def _get_resource_group(
     if instance is not None and instance.status.state != InstanceStatus.InstanceState.DELETING:
         owner = instance
     internal_resources = [r for r in (attempt.disk, attempt.pricing_policy) if r is not None]
-    if owner is None and not internal_resources:
+    if instance is None and not internal_resources:
         return None
     descriptions = []
-    if owner is not None:
+    if instance is not None:
         descriptions.append(
-            f"instance {owner.metadata.id} ({owner.spec.resources.platform}"
-            f" {owner.spec.resources.preset}, {owner.status.state.name})"
+            f"instance {instance.metadata.id} ({instance.spec.resources.platform}"
+            f" {instance.spec.resources.preset}, {instance.status.state.name})"
         )
     if attempt.disk is not None:
         descriptions.append(f"boot disk {attempt.disk.metadata.id}")
     if attempt.pricing_policy is not None:
         descriptions.append(f"pricing policy {attempt.pricing_policy.metadata.id}")
-    if owner is not None:
-        created_at = owner.metadata.created_at
+    if instance is not None:
+        created_at = instance.metadata.created_at
     else:
         created_at = min(
             (r.metadata.created_at for r in internal_resources if r.metadata.created_at),
@@ -934,28 +1130,67 @@ def _get_resource_group(
     )
 
 
+def _get_quarter_start(timestamp: datetime) -> datetime:
+    return timestamp.replace(minute=timestamp.minute // 15 * 15, second=0, microsecond=0)
+
+
+def _get_instance_spot_prices(
+    period: SpotInstancePeriod, series: list[SpotPriceSeries], history_start_time: datetime
+) -> Optional[list[SpotPrice]]:
+    """
+    Nebius charges a new spot price from the minute it changes, but its history has only
+    the price at each quarter of an hour. So a quarter is priced at the higher of the prices
+    at its start and end. Returns `None` if the history lacks one of them.
+    """
+    provisioning_data = period.provisioning_data
+    backend_data = NebiusInstanceBackendData.load(provisioning_data.backend_data)
+    if backend_data.is_preemptible_flat_rate:
+        return [SpotPrice(timestamp=period.start, price=provisioning_data.price)]
+    region = provisioning_data.region
+    platform, _ = provisioning_data.instance_type.name.split()
+    platform_series = [
+        s for s in series if s.region == region and s.compute_instance.platform == platform
+    ]
+    if len({s.sku_id for s in platform_series}) > 1:
+        logger.warning("Several spot price SKUs of %s in %s", platform, region)
+        # It is not known which SKU the instance is charged by
+        platform_series = []
+    price_units = _get_price_units(provisioning_data.instance_type)
+    prices = {
+        get_or_error(p.timestamp): float(p.value) * price_units
+        for s in platform_series
+        for p in s.points
+    }
+    instance_spot_prices: list[SpotPrice] = []
+    quarter_start = max(_get_quarter_start(period.start), history_start_time)
+    while quarter_start < period.end:
+        quarter_end = quarter_start + resources.SPOT_PRICE_STEP
+        if quarter_start not in prices or quarter_end not in prices:
+            logger.warning("No spot prices of %s in %s from %s", platform, region, quarter_start)
+            return None
+        price = max(prices[quarter_start], prices[quarter_end])
+        if provisioning_data.max_price is not None and price > provisioning_data.max_price:
+            # The instance was interrupted before it was charged the higher price
+            price = min(prices[quarter_start], prices[quarter_end])
+        instance_spot_prices.append(
+            SpotPrice(timestamp=max(quarter_start, period.start), price=price)
+        )
+        quarter_start = quarter_end
+    return instance_spot_prices
+
+
 def _supported_instances(offer: InstanceOffer) -> bool:
     platform, _ = offer.instance.name.split()
     return platform in SUPPORTED_PLATFORMS
 
 
-def _get_price_adjusted_for_pricing_policy(offer: InstanceOffer) -> float:
-    if (
-        not offer.instance.resources.spot
-        or validate_extra_ignore(
-            NebiusOfferBackendData, offer.backend_data
-        ).is_preemptible_flat_rate
-    ):
-        return offer.price
-    max_price = _get_pricing_policy_max_price(offer)
-    return float(max_price * _get_pricing_policy_price_units(offer))
+def _get_pricing_policy_max_price(offer: InstanceOffer, max_price: float) -> Decimal:
+    price = Decimal(str(max_price)) / _get_price_units(offer.instance)
+    # Pricing policies allow at most 3 decimal places. Round downward.
+    return min(price, PRICING_POLICY_MAX_PRICE_LIMIT).quantize(
+        Decimal("0.001"), rounding=ROUND_FLOOR
+    )
 
 
-def _get_pricing_policy_max_price(offer: InstanceOffer) -> Decimal:
-    # Pricing policies allow at most 3 decimal places. Round upward.
-    price = Decimal(str(offer.price)) / _get_pricing_policy_price_units(offer)
-    return price.quantize(Decimal("0.001"), rounding=ROUND_CEILING)
-
-
-def _get_pricing_policy_price_units(offer: InstanceOffer) -> int:
-    return len(offer.instance.resources.gpus) or 1
+def _get_price_units(instance_type: InstanceType) -> int:
+    return len(instance_type.resources.gpus) or 1

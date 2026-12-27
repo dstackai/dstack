@@ -145,7 +145,12 @@ export const UserList: React.FC = () => {
                                     {t('common.edit')}
                                 </Button>
 
-                                <Button formAction="none" onClick={toggleDeleteConfirm} disabled={isDisabledDelete}>
+                                <Button
+                                    variant="danger-normal"
+                                    formAction="none"
+                                    onClick={toggleDeleteConfirm}
+                                    disabled={isDisabledDelete}
+                                >
                                     {t('common.delete')}
                                 </Button>
 
@@ -171,13 +176,13 @@ export const UserList: React.FC = () => {
                         onChange={({ detail }) => setFilteringText(detail.filteringText)}
                         onDelayedChange={() => setNamePattern(filteringText)}
                         filteringPlaceholder={t('users.search_placeholder')}
-                        disabled={isLoading}
                     />
                 }
                 footer={<Loader show={isLoadingMore} padding={{ vertical: 'm' }} />}
             />
 
             <ConfirmationDialog
+                danger
                 visible={showDeleteConfirm}
                 content={<Box variant="span">{t('confirm_dialog.message')}</Box>}
                 onDiscard={toggleDeleteConfirm}

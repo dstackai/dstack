@@ -17,11 +17,11 @@ from dstack._internal.core.models.gateways import GatewayReplicaStatus
 from dstack._internal.core.models.instances import InstanceStatus, InstanceTerminationReason
 from dstack._internal.core.models.runs import (
     JobProvisioningData,
-    JobRuntimeData,
     JobSpec,
     JobStatus,
     JobTerminationReason,
     RunTerminationReason,
+    get_job_blocks,
 )
 from dstack._internal.server import settings
 from dstack._internal.server.background.pipeline_tasks.base import (
@@ -77,6 +77,9 @@ from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.pipelines import PipelineHinterProtocol
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
+from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
+from dstack._internal.server.services.ssh_targets.containers import JobOwner
+from dstack._internal.server.services.ssh_targets.pool import get_ssh_connection_pool
 from dstack._internal.server.services.volumes import (
     volume_model_to_volume,
 )
@@ -737,7 +740,6 @@ async def _process_terminating_job(
         # along with everything it has buffered.
         return result
 
-    jrd = get_job_runtime_data(job_model)
     jpd = get_job_provisioning_data(job_model)
     if jpd is not None and jpd.hostname is not None and jpd.ssh_port is not None:
         logger.debug("%s: stopping container", fmt(job_model))
@@ -753,6 +755,7 @@ async def _process_terminating_job(
                 ),
                 fmt(job_model),
             )
+    await common.run_async(get_ssh_connection_pool().drop_owner, JobOwner(job_model.id))
 
     (
         result.volume_update_rows,
@@ -766,8 +769,31 @@ async def _process_terminating_job(
     if detach_result.set_volumes_detached_at:
         result.job_update_map["volumes_detached_at"] = NOW_PLACEHOLDER
 
+    # If volumes could not be detached (e.g. the backend is not available), the job is processed
+    # here again after it was unassigned. Its blocks must not be released twice.
+    if job_model.instance_id is not None:
+        _unassign_job_from_instance(
+            job_model=job_model,
+            instance_model=instance_model,
+            result=result,
+        )
+
+    await _unset_registered(result=result, job_model=job_model)
+    if detach_result.all_detached:
+        result.job_update_map["status"] = _get_job_termination_status(job_model)
+    return result
+
+
+def _unassign_job_from_instance(
+    job_model: JobModel,
+    instance_model: InstanceModel,
+    result: _ProcessResult,
+) -> None:
+    jrd = get_job_runtime_data(job_model)
+    jpd = get_job_provisioning_data(job_model)
     instance_update_map = get_or_error(result.instance_update_map)
-    busy_blocks = instance_model.busy_blocks - _get_job_occupied_blocks(jrd)
+    job_blocks, _ = get_job_blocks(jrd)
+    busy_blocks = instance_model.busy_blocks - job_blocks
     instance_update_map["busy_blocks"] = busy_blocks
     if instance_model.status != InstanceStatus.BUSY or jpd is None or not jpd.dockerized:
         if instance_model.status not in InstanceStatus.finished_statuses():
@@ -784,11 +810,6 @@ async def _process_terminating_job(
         "Job unassigned from instance."
         f" Instance blocks: {busy_blocks}/{instance_model.total_blocks} busy"
     )
-
-    await _unset_registered(result=result, job_model=job_model)
-    if detach_result.all_detached:
-        result.job_update_map["status"] = _get_job_termination_status(job_model)
-    return result
 
 
 def _is_aborted(job_model: JobModel) -> bool:
@@ -885,11 +906,12 @@ async def _drain_job_logs(
             ssh_private_keys,
             jpd,
             jrd,
+            job_model,
             job_model.run,
             job_model,
             job_update_map,
         )
-    except client.PeerConnectionError as e:
+    except PeerConnectionError as e:
         # An unreachable runner has nothing left to give, and waiting out the deadline would
         # only delay terminating a job whose instance is likely gone already.
         logger.debug("%s: can't collect the last logs: %s", fmt(job_model), e)
@@ -1006,12 +1028,6 @@ def _get_volume_update_rows(volume_models: list[VolumeModel]) -> list[_VolumeUpd
     ]
 
 
-def _get_job_occupied_blocks(jrd: Optional[JobRuntimeData]) -> int:
-    if jrd is not None and jrd.offer is not None:
-        return jrd.offer.blocks
-    return 1
-
-
 async def _stop_container(
     job_model: JobModel,
     job_provisioning_data: JobProvisioningData,
@@ -1025,8 +1041,9 @@ async def _stop_container(
                 job_provisioning_data,
                 None,
                 job_model,
+                job_model,
             )
-        except client.PeerConnectionError as e:
+        except PeerConnectionError as e:
             logger.debug("%s: can't stop container, shim is unreachable: %s", fmt(job_model), e)
             return False
     return True

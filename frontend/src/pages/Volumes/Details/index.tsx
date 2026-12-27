@@ -78,6 +78,7 @@ export const VolumeDetailsPage: React.FC = () => {
                         title={data?.name}
                         actionButtons={
                             <ButtonWithConfirmation
+                                variant="danger-normal"
                                 disabled={isDisabledDeleteButton}
                                 formAction="none"
                                 onClick={deleteClickHandle}

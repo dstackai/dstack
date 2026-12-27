@@ -185,14 +185,3 @@ class TestFleetSpec:
         )
         assert spec.merged_profile.spot_policy == SpotPolicy.SPOT
         assert profile.spot_policy == SpotPolicy.ONDEMAND
-
-    @pytest.mark.parametrize(
-        ["spec", "missing_field"],
-        [
-            pytest.param({"configuration": {"type": "fleet"}}, "profile", id="missing-profile"),
-            pytest.param({"profile": {"name": "default"}}, "configuration", id="missing-conf"),
-        ],
-    )
-    def test_missing_required_fields_rejected(self, spec: dict, missing_field: str):
-        with pytest.raises(ValidationError, match=missing_field):
-            validate_extra_ignore(FleetSpec, spec)

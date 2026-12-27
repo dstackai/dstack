@@ -206,8 +206,8 @@ the main build, so `mkdocs.yml` and the templates reference them by site-absolut
 The plugin turns off MkDocs's own cleaning of `site/`. `build_site.sh` removes `site/` before
 building; do the same before a plain `mkdocs build`.
 
-The Factory and Sky docs are placeholders for now. `robots: noindex` in their frontmatter
-keeps them out of search engines.
+The Sky docs are a placeholder for now. `robots: noindex` in its frontmatter keeps it out of
+search engines.
 
 #### Docs switcher
 

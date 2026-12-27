@@ -213,6 +213,14 @@ class RunpodV2ClientError(BackendError):
         return f"{self.__class__.__name__}({self})"
 
 
+def is_container_registry_credentials_in_use_error(error: Exception) -> bool:
+    return (
+        isinstance(error, RunpodV2ClientError)
+        and error.status == HTTPStatus.BAD_REQUEST
+        and "in use by a pod" in error.detail
+    )
+
+
 class RunpodApiClient:
     def __init__(self, api_key: str):
         self._client = HTTPClient(
@@ -348,10 +356,14 @@ class RunpodApiClient:
         response = self._make_v2_request("POST", "registries", json=body)
         return response.json()
 
-    def delete_container_registry_credentials(self, credentials_id: str) -> None:
-        # As of 2026-09-18, v2 API returns 400 with "detail": "Registry auth not found"
-        # instead of 404, hence we don't handle "not found" case
-        self._make_v2_request("DELETE", "registries", credentials_id)
+    def delete_container_registry_credentials(self, credentials_id: str) -> bool:
+        try:
+            self._make_v2_request("DELETE", "registries", credentials_id)
+        except RunpodV2ClientError as e:
+            if e.status == HTTPStatus.BAD_REQUEST and e.detail == "Registry auth not found":
+                return False
+            raise
+        return True
 
     def get_network_volume(self, volume_id: str) -> Optional[V2NetworkVolume]:
         try:

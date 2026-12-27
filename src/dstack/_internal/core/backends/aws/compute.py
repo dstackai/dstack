@@ -1,8 +1,9 @@
 import threading
 from collections import defaultdict
-from collections.abc import Container
+from collections.abc import Container, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -36,6 +37,7 @@ from dstack._internal.core.backends.base.compute import (
     ComputeWithPrivilegedSupport,
     ComputeWithReservationSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithSpotPriceHistorySupport,
     ComputeWithVolumeSupport,
     generate_unique_gateway_instance_name,
     generate_unique_instance_name,
@@ -46,9 +48,10 @@ from dstack._internal.core.backends.base.compute import (
     is_valid_provider_ref,
     merge_tags,
 )
-from dstack._internal.core.backends.base.offers import get_catalog_offers
+from dstack._internal.core.backends.base.offers import OfferModifier, get_catalog_offers
 from dstack._internal.core.errors import (
     ComputeError,
+    NoCapacityAtPriceError,
     NoCapacityError,
     PlacementGroupInUseError,
     PlacementGroupNotSupportedError,
@@ -60,6 +63,11 @@ from dstack._internal.core.models.backends.orphans import (
     OwnerType,
     ResourceListing,
     ResourceListingFailure,
+)
+from dstack._internal.core.models.backends.spot_prices import (
+    SpotInstancePeriod,
+    SpotPrice,
+    SpotPriceHistory,
 )
 from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
 from dstack._internal.core.models.gateways import (
@@ -145,6 +153,7 @@ class AWSCompute(
     ComputeWithPrivateGatewaySupport,
     ComputeWithVolumeSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithSpotPriceHistorySupport,
     Compute,
 ):
     def __init__(
@@ -200,13 +209,39 @@ class AWSCompute(
             quota = _has_quota(regions_to_quotas[offer.region], offer.instance.name)
             if quota is not None and not quota:
                 availability = InstanceAvailability.NO_QUOTA
+            zone_ids_to_names = regions_to_zones[offer.region]
+            zone_prices = _get_zone_prices(offer, zone_ids_to_names)
+            if zone_prices is None:
+                availability_offers.append(
+                    offer.with_availability(
+                        availability=availability,
+                        availability_zones=list(zone_ids_to_names.values()),
+                    )
+                )
+                continue
+            if len(zone_prices) == 0:
+                # No spot price in the account's zones, so no offer.
+                continue
+            # The spot price is set per zone: the offer costs `price` in its cheapest zone.
             availability_offers.append(
                 offer.with_availability(
                     availability=availability,
-                    availability_zones=regions_to_zones[offer.region],
+                    availability_zones=list(zone_prices),
+                    availability_zone_prices=zone_prices,
+                    price=min(zone_prices.values()),
                 )
             )
+        # The catalog is sorted by price, and the lowest price among the account's zones
+        # may differ from the catalog's.
+        availability_offers.sort(key=lambda o: o.price)
         return availability_offers
+
+    def get_offers_modifiers(
+        self, requirements: Requirements, full_offers: bool
+    ) -> Iterable[OfferModifier]:
+        if requirements.max_price is None:
+            return []
+        return [partial(_restrict_offer_zones_to_max_price, max_price=requirements.max_price)]
 
     def get_offer_disk_size_range(
         self, offer: InstanceOfferWithAvailability
@@ -303,6 +338,33 @@ class AWSCompute(
         except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError) as e:
             raise ComputeError(f"Failed to delete resource group {group.provider_ref}: {e}") from e
 
+    def get_spot_price_history(self, periods: list[SpotInstancePeriod]) -> list[SpotPriceHistory]:
+        # AWS takes one availability zone per request
+        periods_by_zone: dict[tuple[str, str], list[SpotInstancePeriod]] = defaultdict(list)
+        for period in periods:
+            jpd = period.provisioning_data
+            periods_by_zone[(jpd.region, get_or_error(jpd.availability_zone))].append(period)
+        history: list[SpotPriceHistory] = []
+        for (region, zone), zone_periods in periods_by_zone.items():
+            try:
+                spot_prices = aws_resources.get_spot_price_history(
+                    ec2_client=self.session.client("ec2", region_name=region),
+                    availability_zone=zone,
+                    instance_types={p.provisioning_data.instance_type.name for p in zone_periods},
+                    start_time=_get_hour_start(min(p.start for p in zone_periods)),
+                    end_time=max(p.end for p in zone_periods),
+                )
+            except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError) as e:
+                logger.warning("Failed to get spot prices in %s: %s", zone, e)
+                continue
+            for period in zone_periods:
+                jpd = period.provisioning_data
+                prices = _get_instance_spot_prices(
+                    period, spot_prices.get(jpd.instance_type.name, [])
+                )
+                history.append(SpotPriceHistory(instance_id=jpd.instance_id, prices=prices))
+        return history
+
     def create_instance(
         self,
         instance_offer: InstanceOfferWithAvailability,
@@ -376,6 +438,22 @@ class AWSCompute(
             logger.warning("Got botocore.exceptions.ClientError: %s", e)
             raise NoCapacityError()
 
+        next_price = None
+        zone_prices = instance_offer.availability_zone_prices
+        if zone_prices is not None:
+            # The spot price is set per zone. Only the zones that cost the offer's price are
+            # tried: if they have no capacity, the server passes the offer again
+            # with its next price, see `NoCapacityAtPriceError`.
+            usable_prices = {
+                zone_prices[az] for az in subnet_id_to_az_map.values() if az in zone_prices
+            }
+            next_price = min((p for p in usable_prices if p > instance_offer.price), default=None)
+            subnet_id_to_az_map = {
+                k: v
+                for k, v in subnet_id_to_az_map.items()
+                if zone_prices.get(v) == instance_offer.price
+            }
+
         tried_zones = set()
         for subnet_id, az in subnet_id_to_az_map.items():
             if az in tried_zones:
@@ -423,6 +501,7 @@ class AWSCompute(
                         reservation_id=instance_config.reservation,
                         is_capacity_block=is_capacity_block,
                         tenancy=reservation_tenancy,
+                        max_price=instance_config.max_price,
                     )
                 )
             except botocore.exceptions.ClientError as e:
@@ -460,12 +539,17 @@ class AWSCompute(
                 availability_zone=az,
                 reservation=instance.capacity_reservation_id,
                 price=instance_offer.price,
+                max_price=(
+                    instance_config.max_price if instance_offer.instance.resources.spot else None
+                ),
                 username=username,
                 ssh_port=None,
                 dockerized=True,  # because `dstack-shim` is used
                 ssh_proxy=None,
                 backend_data=None,
             )
+        if next_price is not None:
+            raise NoCapacityAtPriceError(next_price)
         raise NoCapacityError()
 
     def update_provisioning_data(
@@ -1149,7 +1233,7 @@ class AWSCompute(
         self,
         session: boto3.Session,
         regions: List[str],
-    ) -> Dict[str, List[str]]:
+    ) -> Dict[str, Dict[str, str]]:
         return _get_regions_to_zones(session=session, regions=regions)
 
     def _get_vpc_id_subnets_ids_or_error_cache_key(
@@ -1444,13 +1528,55 @@ def _has_quota(quotas: Dict[str, int], instance_name: str) -> Optional[bool]:
     return quota > 0
 
 
-def _get_regions_to_zones(session: boto3.Session, regions: List[str]) -> Dict[str, List[str]]:
+def _get_zone_prices(
+    offer: InstanceOffer, zone_ids_to_names: Dict[str, str]
+) -> Optional[Dict[str, float]]:
+    """
+    Returns the offer's spot price in each of the account's zones, by zone name,
+    or `None` if the catalog has no prices per zone for the offer.
+    The catalog has them by zone ID, since zone names differ between accounts.
+    """
+    zone_id_prices = offer.backend_data.get("zone_prices")
+    if not offer.instance.resources.spot or zone_id_prices is None:
+        return None
+    # In the order of `zone_ids_to_names`, so that offers of one region list their zones
+    # in one order.
+    return {
+        zone_name: zone_id_prices[zone_id]
+        for zone_id, zone_name in zone_ids_to_names.items()
+        if zone_id in zone_id_prices
+    }
+
+
+def _restrict_offer_zones_to_max_price(
+    offer: InstanceOfferWithAvailability, max_price: float
+) -> Optional[InstanceOfferWithAvailability]:
+    """
+    Returns the offer with only the zones whose spot price is within `max_price`,
+    so that the instance is never provisioned in a zone that costs more.
+    """
+    zone_prices = offer.availability_zone_prices
+    if zone_prices is None or max(zone_prices.values()) <= max_price:
+        return offer
+    zone_prices = {zone: price for zone, price in zone_prices.items() if price <= max_price}
+    if len(zone_prices) == 0:
+        return None
+    offer = offer.model_copy()
+    offer.availability_zones = list(zone_prices)
+    offer.availability_zone_prices = zone_prices
+    return offer
+
+
+def _get_regions_to_zones(session: boto3.Session, regions: List[str]) -> Dict[str, Dict[str, str]]:
+    """
+    Returns zone names by zone ID for each region.
+    """
     regions_to_zones = {}
     with ThreadPoolExecutor(max_workers=12) as executor:
         future_to_region = {}
         for region in regions:
             future = executor.submit(
-                aws_resources.get_availability_zones,
+                aws_resources.get_availability_zones_by_id,
                 session.client("ec2", region_name=region),
                 region,
             )
@@ -1471,8 +1597,6 @@ def _supported_instances(
         "r7i.",
         "t3.",
         "t2.small",
-        "c5.",
-        "m5.",
         "p6-b300.",
         "p6-b200.",
         "p5.",
@@ -1635,3 +1759,26 @@ def _get_resource_provider_ref(resource: Dict[str, Any], resource_id: str) -> Op
 
 def _get_address_description(address: Dict[str, Any]) -> str:
     return f"Elastic IP {address['AllocationId']} ({address.get('PublicIp')})"
+
+
+def _get_instance_spot_prices(
+    period: SpotInstancePeriod, spot_prices: list[SpotPrice]
+) -> list[SpotPrice]:
+    """
+    AWS charges each UTC hour at the spot price in effect at the start of the hour,
+    and the instance's first hour at the one in effect at the instance's start.
+    """
+    instance_spot_prices: list[SpotPrice] = []
+    timestamp = period.start
+    while timestamp < period.end:
+        hour_start = _get_hour_start(timestamp)
+        charged_at = max(hour_start, period.started_at)
+        past_prices = [p.price for p in spot_prices if p.timestamp <= charged_at]
+        if past_prices:
+            instance_spot_prices.append(SpotPrice(timestamp=timestamp, price=past_prices[-1]))
+        timestamp = hour_start + timedelta(hours=1)
+    return instance_spot_prices
+
+
+def _get_hour_start(timestamp: datetime) -> datetime:
+    return timestamp.replace(minute=0, second=0, microsecond=0)

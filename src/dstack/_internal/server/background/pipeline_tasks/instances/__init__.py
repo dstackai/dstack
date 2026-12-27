@@ -409,7 +409,7 @@ async def _refetch_locked_instance_for_idle(
             InstanceModel.lock_token == item.lock_token,
         )
         .options(joinedload(InstanceModel.project))
-        .options(joinedload(InstanceModel.jobs).load_only(JobModel.id, JobModel.status))
+        .options(_load_jobs_for_check())
         .options(joinedload(InstanceModel.fleet))
     )
     return res.unique().scalar_one_or_none()
@@ -431,9 +431,18 @@ async def _refetch_locked_instance_for_check(
                 ProjectModel.ssh_private_key,
             )
         )
-        .options(joinedload(InstanceModel.jobs).load_only(JobModel.id, JobModel.status))
+        .options(_load_jobs_for_check())
     )
     return res.unique().scalar_one_or_none()
+
+
+def _load_jobs_for_check():
+    return joinedload(InstanceModel.jobs).load_only(
+        JobModel.id,
+        JobModel.status,
+        JobModel.job_spec_data,
+        JobModel.job_runtime_data,
+    )
 
 
 async def _apply_process_result(

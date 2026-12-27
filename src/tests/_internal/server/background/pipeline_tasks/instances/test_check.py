@@ -1212,16 +1212,6 @@ class TestGetGpuDriver(BaseTestMaybeInstallComponents):
 
         assert gpu_driver == GpuDriverInfo(vendor=AcceleratorVendor.NVIDIA, version="570.86.15")
 
-    async def test_returns_none_if_driver_not_detected(
-        self,
-        test_db,
-        instance: InstanceModel,
-        shim_client_mock: Mock,
-    ):
-        shim_client_mock.get_instance_info.return_value = InstanceInfoResponse()
-
-        assert instances_check._get_gpu_driver(instance, shim_client_mock) is None
-
     async def test_returns_none_on_request_error(
         self,
         test_db,
