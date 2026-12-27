@@ -51,6 +51,8 @@ The entrypoint for the container:
   - Serve real-time logs to the CLI via WebSocket
   - Wait for the signal to terminate the commands
 - STEP 5: Wait until all logs are read by the server and the CLI. Or exit after a timeout
+  - The server has read the final state and logs once it requests `/api/pull` with the `last_updated` of the response that carried them as `timestamp`. Only this shows that the response has arrived, so the server pulls once more after a job has ended
+  - After `/api/stop`, the first pull after the commands have exited is enough: the server makes no further one
 
 All communication between the `dstack` server and `dstack-runner` happens via HTTP API through an SSH tunnel. `dstack-runner` collects the job logs and its own logs. Only the job logs are served via WebSocket.
 

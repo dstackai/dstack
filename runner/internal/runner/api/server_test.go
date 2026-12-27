@@ -90,7 +90,7 @@ func TestPullGetHandler_RepeatedFinalPulls(t *testing.T) {
 	select {
 	case <-s.pullDoneCh:
 	default:
-		t.Fatal("pullDoneCh must be closed after a pull in the WaitLogsFinished state")
+		t.Fatal("pullDoneCh must be closed after a pull for what comes after the final state")
 	}
 }
 
@@ -111,22 +111,22 @@ func TestPullGetHandler_ConcurrentFinalPulls(t *testing.T) {
 	select {
 	case <-s.pullDoneCh:
 	default:
-		t.Fatal("pullDoneCh must be closed after a pull in the WaitLogsFinished state")
+		t.Fatal("pullDoneCh must be closed after a pull for what comes after the final state")
 	}
 }
 
-// The answer with the final state may get lost on its way to the server, which then repeats the
-// pull. Exiting right after that answer would leave no one to repeat the pull to, and the server
-// would end the job as unreachable.
-func TestPullGetHandler_FinalStateHandedOverOnceServerHasIt(t *testing.T) {
+// The answer with the final state may get lost on its way to the dstack server, which then
+// repeats the pull. Exiting right after that answer would leave no one to repeat the pull to,
+// and the job would end as unreachable.
+func TestPullGetHandler_LostFinalAnswerKeepsPullDoneOpen(t *testing.T) {
 	s := newTestServer(t, executor.WaitLogsFinished)
 	s.executor.(*fakeExecutor).lastUpdated = 2
 
-	for range 2 { // the first answer is lost, the server asks for the same again
+	for range 2 { // the first answer is lost, the dstack server asks for the same again
 		pullAfter(t, s, 1)
 		select {
 		case <-s.pullDoneCh:
-			t.Fatal("pullDoneCh must stay open until the server has got the final state")
+			t.Fatal("pullDoneCh must stay open until a pull asks for what comes after the final state")
 		default:
 		}
 	}
@@ -135,7 +135,7 @@ func TestPullGetHandler_FinalStateHandedOverOnceServerHasIt(t *testing.T) {
 	select {
 	case <-s.pullDoneCh:
 	default:
-		t.Fatal("pullDoneCh must be closed once the server asks for what comes after the final state")
+		t.Fatal("pullDoneCh must be closed after a pull for what comes after the final state")
 	}
 }
 
@@ -249,7 +249,7 @@ func requireWsStreamsDone(t *testing.T, done <-chan interface{}) {
 func TestStop_DoesNotMarkLogsFinished(t *testing.T) {
 	s := newTestServer(t, executor.ServeLogs)
 	s.cancelRun = func() {} // set by runPostHandler in production
-	// The server has not got the final state yet, and after a stop it never asks beyond it
+	// The final state has not been pulled yet, and after /api/stop no pull asks beyond it
 	s.executor.(*fakeExecutor).lastUpdated = 1
 
 	_, err := s.stopPostHandler(

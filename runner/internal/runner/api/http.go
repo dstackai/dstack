@@ -202,9 +202,9 @@ func (s *Server) pullGetHandler(w http.ResponseWriter, r *http.Request) (interfa
 	if s.executor.GetRunnerState() == executor.WaitLogsFinished {
 		// The answer with the final state and logs may get lost on its way: if there is no shim,
 		// it goes through this container's sshd, which does not outlive the runner. So they
-		// count as handed over only when the server asks for what comes after them. Until then,
-		// the server repeats the pull. A job the server has asked to stop is the exception: the
-		// server pulls until the logs are drained and no more, so no such request would come.
+		// count as handed over only when the dstack server asks for what comes after them. Until
+		// then, it repeats the pull. After /api/stop, it pulls until the logs are drained and no
+		// more, so no such request would come.
 		if s.stopRequested || timestamp >= history.LastUpdated {
 			s.closePullDone()
 		}
