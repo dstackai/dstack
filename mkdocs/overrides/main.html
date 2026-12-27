@@ -176,7 +176,6 @@
 
 {% block scripts %}
 <script src="/assets/javascripts/termynal.js"></script>
-<script async src="https://tally.so/widgets/embed.js"></script>
 {{ super() }}
 {#- Live cross-tab/cross-app sync: when the shared dstack-theme changes elsewhere (e.g. the React
     landing's footer toggle in another tab), apply it here without a reload. The docs' own footer
@@ -187,7 +186,17 @@
     if (e.key === 'dstack-theme') window.__dstackApplyTheme(e.newValue === 'dark', true);
   });
 </script>
-<script src="https://widget.kapa.ai/kapa-widget.bundle.js"
+<script>
+  // The AI assistant loads on the first click on "Ask AI" (header-2.html), and opens.
+  // It recognizes returning visitors only if they accepted the cookie notice.
+  function askAI() {
+    const kapa = document.getElementById("kapa"), accepted = !!__md_get("__consent")?.analytics;
+    kapa.dataset.userAnalyticsCookieEnabled = accepted;
+    kapa.dataset.userAnalyticsFingerprintEnabled = accepted;
+    kapa.src = "https://widget.kapa.ai/kapa-widget.bundle.js";
+  }
+</script>
+<script id="kapa"
         data-website-id="1c028b8e-609e-40e3-b792-f3939a461850"
         data-project-name="dstack"
         data-project-color="rgba(0, 0, 0, 0.87)"
@@ -196,6 +205,9 @@
         data-font-size-lg="0.75rem"
         data-modal-disclaimer-font-size="0.75rem"
         data-deep-thinking-button-font-size="0.7rem"
+        data-button-hide="true"
+        data-modal-open-by-default="true"
+        data-modal-override-open-selector=".cs-ask-ai"
         data-button-width="3.6rem"
         data-button-height="3.6rem"
         data-button-text-font-weight="400"
@@ -210,7 +222,6 @@
         data-project-logo="/assets/images/kapa.svg"
         data-modal-disclaimer="This is an assistant with access to documentation, examples, and GitHub issues."
         data-modal-example-questions="How do I install the dstack CLI?,How do I set up the dstack server?"
-        data-user-analytics-fingerprint-enabled="true"
         data-modal-x-offset="0"
         data-modal-y-offset="0"
         data-modal-with-overlay="false"

@@ -1,0 +1,22 @@
+{#- The theme's cookie notice without the list of cookies. -#}
+<p>
+  We use cookies to analyze traffic and improve your experience. Read our <a href="/privacy/">privacy policy</a>.
+</p>
+<button type="button" onclick="answerCookies({ analytics: true, github: true })">Accept all</button>
+<button type="button" onclick="answerCookies({})">Reject all</button>
+<script>
+  // Without the theme's page reload, so that Google Analytics still sees where the visitor came from.
+  // The landing page does the same (CookieNotice.tsx).
+  function answerCookies(consent) {
+    __md_set("__consent", consent);
+    window["ga-disable-{{ config.extra.analytics.property }}"] = !consent.analytics;
+    if (consent.analytics && !window.dataLayer) __md_analytics();
+    if (!consent.analytics) {
+      for (const name of document.cookie.match(/\b_ga\w*/g) ?? []) {
+        document.cookie = `${name}=; domain=${location.hostname}; path=/; max-age=0`;
+      }
+    }
+    if (location.hash === "#__consent") location.hash = "";
+    document.getElementById("__consent").hidden = true;
+  }
+</script>

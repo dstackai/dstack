@@ -2521,7 +2521,7 @@ p {
   position: relative;
   z-index: 1;
   padding-top: 48px;
-  font-size: 13px;
+  font-size: clamp(13px, 3.6vw, 14px); /* the last line's, smaller only on narrow phones */
 }
 
 /* Top row: brand block (logo + social) on the left, the link group flush to the
@@ -2677,6 +2677,26 @@ p {
   text-align: left;
 }
 
+/* Next to the copyright. On phones, above it. */
+.footer-legal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-left: 10px;
+}
+
+@media (max-width: 720px) {
+  .footer-bar {
+    padding-block: 22px;
+  }
+
+  .footer-legal {
+    order: -1;
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
 .home-stack a,
 .docs-article a,
 .site-footer a {
@@ -2702,6 +2722,15 @@ p {
 }
 
 .footer-links a:hover {
+  text-decoration-line: underline !important;
+}
+
+.footer-legal a {
+  color: var(--cs-text);
+  text-decoration-line: none !important;
+}
+
+.footer-legal a:hover {
   text-decoration-line: underline !important;
 }
 
@@ -2933,4 +2962,32 @@ p {
     flex-wrap: wrap;
     gap: 12px;
   }
+}
+
+/* Cookie notice. The docs' one looks the same (.md-consent in cloudscape-docs.css). */
+.cookie-notice {
+  position: fixed;
+  left: 24px;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1000;
+  padding: 16px;
+  background: var(--cs-bg);
+  border: 0.5px solid var(--cs-border);
+  border-radius: 12px;
+  font-size: var(--font-small);
+  line-height: 1.5;
+}
+
+@media (min-width: 480px) {
+  .cookie-notice {
+    left: auto;
+    box-sizing: border-box;
+    max-width: 380px;
+  }
+}
+
+/* The footer links can be scrolled above the open notice. */
+body:has(.cookie-notice:not([hidden])) .footer-content {
+  padding-bottom: 180px;
 }

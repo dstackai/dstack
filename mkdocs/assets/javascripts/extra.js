@@ -478,9 +478,10 @@ window.addEventListener("DOMContentLoaded", function() {
       });
 })()
 
-// GA4 events. Material's analytics integration (extra.analytics in mkdocs.yml) loads gtag.
+// GA4 events. Material's analytics integration (extra.analytics in mkdocs.yml) loads gtag
+// if the visitor accepted it (partials/consent.html). Until then nothing is recorded.
 function gtag() {
-    (window.dataLayer = window.dataLayer || []).push(arguments);
+    window.dataLayer?.push(arguments);
 }
 
 document.addEventListener("click", event => {

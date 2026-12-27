@@ -7,7 +7,6 @@ import { I18nProvider } from '@cloudscape-design/components/i18n';
 import enMessages from '@cloudscape-design/components/i18n/messages/all.en.json';
 import { applyTheme, Theme } from '@cloudscape-design/components/theming';
 
-import { initAnalytics } from './analytics';
 import { router } from './router';
 import { store } from './store';
 
@@ -18,8 +17,6 @@ import 'ace-builds/css/theme/cloud_editor_dark.css';
 import 'assets/css/index.css';
 
 import 'locale';
-
-initAnalytics();
 
 const container = document.getElementById('root');
 

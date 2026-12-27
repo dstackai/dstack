@@ -11,7 +11,7 @@ import { DarkThemeIcon, LightThemeIcon } from 'layouts/AppLayout/themeIcons';
 
 import { DISCORD_URL } from 'consts';
 import { useAppDispatch, useAppSelector } from 'hooks';
-import { goToUrl } from 'libs';
+import { askAi, goToUrl } from 'libs';
 import { ROUTES } from 'routes';
 
 import { selectBreadcrumbs, selectSystemMode, setSystemMode } from 'App/slice';
@@ -33,11 +33,6 @@ const i18nStrings = {
 const THEME_ICON_MAP: Record<Mode, React.FC> = {
     [Mode.Dark]: DarkThemeIcon,
     [Mode.Light]: LightThemeIcon,
-};
-
-const askAi = () => {
-    window.document.body.focus();
-    window?.Kapa?.open();
 };
 
 const HeaderPortal = ({ children }: PortalProps) => {

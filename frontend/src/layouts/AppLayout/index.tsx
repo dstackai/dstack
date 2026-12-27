@@ -22,7 +22,7 @@ import {
 
 import { DISCORD_URL, DOCS_URL } from 'consts';
 import { useAppDispatch, useAppSelector } from 'hooks';
-import { goToUrl } from 'libs';
+import { askAi, goToUrl } from 'libs';
 import { ROUTES } from 'routes';
 import { useGetServerInfoQuery } from 'services/server';
 
@@ -41,7 +41,6 @@ import {
 import { selectConfirmationDialogs } from '../../components/ConfirmationDialog/slice';
 import { AnnotationContext } from './AnnotationContext';
 import { useSideNavigation } from './hooks';
-import { TallyComponent } from './Tally';
 import { DarkThemeIcon, LightThemeIcon } from './themeIcons';
 import { TutorialPanel } from './TutorialPanel';
 
@@ -139,11 +138,6 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     };
 
     const ThemeIcon = THEME_ICON_MAP[systemMode];
-
-    const askAi = () => {
-        window.document.body.focus();
-        window?.Kapa?.open();
-    };
 
     return (
         <AnnotationContext>
@@ -257,8 +251,6 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 toolsWidth={330}
                 onToolsChange={onChangeToolHandler}
             />
-
-            {product.isSky && <TallyComponent />}
 
             {confirmationDialogs.map(({ uuid, ...props }) => (
                 <ConfirmationDialog key={uuid} {...props} visible />
