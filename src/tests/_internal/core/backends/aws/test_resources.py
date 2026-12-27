@@ -242,7 +242,7 @@ class TestGetImageIdAndUsername:
 
 
 class TestCreateInstancesStruct:
-    def _struct(self, **kwargs):
+    def _struct(self, spot: bool = False, **kwargs):
         return create_instances_struct(
             disk_size=100,
             image_id="ami-1",
@@ -251,9 +251,17 @@ class TestCreateInstancesStruct:
             user_data="",
             tags=[],
             security_group_id="sg-1",
-            spot=False,
+            spot=spot,
             **kwargs,
         )
+
+    def test_spot_max_price_rounded_down(self):
+        struct = self._struct(spot=True, max_price=1.2345678)
+        assert struct["InstanceMarketOptions"]["SpotOptions"]["MaxPrice"] == "1.234567"
+
+    def test_no_spot_max_price_by_default(self):
+        struct = self._struct(spot=True)
+        assert "MaxPrice" not in struct["InstanceMarketOptions"]["SpotOptions"]
 
     def test_no_tenancy_by_default(self):
         struct = self._struct(reservation_id="cr-1")

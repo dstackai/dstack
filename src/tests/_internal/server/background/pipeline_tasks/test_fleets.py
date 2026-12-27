@@ -15,6 +15,7 @@ from dstack._internal.core.models.fleets import (
     InstanceGroupPlacement,
 )
 from dstack._internal.core.models.instances import InstanceStatus, InstanceTerminationReason
+from dstack._internal.core.models.profiles import SpotPolicy
 from dstack._internal.core.models.resources import CPUSpec, ResourcesSpec
 from dstack._internal.core.models.runs import RunStatus
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
@@ -1365,6 +1366,49 @@ class TestFleetWorker:
             backend=BackendType.GCP,
             instance_num=1,
         )
+
+        fleet.lock_token = uuid.uuid4()
+        fleet.lock_expires_at = datetime(2025, 1, 2, 3, 4, tzinfo=timezone.utc)
+        await session.commit()
+
+        await worker.process(_fleet_to_pipeline_item(fleet))
+
+        await session.refresh(matching_instance)
+        await session.refresh(mismatched_instance)
+        assert matching_instance.status == InstanceStatus.IDLE
+        assert mismatched_instance.status == InstanceStatus.TERMINATING
+        assert (
+            mismatched_instance.termination_reason == InstanceTerminationReason.FLEET_SPEC_MISMATCH
+        )
+
+    async def test_consolidation_terminates_idle_spot_instances_with_price_limit_above_max_price(
+        self, test_db, session: AsyncSession, worker: FleetWorker
+    ):
+        project = await create_project(session)
+        spec = get_fleet_spec()
+        spec.configuration.nodes = FleetNodesSpec(min=1, target=1, max=2)
+        spec.configuration.spot_policy = SpotPolicy.SPOT
+        spec.configuration.max_price = 0.5
+        fleet = await create_fleet(session=session, project=project, spec=spec)
+        instances = []
+        for instance_num, instance_max_price in enumerate([0.5, 0.75]):
+            job_provisioning_data = get_job_provisioning_data(
+                backend=BackendType.AWS, spot=True, price=0.4
+            )
+            job_provisioning_data.max_price = instance_max_price
+            instance = await create_instance(
+                session=session,
+                project=project,
+                fleet=fleet,
+                status=InstanceStatus.IDLE,
+                backend=BackendType.AWS,
+                spot=True,
+                price=0.4,
+                job_provisioning_data=job_provisioning_data,
+                instance_num=instance_num,
+            )
+            instances.append(instance)
+        matching_instance, mismatched_instance = instances
 
         fleet.lock_token = uuid.uuid4()
         fleet.lock_expires_at = datetime(2025, 1, 2, 3, 4, tzinfo=timezone.utc)

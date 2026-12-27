@@ -314,6 +314,8 @@ resources:
 
 Note that run configurations must specify their own `spot policy` which is also set to `on-demand` by default.
 
+On `aws` and `nebius`, the price of a spot instance can change while it runs. Set [`max_price`](../reference/dstack.yml/fleet.md#max_price) if you want to limit it: the instance is interrupted if its price grows above it.
+
 ### Backends
 
 Backend fleets allow you to set `backends` to specify which backends are allowed to be used.
@@ -528,7 +530,7 @@ Update the fleet in-place? [y/n]:
 If approved, `dstack` updates the fleet without re-creating it. For example, if `nodes.min` is increased, `dstack` provisions the missing instances, and if `nodes.max` is decreased, `dstack` terminates idle instances above it.
 
 ??? info "Supported properties"
-    Backend fleets support in-place changes to `nodes`, `resources`, `backends`, `regions`, `availability_zones`, `instance_types`, `spot_policy`, `max_price`, `reservation`, and `tags`. Except for `nodes`, these changes only apply to instances provisioned after the update.
+    Backend fleets support in-place changes to `nodes`, `resources`, `backends`, `regions`, `availability_zones`, `instance_types`, `spot_policy`, `max_price`, `reservation`, and `tags`. `dstack` terminates existing instances that no longer match once they're idle. Changes to `reservation` and `tags` only apply to instances provisioned after the update.
 
     SSH fleets support adding and removing `hosts`. Added hosts are provisioned, and removed hosts are terminated.
 

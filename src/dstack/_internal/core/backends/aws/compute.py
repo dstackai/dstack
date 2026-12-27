@@ -3,6 +3,7 @@ from collections import defaultdict
 from collections.abc import Container, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -36,6 +37,7 @@ from dstack._internal.core.backends.base.compute import (
     ComputeWithPrivilegedSupport,
     ComputeWithReservationSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithSpotPriceHistorySupport,
     ComputeWithVolumeSupport,
     generate_unique_gateway_instance_name,
     generate_unique_instance_name,
@@ -61,6 +63,11 @@ from dstack._internal.core.models.backends.orphans import (
     OwnerType,
     ResourceListing,
     ResourceListingFailure,
+)
+from dstack._internal.core.models.backends.spot_prices import (
+    SpotInstancePeriod,
+    SpotPrice,
+    SpotPriceHistory,
 )
 from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
 from dstack._internal.core.models.gateways import (
@@ -146,6 +153,7 @@ class AWSCompute(
     ComputeWithPrivateGatewaySupport,
     ComputeWithVolumeSupport,
     ComputeWithResourceListingSupport,
+    ComputeWithSpotPriceHistorySupport,
     Compute,
 ):
     def __init__(
@@ -330,6 +338,33 @@ class AWSCompute(
         except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError) as e:
             raise ComputeError(f"Failed to delete resource group {group.provider_ref}: {e}") from e
 
+    def get_spot_price_history(self, periods: list[SpotInstancePeriod]) -> list[SpotPriceHistory]:
+        # AWS takes one availability zone per request
+        periods_by_zone: dict[tuple[str, str], list[SpotInstancePeriod]] = defaultdict(list)
+        for period in periods:
+            jpd = period.provisioning_data
+            periods_by_zone[(jpd.region, get_or_error(jpd.availability_zone))].append(period)
+        history: list[SpotPriceHistory] = []
+        for (region, zone), zone_periods in periods_by_zone.items():
+            try:
+                spot_prices = aws_resources.get_spot_price_history(
+                    ec2_client=self.session.client("ec2", region_name=region),
+                    availability_zone=zone,
+                    instance_types={p.provisioning_data.instance_type.name for p in zone_periods},
+                    start_time=_get_hour_start(min(p.start for p in zone_periods)),
+                    end_time=max(p.end for p in zone_periods),
+                )
+            except (botocore.exceptions.ClientError, botocore.exceptions.BotoCoreError) as e:
+                logger.warning("Failed to get spot prices in %s: %s", zone, e)
+                continue
+            for period in zone_periods:
+                jpd = period.provisioning_data
+                prices = _get_instance_spot_prices(
+                    period, spot_prices.get(jpd.instance_type.name, [])
+                )
+                history.append(SpotPriceHistory(instance_id=jpd.instance_id, prices=prices))
+        return history
+
     def create_instance(
         self,
         instance_offer: InstanceOfferWithAvailability,
@@ -466,6 +501,7 @@ class AWSCompute(
                         reservation_id=instance_config.reservation,
                         is_capacity_block=is_capacity_block,
                         tenancy=reservation_tenancy,
+                        max_price=instance_config.max_price,
                     )
                 )
             except botocore.exceptions.ClientError as e:
@@ -503,6 +539,9 @@ class AWSCompute(
                 availability_zone=az,
                 reservation=instance.capacity_reservation_id,
                 price=instance_offer.price,
+                max_price=(
+                    instance_config.max_price if instance_offer.instance.resources.spot else None
+                ),
                 username=username,
                 ssh_port=None,
                 dockerized=True,  # because `dstack-shim` is used
@@ -1720,3 +1759,26 @@ def _get_resource_provider_ref(resource: Dict[str, Any], resource_id: str) -> Op
 
 def _get_address_description(address: Dict[str, Any]) -> str:
     return f"Elastic IP {address['AllocationId']} ({address.get('PublicIp')})"
+
+
+def _get_instance_spot_prices(
+    period: SpotInstancePeriod, spot_prices: list[SpotPrice]
+) -> list[SpotPrice]:
+    """
+    AWS charges each UTC hour at the spot price in effect at the start of the hour,
+    and the instance's first hour at the one in effect at the instance's start.
+    """
+    instance_spot_prices: list[SpotPrice] = []
+    timestamp = period.start
+    while timestamp < period.end:
+        hour_start = _get_hour_start(timestamp)
+        charged_at = max(hour_start, period.started_at)
+        past_prices = [p.price for p in spot_prices if p.timestamp <= charged_at]
+        if past_prices:
+            instance_spot_prices.append(SpotPrice(timestamp=timestamp, price=past_prices[-1]))
+        timestamp = hour_start + timedelta(hours=1)
+    return instance_spot_prices
+
+
+def _get_hour_start(timestamp: datetime) -> datetime:
+    return timestamp.replace(minute=0, second=0, microsecond=0)

@@ -21,6 +21,7 @@ from dstack._internal.core.models.runs import JobSpec, JobStatus, JobSubmission,
 from dstack._internal.server.schemas.runs import GetRunPlanRequest
 from dstack._internal.server.testing.common import (
     get_instance_offer_with_availability,
+    get_job_provisioning_data,
     get_job_runtime_data,
     get_run_spec,
 )
@@ -157,3 +158,23 @@ class TestGetJobSubmissionExcludes:
 
         assert "availability_zone_prices" not in body["job_runtime_data"]["offer"]
         assert body["job_runtime_data"]["offer"]["price"] == offer.price
+
+    @pytest.mark.parametrize("max_price", [None, 0.5])
+    def test_omits_unset_max_price(self, max_price: Optional[float]):
+        job_provisioning_data = get_job_provisioning_data()
+        job_provisioning_data.max_price = max_price
+        submission = JobSubmission(
+            id=uuid.uuid4(),
+            submission_num=0,
+            submitted_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            last_processed_at=datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
+            status=JobStatus.RUNNING,
+            job_provisioning_data=job_provisioning_data,
+        )
+
+        body = submission.model_dump(exclude=get_job_submission_excludes([submission]))
+
+        if max_price is None:
+            assert "max_price" not in body["job_provisioning_data"]
+        else:
+            assert body["job_provisioning_data"]["max_price"] == 0.5

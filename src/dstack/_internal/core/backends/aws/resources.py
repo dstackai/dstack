@@ -1,4 +1,8 @@
 import re
+from collections import defaultdict
+from collections.abc import Collection
+from datetime import datetime
+from decimal import ROUND_FLOOR, Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 import botocore.client
@@ -13,6 +17,7 @@ from dstack._internal.core.errors import (
     ComputeResourceNotFoundError,
     ProvisioningError,
 )
+from dstack._internal.core.models.backends.spot_prices import SpotPrice
 from dstack._internal.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -175,6 +180,7 @@ def create_instances_struct(
     reservation_id: Optional[str] = None,
     is_capacity_block: bool = False,
     tenancy: Optional[str] = None,
+    max_price: Optional[float] = None,
 ) -> Dict[str, Any]:
     struct: Dict[str, Any] = dict(
         BlockDeviceMappings=[
@@ -201,12 +207,19 @@ def create_instances_struct(
     if iam_instance_profile:
         struct["IamInstanceProfile"] = {"Name": iam_instance_profile}
     if spot:
+        spot_options: Dict[str, Any] = {
+            "SpotInstanceType": "one-time",
+            "InstanceInterruptionBehavior": "terminate",
+        }
+        if max_price is not None:
+            # Spot prices have 6 decimal places. Round downward.
+            spot_max_price = Decimal(str(max_price)).quantize(
+                Decimal("0.000001"), rounding=ROUND_FLOOR
+            )
+            spot_options["MaxPrice"] = f"{spot_max_price:f}"
         struct["InstanceMarketOptions"] = {
             "MarketType": "spot",
-            "SpotOptions": {
-                "SpotInstanceType": "one-time",
-                "InstanceInterruptionBehavior": "terminate",
-            },
+            "SpotOptions": spot_options,
         }
 
     if is_capacity_block:
@@ -243,6 +256,37 @@ def create_instances_struct(
         struct.setdefault("Placement", {})["Tenancy"] = tenancy
 
     return struct
+
+
+def get_spot_price_history(
+    ec2_client: botocore.client.BaseClient,
+    availability_zone: str,
+    instance_types: Collection[str],
+    start_time: datetime,
+    end_time: datetime,
+) -> dict[str, list[SpotPrice]]:
+    """
+    Returns the Linux spot prices by instance type, ordered by `timestamp`.
+    Each list starts with the price in effect at `start_time`, if AWS still has it.
+    """
+    paginator = ec2_client.get_paginator("describe_spot_price_history")
+    # AWS returns the last price change before the start time only if the end time is set too
+    pages = paginator.paginate(
+        AvailabilityZone=availability_zone,
+        InstanceTypes=sorted(instance_types),
+        ProductDescriptions=["Linux/UNIX"],
+        StartTime=start_time,
+        EndTime=end_time,
+    )
+    spot_prices: dict[str, list[SpotPrice]] = defaultdict(list)
+    for page in pages:
+        for item in page["SpotPriceHistory"]:
+            spot_prices[item["InstanceType"]].append(
+                SpotPrice(timestamp=item["Timestamp"], price=float(item["SpotPrice"]))
+            )
+    for instance_type_spot_prices in spot_prices.values():
+        instance_type_spot_prices.sort(key=lambda spot_price: spot_price.timestamp)
+    return dict(spot_prices)
 
 
 def get_gateway_image_id(ec2_client: botocore.client.BaseClient) -> str:

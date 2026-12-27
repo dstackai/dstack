@@ -922,6 +922,9 @@ If vendor is omitted, `dstack` infers it from the model or defaults to `nvidia`.
 By default, `dstack` uses on-demand instances. However, you can change that
 via the [`spot_policy`](../reference/dstack.yml/task.md#spot_policy) property. It accepts `spot`, `on-demand`, and `auto`.
 
+On `aws` and `nebius`, the price of a spot instance can change while it runs.
+Set [`max_price`](../reference/dstack.yml/task.md#max_price) if you want to limit it: the instance is interrupted if its price grows above it.
+
 ### `dstack` inside `dstack`
 
 Set `dstack` to `true` when a task needs to use the dstack CLI. dstack configures the server and

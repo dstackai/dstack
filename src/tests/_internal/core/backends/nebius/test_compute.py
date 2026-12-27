@@ -2,10 +2,11 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 from unittest.mock import Mock
 
 import pytest
+import time_machine
 from cachetools import TTLCache
 from grpc import StatusCode
 from nebius.aio.service_error import RequestError, RequestStatusExtended
@@ -17,6 +18,11 @@ from nebius.api.nebius.billing.v1 import (
     PricingPolicy,
     PricingPolicySpec,
     PricingPolicyStatus,
+)
+from nebius.api.nebius.billing.v1alpha1 import (
+    SpotPriceComputeInstance,
+    SpotPricePoint,
+    SpotPriceSeries,
 )
 from nebius.api.nebius.capacity.v1 import (
     ComputeInstanceDetails,
@@ -41,7 +47,10 @@ from nebius.api.nebius.compute.v1 import (
 
 from dstack._internal.core.backends.base.compute import ComputeTTLCache
 from dstack._internal.core.backends.nebius import compute as compute_module
-from dstack._internal.core.backends.nebius.compute import NebiusCompute
+from dstack._internal.core.backends.nebius.compute import (
+    NebiusCompute,
+    NebiusInstanceBackendData,
+)
 from dstack._internal.core.backends.nebius.models import (
     NebiusConfig,
     NebiusOfferBackendData,
@@ -50,11 +59,17 @@ from dstack._internal.core.backends.nebius.models import (
 from dstack._internal.core.errors import NoCapacityError, NotYetTerminated, ProvisioningError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.backends.orphans import ListedResourceGroup, OwnerType
+from dstack._internal.core.models.backends.spot_prices import (
+    SpotInstancePeriod,
+    SpotPrice,
+    SpotPriceHistory,
+)
 from dstack._internal.core.models.instances import (
     Gpu,
     InstanceAvailability,
     InstanceConfiguration,
     InstanceOffer,
+    InstanceOfferWithAvailability,
     InstanceType,
     Resources,
     SSHKey,
@@ -262,60 +277,6 @@ class TestGetAllOffersWithAvailability:
                 fabric_availability={"fabric-2": InstanceAvailability.NOT_AVAILABLE},
             )
         ) == {"fabric-2"}
-
-    @pytest.mark.parametrize(
-        ("price", "gpu_count", "expected_price"),
-        [
-            (1.23, 1, 1.23),
-            (1.2, 1, 1.2),
-            (1.2341, 1, 1.235),
-            (1.2349, 1, 1.235),
-            (1.2350001, 1, 1.236),
-            (0.0001, 1, 0.001),
-            (2.007, 1, 2.007),
-            (9.84, 8, 9.84),
-            (1.23, 8, 1.232),
-            (1.2341, 0, 1.235),
-        ],
-    )
-    def test_rounds_spot_price_up_to_3_decimal_places_per_gpu(
-        self, mocker, price, gpu_count, expected_price
-    ):
-        mocker.patch.object(
-            compute_module,
-            "get_catalog_offers",
-            return_value=[
-                make_offer(price, spot=True, is_preemptible_flat_rate=False, gpu_count=gpu_count)
-            ],
-        )
-
-        offers = make_compute().get_all_offers_with_availability(unallocated_resources=False)
-
-        assert len(offers) == 1
-        assert offers[0].price == expected_price
-        assert offers[0].availability == InstanceAvailability.UNKNOWN
-
-    def test_keeps_on_demand_price_as_is(self, mocker):
-        mocker.patch.object(
-            compute_module,
-            "get_catalog_offers",
-            return_value=[make_offer(1.2341, spot=False, is_preemptible_flat_rate=False)],
-        )
-
-        offers = make_compute().get_all_offers_with_availability(unallocated_resources=False)
-
-        assert offers[0].price == 1.2341
-
-    def test_keeps_flat_rate_spot_price_as_is(self, mocker):
-        mocker.patch.object(
-            compute_module,
-            "get_catalog_offers",
-            return_value=[make_offer(1.2341, spot=True, is_preemptible_flat_rate=True)],
-        )
-
-        offers = make_compute().get_all_offers_with_availability(unallocated_resources=False)
-
-        assert offers[0].price == 1.2341
 
     @pytest.mark.parametrize(
         ("status", "expected"),
@@ -715,7 +676,7 @@ def make_shared_pricing_policy(
     ),
     created_at: datetime = CREATED_AT,
 ) -> PricingPolicy:
-    """A pricing policy that spot instances of one platform and price share."""
+    """A pricing policy that spot instances of one platform and max price share."""
     name = name or f"dstack-spot-{platform}-{max_price.replace('.', '-')}"
     return PricingPolicy(
         metadata=make_metadata(pricing_policy_id, name, None, created_at),
@@ -845,9 +806,12 @@ class TestCreateInstance:
         )
 
     @staticmethod
-    def _make_spot_offer():
+    def _make_spot_offer(is_preemptible_flat_rate: bool = False, gpu_count: int = 1):
         return make_offer(
-            price=1.5, spot=True, is_preemptible_flat_rate=False, gpu_count=1
+            price=1.2,
+            spot=True,
+            is_preemptible_flat_rate=is_preemptible_flat_rate,
+            gpu_count=gpu_count,
         ).with_availability(availability=InstanceAvailability.AVAILABLE)
 
     @staticmethod
@@ -857,6 +821,7 @@ class TestCreateInstance:
             instance_name="fleet-0",
             user="admin",
             ssh_keys=[SSHKey(public="ssh-rsa AAAA")],
+            max_price=1.5,
             provider_ref=PROVIDER_REF,
         )
 
@@ -888,10 +853,66 @@ class TestCreateInstance:
         )
         return resources
 
-    def _create_instance(self) -> JobProvisioningData:
+    def _create_instance(
+        self,
+        instance_config: Optional[InstanceConfiguration] = None,
+        offer: Optional[InstanceOfferWithAvailability] = None,
+    ) -> JobProvisioningData:
         return make_compute().create_instance(
-            self._make_spot_offer(), self._make_instance_config(), placement_group=None
+            offer or self._make_spot_offer(),
+            instance_config or self._make_instance_config(),
+            placement_group=None,
         )
+
+    @pytest.mark.parametrize(
+        ("is_preemptible_flat_rate", "max_price"),
+        [
+            pytest.param(False, None, id="no-max-price"),
+            pytest.param(True, 1.5, id="flat-rate"),
+        ],
+    )
+    def test_spot_instance_has_no_pricing_policy(
+        self, resources, is_preemptible_flat_rate, max_price
+    ):
+        instance_config = self._make_instance_config()
+        instance_config.max_price = max_price
+
+        provisioning_data = self._create_instance(
+            instance_config, self._make_spot_offer(is_preemptible_flat_rate)
+        )
+
+        resources.get_pricing_policy_by_name.assert_not_called()
+        resources.create_pricing_policy.assert_not_called()
+        assert resources.create_instance.call_args.kwargs["pricing_policy_id"] is None
+        assert provisioning_data.max_price is None
+        backend_data = NebiusInstanceBackendData.load(provisioning_data.backend_data)
+        assert backend_data.is_preemptible_flat_rate == is_preemptible_flat_rate
+
+    @pytest.mark.parametrize(
+        ("max_price", "gpu_count", "expected_max_price", "expected_instance_max_price"),
+        [
+            (1.2359, 1, "1.235", 1.235),
+            (9.85, 8, "1.231", 9.848),
+            # Nebius rejects a higher one
+            (100, 1, "89.999", 89.999),
+        ],
+    )
+    def test_sets_pricing_policy_max_price_that_nebius_accepts(
+        self, resources, max_price, gpu_count, expected_max_price, expected_instance_max_price
+    ):
+        resources.get_pricing_policy_by_name.side_effect = make_request_error(StatusCode.NOT_FOUND)
+        resources.get_pricing_policy.return_value = make_shared_pricing_policy(
+            max_price=expected_max_price
+        )
+        instance_config = self._make_instance_config()
+        instance_config.max_price = max_price
+
+        provisioning_data = self._create_instance(
+            instance_config, self._make_spot_offer(gpu_count=gpu_count)
+        )
+
+        assert resources.create_pricing_policy.call_args.kwargs["max_price"] == expected_max_price
+        assert provisioning_data.max_price == expected_instance_max_price
 
     def test_spot_instance_uses_existing_pricing_policy(self, resources, clock):
         provisioning_data = self._create_instance()
@@ -907,6 +928,7 @@ class TestCreateInstance:
             "boot_disk_id": None,
             "pricing_policy_id": None,
             "create_operation_id": "op-instance-1",
+            "is_preemptible_flat_rate": False,
         }
         assert clock() == 0.0
 
@@ -969,7 +991,7 @@ class TestCreateInstance:
         resources.create_instance.assert_not_called()
 
     def test_does_not_use_pricing_policy_with_changed_max_price(self, resources):
-        # The policy's name says 1.500, the price dstack shows
+        # The policy's name says 1.500, the instance's max price
         resources.get_pricing_policy_by_name.return_value = make_shared_pricing_policy(
             name=SHARED_PRICING_POLICY_NAME, max_price="3.000"
         )
@@ -979,7 +1001,7 @@ class TestCreateInstance:
 
         resources.create_instance.assert_not_called()
 
-    def test_deletes_unused_pricing_policies_of_other_prices(self, mocker, resources):
+    def test_deletes_unused_pricing_policies_of_other_max_prices(self, mocker, resources):
         now = CREATED_AT + timedelta(hours=2)
         mocker.patch.object(compute_module, "get_current_datetime", return_value=now)
         resources.get_pricing_policy_by_name.side_effect = make_request_error(StatusCode.NOT_FOUND)
@@ -988,7 +1010,7 @@ class TestCreateInstance:
             make_shared_pricing_policy("pricingpolicy-1"),
             make_shared_pricing_policy("pricingpolicy-unused", max_price="1.400"),
             make_shared_pricing_policy("pricingpolicy-used", max_price="1.300"),
-            # Another server replica may still launch at this price
+            # Another launch may be about to reference this policy
             make_shared_pricing_policy(
                 "pricingpolicy-recent", max_price="1.100", created_at=now - timedelta(minutes=59)
             ),
@@ -1121,6 +1143,7 @@ class TestUpdateProvisioningData:
             "boot_disk_id": "disk-1",
             "pricing_policy_id": None,
             "create_operation_id": "op-instance-1",
+            "is_preemptible_flat_rate": False,
         }
 
     def test_keeps_backend_data_if_boot_disk_is_not_reported(self, mock_instance):
@@ -1533,3 +1556,171 @@ class TestClose:
         compute = make_compute()
         assert compute._sdk is sdk
         compute.close()
+
+
+def _dt(hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 12, 1, hour, minute, tzinfo=timezone.utc)
+
+
+def make_spot_price_series(
+    points: dict[datetime, str],
+    region: str = "eu-north1",
+    platform: str = "gpu-h100-sxm",
+    sku_id: str = "sku-1",
+) -> SpotPriceSeries:
+    return SpotPriceSeries(
+        sku_id=sku_id,
+        region=region,
+        compute_instance=SpotPriceComputeInstance(platform=platform),
+        points=[SpotPricePoint(timestamp=t, value=value) for t, value in points.items()],
+    )
+
+
+def make_spot_instance_period(
+    start: datetime,
+    end: datetime,
+    instance_id: str = "instance-1",
+    gpu_count: int = 8,
+    region: str = "eu-north1",
+    is_preemptible_flat_rate: bool = False,
+    max_price: Optional[float] = None,
+) -> SpotInstancePeriod:
+    provisioning_data = make_provisioning_data()
+    provisioning_data.instance_id = instance_id
+    provisioning_data.instance_type = make_offer(
+        20, spot=True, is_preemptible_flat_rate=is_preemptible_flat_rate, gpu_count=gpu_count
+    ).instance
+    provisioning_data.region = region
+    provisioning_data.price = 20
+    provisioning_data.max_price = max_price
+    provisioning_data.backend_data = json.dumps(
+        {"is_preemptible_flat_rate": is_preemptible_flat_rate}
+    )
+    return SpotInstancePeriod(
+        provisioning_data=provisioning_data, started_at=_dt(9, 10), start=start, end=end
+    )
+
+
+class TestGetSpotPriceHistory:
+    @pytest.fixture(autouse=True)
+    def _mock_sdk(self, mocker):
+        mocker.patch.object(NebiusCompute, "_sdk", Mock())
+
+    @pytest.fixture(autouse=True)
+    def now(self) -> Iterator[None]:
+        with time_machine.travel(_dt(12, 15), tick=False):
+            yield
+
+    def test_charges_each_quarter_of_an_hour_at_the_higher_of_its_two_prices(self, mocker):
+        list_spot_price_series = mocker.patch.object(
+            compute_module.resources,
+            "list_spot_price_series",
+            return_value=[
+                make_spot_price_series(
+                    {
+                        _dt(10): "2.5",
+                        _dt(10, 15): "2.4",
+                        _dt(10, 30): "2.4",
+                        _dt(10, 45): "2.61",
+                        _dt(11): "2.3",
+                        _dt(11, 15): "2.3",
+                    }
+                ),
+            ],
+        )
+        compute = make_compute()
+        periods = [
+            make_spot_instance_period(start=_dt(10, 5), end=_dt(10, 44), max_price=20.4),
+            make_spot_instance_period(
+                start=_dt(10, 15), end=_dt(11, 10), instance_id="instance-2", gpu_count=1
+            ),
+        ]
+        assert compute.get_spot_price_history(periods) == [
+            SpotPriceHistory(
+                instance_id="instance-1",
+                prices=[
+                    # The price per GPU hour for each of the 8 GPUs
+                    SpotPrice(timestamp=_dt(10, 5), price=20),
+                    SpotPrice(timestamp=_dt(10, 15), price=19.2),
+                    # The price at 10:45 is above the max price, so the lower one applies
+                    SpotPrice(timestamp=_dt(10, 30), price=19.2),
+                ],
+            ),
+            SpotPriceHistory(
+                instance_id="instance-2",
+                prices=[
+                    SpotPrice(timestamp=_dt(10, 15), price=2.4),
+                    SpotPrice(timestamp=_dt(10, 30), price=2.61),
+                    SpotPrice(timestamp=_dt(10, 45), price=2.61),
+                    SpotPrice(timestamp=_dt(11), price=2.3),
+                ],
+            ),
+        ]
+        list_spot_price_series.assert_called_once_with(
+            compute._sdk, start_time=_dt(10), end_time=_dt(11, 15)
+        )
+
+    def test_returns_the_prices_nebius_still_has(self, mocker):
+        history_start_time = _dt(13, 15) - timedelta(days=30)
+        list_spot_price_series = mocker.patch.object(
+            compute_module.resources,
+            "list_spot_price_series",
+            return_value=[
+                make_spot_price_series(
+                    {history_start_time + timedelta(minutes=15 * n): "2.5" for n in range(3)}
+                )
+            ],
+        )
+        period = make_spot_instance_period(
+            start=history_start_time - timedelta(days=10),
+            end=history_start_time + timedelta(minutes=20),
+            gpu_count=1,
+        )
+        assert make_compute().get_spot_price_history([period]) == [
+            SpotPriceHistory(
+                instance_id="instance-1",
+                prices=[
+                    SpotPrice(timestamp=history_start_time, price=2.5),
+                    SpotPrice(timestamp=history_start_time + timedelta(minutes=15), price=2.5),
+                ],
+            )
+        ]
+        assert list_spot_price_series.call_args.kwargs["start_time"] == history_start_time
+
+    def test_returns_the_offer_price_of_a_flat_rate_instance(self, mocker):
+        mocker.patch.object(compute_module.resources, "list_spot_price_series", return_value=[])
+        period = make_spot_instance_period(
+            start=_dt(10, 10), end=_dt(11), is_preemptible_flat_rate=True
+        )
+        assert make_compute().get_spot_price_history([period]) == [
+            SpotPriceHistory(
+                instance_id="instance-1", prices=[SpotPrice(timestamp=_dt(10, 10), price=20)]
+            )
+        ]
+
+    def test_leaves_out_instances_if_nebius_returned_no_price_of_a_quarter(self, mocker):
+        mocker.patch.object(
+            compute_module.resources,
+            "list_spot_price_series",
+            return_value=[
+                # Not reported yet from 10:30
+                make_spot_price_series({_dt(10): "2.5", _dt(10, 15): "2.5"}),
+                # Two SKUs of one platform
+                make_spot_price_series({_dt(10): "2.5", _dt(10, 15): "2.5"}, region="eu-west1"),
+                make_spot_price_series(
+                    {_dt(10): "9", _dt(10, 15): "9"}, region="eu-west1", sku_id="sku-2"
+                ),
+            ],
+        )
+        periods = [
+            make_spot_instance_period(start=_dt(10), end=_dt(10, 15)),
+            make_spot_instance_period(start=_dt(10), end=_dt(10, 20), instance_id="not-reported"),
+            make_spot_instance_period(
+                start=_dt(10), end=_dt(10, 15), instance_id="two-skus", region="eu-west1"
+            ),
+        ]
+        assert make_compute().get_spot_price_history(periods) == [
+            SpotPriceHistory(
+                instance_id="instance-1", prices=[SpotPrice(timestamp=_dt(10), price=20)]
+            )
+        ]
