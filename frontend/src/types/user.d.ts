@@ -58,6 +58,7 @@ declare interface IBillingCard {
 
 declare interface IUserBillingInfo {
     balance: number;
+    hourly_spending?: number;
     default_payment_amount: number;
     billing_history: IPayment[];
     auto_top_up: IAutoTopUp | null;
