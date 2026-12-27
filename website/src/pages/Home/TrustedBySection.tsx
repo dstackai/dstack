@@ -1,4 +1,5 @@
 import Box from '@cloudscape-design/components/box';
+import Carousel from '@cloudscape-design/components/carousel';
 import Container from '@cloudscape-design/components/container';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { asset } from '../../asset';
@@ -85,28 +86,52 @@ const testimonials = [
   },
 ];
 
-// Social proof: a grid of customer testimonials shown above the "Get started" section.
+// A different order on each page load.
+const shuffledTestimonials = testimonials
+  .map(testimonial => ({ testimonial, order: Math.random() }))
+  .sort((a, b) => a.order - b.order)
+  .map(({ testimonial }) => testimonial);
+
+// Social proof: a carousel of customer testimonials shown above the "Get started" section.
 export function TrustedBySection() {
   return (
     <section className="docs-section" id="trusted-by">
       <h2>Trusted by AI teams</h2>
-      <div className="testimonial-grid">
-        {testimonials.map(testimonial => (
-          <Container key={testimonial.name} fitHeight>
-            <SpaceBetween size="s">
-              <div className="testimonial-person">
-                <img className="testimonial-photo" src={asset(testimonial.photo)} alt="" />
-                <SpaceBetween size="xxxs">
-                  <Box variant="h3" padding="n" className="testimonial-name">{testimonial.name}</Box>
-                  <Box variant="small" color="text-body-secondary">
-                    {testimonial.title} at {testimonial.company}
-                  </Box>
+      <div className="testimonial-carousel">
+        <Carousel
+          ariaLabel="Quotes from AI teams"
+          autoRotate
+          autoRotateInterval={10000}
+          i18nStrings={{
+            previousButtonAriaLabel: 'Previous quotes',
+            nextButtonAriaLabel: 'Next quotes',
+            pauseButtonAriaLabel: 'Pause',
+            playButtonAriaLabel: 'Play',
+            pageIndicatorsAriaLabel: 'Pages',
+            pageIndicatorAriaLabel: page => `Page ${page}`,
+          }}
+          itemsPerPage={[{ items: 1 }, { items: 2, minWidth: 600 }, { items: 3, minWidth: 900 }]}
+          items={shuffledTestimonials.map(testimonial => ({
+            id: testimonial.name,
+            label: testimonial.name,
+            content: (
+              <Container fitHeight>
+                <SpaceBetween size="s">
+                  <div className="testimonial-person">
+                    <img className="testimonial-photo" src={asset(testimonial.photo)} alt="" />
+                    <SpaceBetween size="xxxs">
+                      <Box variant="h3" padding="n" className="testimonial-name">{testimonial.name}</Box>
+                      <Box variant="small" color="text-body-secondary">
+                        {testimonial.title} at {testimonial.company}
+                      </Box>
+                    </SpaceBetween>
+                  </div>
+                  <Box variant="p">{highlightTerms(testimonial.quote)}</Box>
                 </SpaceBetween>
-              </div>
-              <Box variant="p">{highlightTerms(testimonial.quote)}</Box>
-            </SpaceBetween>
-          </Container>
-        ))}
+              </Container>
+            ),
+          }))}
+        />
       </div>
     </section>
   );

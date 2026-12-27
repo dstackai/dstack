@@ -78,7 +78,7 @@ body {
 
 /* 7) Testimonial quote cards. solid 0.5px (was dotted 0.25px); radius comes from
       the container token (12px). */
-.testimonial-grid [class*='awsui_fit-height'] {
+.testimonial-carousel [class*='awsui_fit-height'] {
   border-style: solid !important;
   border-width: 0.5px !important;
 }
