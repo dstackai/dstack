@@ -37,6 +37,13 @@ export function goToUrl(url: string, blank?: boolean): void {
     link.remove();
 }
 
+/** Opens the AI assistant. The first click loads it, so the page doesn't contact kapa.ai before. */
+export const askAi = () => {
+    document.body.focus();
+    if (window.Kapa) window.Kapa.open();
+    else (document.getElementById('kapa') as HTMLScriptElement).src = 'https://widget.kapa.ai/kapa-widget.bundle.js';
+};
+
 export const copyToClipboard = (copyText: string, success?: () => void, failed?: () => void) => {
     navigator.clipboard.writeText(copyText).then(success, failed);
 };
