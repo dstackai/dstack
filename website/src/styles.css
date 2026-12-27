@@ -2823,7 +2823,7 @@ p {
   }
 }
 
-/* Switch to the burger nav at ≤1024px: the full menu (Documentation + the three blog links +
+/* Switch to the burger nav at ≤1024px: the full menu (Documentation + the two blog links +
    theme toggle + GitHub + Get started) is too wide for tablet widths. This matches the theme
    toggle's 1024px boundary (header → footer above), so the footer toggle takes over exactly when
    the burger appears — no width band is left without a toggle. The hero/content phone layout

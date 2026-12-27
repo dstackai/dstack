@@ -133,13 +133,19 @@
         margin-right: 0;
     }
 
-    /* No Discord icon in the header. */
+    /* No Blog link (it's in the footer) and no Discord icon in the header. */
+    .md-tabs__item:nth-child(5),
     .md-tabs__item:nth-child(6) {
         display: none;
     }
 }
 
 @media screen and (max-width: 76.1875em) {
+    /* No Blog link in the mobile menu, except on the blog's own pages. */
+    .md-nav--primary > .md-nav__list > .md-nav__item:nth-child(5):not(.md-nav__item--active) {
+        display: none;
+    }
+
     .md-header__inner .md-header__buttons {
         display: flex;
         align-items: center;
