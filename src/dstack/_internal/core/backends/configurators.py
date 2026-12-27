@@ -191,6 +191,10 @@ except ImportError:
 _BACKEND_TYPE_TO_CONFIGURATOR_CLASS_MAP = {c.TYPE: c for c in _CONFIGURATOR_CLASSES}
 _BACKEND_TYPES = [c.TYPE for c in _CONFIGURATOR_CLASSES]
 
+# Backends that still work but aren't offered when adding a new one.
+# TODO: Remove in 0.23 together with the backends.
+DEPRECATED_BACKEND_TYPES = [BackendType.DATACRUNCH]
+
 
 def get_configurator(backend_type: Union[BackendType, str]) -> Optional[Configurator]:
     """

@@ -66,7 +66,13 @@ export const useColumnsDefinitions = ({ loading, marketplaceTypes, onAddClick, o
                           },
                       },
                   ]
-                : []),
+                : [
+                      {
+                          id: 'credentials',
+                          header: t('backend.table.credentials'),
+                          cell: ({ backend }: IBackendsTableItem) => backend && (backend.creds_type ?? '-'),
+                      },
+                  ]),
 
             {
                 id: 'actions',

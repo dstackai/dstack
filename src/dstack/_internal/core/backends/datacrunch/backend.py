@@ -5,7 +5,7 @@ from dstack._internal.core.models.backends.base import BackendType
 
 
 # Deprecated
-# TODO: Remove in 0.21
+# TODO: Remove in 0.23
 class DataCrunchBackend(VerdaBackend):
     TYPE = BackendType.DATACRUNCH
     COMPUTE_CLASS = DataCrunchCompute

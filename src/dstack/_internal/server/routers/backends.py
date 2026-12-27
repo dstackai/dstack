@@ -3,7 +3,10 @@ from typing import List, Tuple
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import dstack._internal.core.backends.configurators
+from dstack._internal.core.backends.configurators import (
+    DEPRECATED_BACKEND_TYPES,
+    list_available_backend_types,
+)
 from dstack._internal.core.backends.models import (
     AnyBackendConfigWithCreds,
     BackendInfoYAML,
@@ -47,7 +50,7 @@ project_router = APIRouter(
 @root_router.post("/list_types", summary="List backend types", response_model=List[BackendType])
 async def list_backend_types():
     return CustomJSONResponse(
-        dstack._internal.core.backends.configurators.list_available_backend_types()
+        [t for t in list_available_backend_types() if t not in DEPRECATED_BACKEND_TYPES]
     )
 
 
