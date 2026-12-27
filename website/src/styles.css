@@ -1727,16 +1727,13 @@ p {
 }
 
 /* Testimonial cards in the "Trusted by" section. */
-.testimonial-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--card-gap);
+.testimonial-carousel {
   margin-top: 24px;
 }
 
 /* Small body text — quotes and FAQ answers — reuse the action-card description's size, line
    height, and color so they read identically. !important to beat Cloudscape's boosted classes. */
-.testimonial-grid p,
+.testimonial-carousel p,
 .faq-list [class*='awsui_content'] {
   font-size: var(--font-small) !important;
   line-height: 1.5 !important;
@@ -2800,8 +2797,7 @@ p {
   }
 
   .doc-card-grid,
-  .product-grid,
-  .testimonial-grid {
+  .product-grid {
     grid-template-columns: 1fr;
   }
 
@@ -2827,7 +2823,7 @@ p {
   }
 }
 
-/* Switch to the burger nav at ≤1024px: the full menu (Documentation + the three blog links +
+/* Switch to the burger nav at ≤1024px: the full menu (Documentation + the two blog links +
    theme toggle + GitHub + Get started) is too wide for tablet widths. This matches the theme
    toggle's 1024px boundary (header → footer above), so the footer toggle takes over exactly when
    the burger appears — no width band is left without a toggle. The hero/content phone layout

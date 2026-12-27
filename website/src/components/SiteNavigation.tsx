@@ -13,13 +13,12 @@ const skySignInUrl = 'https://sky.dstack.ai/';
 const externalIconAriaLabel = 'External link icon';
 
 // Primary links in the desktop top navigation (plain same-origin MkDocs links). The blog
-// categories are listed individually (Benchmarks / Case studies / Blog) to mirror the docs
+// categories are listed individually (Benchmarks / Case studies) to mirror the docs
 // header tabs — no "Resources" dropdown.
 const audienceNavItems: Array<{ label: string; href: string }> = [
   { label: 'Docs', href: DOCS_URL },
   { label: 'Benchmarks', href: `${BLOG_URL}/benchmarks/` },
   { label: 'Case studies', href: `${BLOG_URL}/case-studies/` },
-  { label: 'Blog', href: BLOG_URL },
 ];
 
 // Items for the mobile slide-out navigation. The blog categories are top-level links (mirroring
@@ -32,7 +31,6 @@ const mobileNavigationItems: SideNavigationProps.Item[] = [
   { type: 'link', text: 'Docs', href: DOCS_URL },
   { type: 'link', text: 'Benchmarks', href: `${BLOG_URL}/benchmarks/` },
   { type: 'link', text: 'Case studies', href: `${BLOG_URL}/case-studies/` },
-  { type: 'link', text: 'Blog', href: BLOG_URL },
   { type: 'link', ...signIn, external: true, externalIconAriaLabel },
   { type: 'link', ...bookDemo, external: true, externalIconAriaLabel },
 ];
