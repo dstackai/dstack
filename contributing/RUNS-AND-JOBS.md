@@ -79,7 +79,7 @@ Services' run lifecycle has some modifications:
 - STEP 5: `JobTerminatingPipeline` processes `TERMINATING` jobs.
   - If the job has `remove_at` in the future, it waits. This gives the job time for a graceful stop.
   - Once `remove_at` is in the past, it stops the container, detaches volumes, unregisters service replicas if needed, and releases the instance assignment.
-  - If some volumes are not detached yet, the job stays `TERMINATING` and is retried.
+  - If some volumes are not detached yet, the job stays `TERMINATING` and is retried. Volumes that are still attached are requested to detach again.
   - When cleanup is complete, the job becomes `TERMINATED`, `DONE`, `FAILED`, or `ABORTED` based on `JobTerminationReason`.
 
 ### Services' Jobs

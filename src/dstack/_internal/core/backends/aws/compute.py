@@ -1160,6 +1160,15 @@ class AWSCompute(
         instance_id = provisioning_data.instance_id
         logger.debug("Detaching EBS volume %s from instance %s", volume.volume_id, instance_id)
         attachment_data = get_or_error(volume.get_attachment_data_for_instance(instance_id))
+        if force:
+            response = ec2_client.describe_volumes(VolumeIds=[volume.volume_id])
+            attachments = [a for v in response["Volumes"] for a in v["Attachments"]]
+            state = next((a["State"] for a in attachments if a["InstanceId"] == instance_id), None)
+            # Forcing can damage the file system, so force only if the volume is seen stuck. In any
+            # other state, AWS may have rejected all the previous requests, so soft detach first.
+            if state not in ("attaching", "detaching", "busy"):
+                force = False
+                logger.info("Not forcing EBS volume %s detach: state %s", volume.volume_id, state)
         try:
             ec2_client.detach_volume(
                 VolumeId=volume.volume_id,
@@ -1182,7 +1191,13 @@ class AWSCompute(
 
         instance_id = provisioning_data.instance_id
         logger.debug("Getting EBS volume %s status", volume.volume_id)
-        response = ec2_client.describe_volumes(VolumeIds=[volume.volume_id])
+        try:
+            response = ec2_client.describe_volumes(VolumeIds=[volume.volume_id])
+        except botocore.exceptions.ClientError as e:
+            if e.response["Error"]["Code"] == "InvalidVolume.NotFound":
+                logger.debug("EBS volume %s not found. Considering detached.", volume.volume_id)
+                return True
+            raise e
         volumes_infos = response.get("Volumes")
         if len(volumes_infos) == 0:
             logger.debug(

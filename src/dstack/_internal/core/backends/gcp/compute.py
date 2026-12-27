@@ -1446,6 +1446,34 @@ class GCPCompute(
             instance_id,
         )
 
+    def is_volume_detached(self, volume: Volume, provisioning_data: JobProvisioningData) -> bool:
+        instance_id = provisioning_data.instance_id
+        zone = get_or_error(volume.provisioning_data).availability_zone
+        try:
+            if _is_tpu_provisioning_data(provisioning_data):
+                get_node_request = tpu_v2.GetNodeRequest(
+                    name=f"projects/{self.config.project_id}/locations/{zone}/nodes/{instance_id}",
+                )
+                tpu_node = self.tpu_client.get_node(get_node_request)
+                attached_disks = [disk.source_disk for disk in tpu_node.data_disks]
+            else:
+                instance = self.instances_client.get(
+                    project=self.config.project_id,
+                    zone=zone,
+                    instance=instance_id,
+                )
+                attached_disks = [disk.source for disk in instance.disks]
+        except google.api_core.exceptions.NotFound:
+            logger.debug(
+                "Instance %s not found. Considering volume %s detached.",
+                instance_id,
+                volume.volume_id,
+            )
+            return True
+        # VM disks are full URLs, TPU disks are resource names without the host
+        disk_path = f"/zones/{zone}/disks/{volume.volume_id}"
+        return not any(source.endswith(disk_path) for source in attached_disks)
+
     def _get_extra_subnets(
         self,
         region: str,
