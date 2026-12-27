@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, useSearchParams } from 'react-router-dom';
+import { formatDuration } from 'date-fns';
 
 import {
     Alert,
@@ -39,6 +40,20 @@ import { AutoTopUpForm } from './AutoTopUpForm';
 import { MINIMAL_AMOUNT, PayForm } from './PayForm';
 
 import { FormValues } from './PayForm/types';
+
+const LOW_BALANCE_HOURS = 24;
+
+const formatHours = (hours: number): string => {
+    if (hours < 1) {
+        return 'less than an hour';
+    }
+
+    if (hours >= 24 * 365) {
+        return 'more than a year';
+    }
+
+    return `about ${formatDuration(hours < 48 ? { hours: Math.floor(hours) } : { days: Math.floor(hours / 24) })}`;
+};
 
 export const Billing: React.FC = () => {
     const { t } = useTranslation();
@@ -158,6 +173,31 @@ export const Billing: React.FC = () => {
             });
     };
 
+    const renderBalanceDuration = () => {
+        // Less than half a cent would show as $0.00.
+        if (!data || data.balance <= 0 || !data.hourly_spending || data.hourly_spending < 0.5) {
+            return null;
+        }
+
+        const { balance, hourly_spending, auto_top_up } = data;
+        const isAutoTopUpEnabled = auto_top_up?.enabled && !card?.changed;
+        const hours = Math.max(balance - (isAutoTopUpEnabled ? auto_top_up.threshold : 0), 0) / hourly_spending;
+        const text = t(isAutoTopUpEnabled ? 'billing.balance_next_auto_top_up' : 'billing.balance_duration', {
+            duration: formatHours(hours),
+            hourly_spending: centsToFormattedString(hourly_spending, '$'),
+        });
+
+        if (!isAutoTopUpEnabled && hours < LOW_BALANCE_HOURS) {
+            return (
+                <div>
+                    <StatusIndicator type="warning">{text}</StatusIndicator>
+                </div>
+            );
+        }
+
+        return <Box color="text-body-secondary">{text}</Box>;
+    };
+
     const makePaymentClick = () => {
         setShowPaymentModal(true);
     };
@@ -198,6 +238,8 @@ export const Billing: React.FC = () => {
                         {isLoading && <Loader />}
 
                         {data && <Box variant="awsui-value-large">{centsToFormattedString(data?.balance ?? 0, '$')}</Box>}
+
+                        {renderBalanceDuration()}
                     </div>
 
                     <div>
