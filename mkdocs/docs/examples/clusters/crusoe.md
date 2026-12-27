@@ -48,6 +48,7 @@ nodes: 2
 placement: cluster
 
 backends: [crusoe]
+instance_types: [a100-80gb-sxm-ib.8x]
 
 resources:
   gpu: A100:80GB:8
