@@ -120,6 +120,7 @@
         "table": {
             "region": "Region",
             "bucket": "Storage",
+            "credentials": "Credentials",
             "marketplace": "Marketplace",
             "byoc": "BYOC",
             "not_configured": "Not configured"
