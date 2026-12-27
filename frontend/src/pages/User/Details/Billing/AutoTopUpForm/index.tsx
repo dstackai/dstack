@@ -49,10 +49,6 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
     const isToggleDisabled = !readOnly && (isLoading || (!card && !autoTopUp?.enabled));
     const isAmountDisabled = !readOnly && (isLoading || !card);
 
-    // The bank confirms one card and up to one amount.
-    const isBankMessageShown =
-        !card?.confirmed || !autoTopUp || Math.round(Number(valuesToConfirm?.amount ?? 0) * 100) > autoTopUp.amount;
-
     const pushError = (error: unknown) => {
         pushNotification({
             type: 'error',
@@ -220,8 +216,7 @@ export const AutoTopUpForm: React.FC<IProps> = ({ username, autoTopUp, defaultAm
                             amount: Number(valuesToConfirm?.amount ?? 0).toFixed(2),
                             card:
                                 card && t('billing.payment_method_card', { brand: capitalize(card.brand), last4: card.last4 }),
-                        })}{' '}
-                        {isBankMessageShown && t('billing.auto_top_up_bank_message')}
+                        })}
                     </Box>
                 }
                 confirmButtonLabel={t('billing.auto_top_up_confirm_button')}
