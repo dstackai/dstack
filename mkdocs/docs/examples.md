@@ -128,47 +128,6 @@ hide:
     </a>
 </div>
 
-## Inference
-
-<div class="tx-landing__highlights_grid">
-    <a href="/docs/examples/inference/sglang" 
-       class="feature-cell">
-       <h3>
-           SGLang
-       </h3>
-       <p>
-           Deploy Qwen3.6-27B with SGLang
-      </p>
-    </a>
-    <a href="/docs/examples/inference/vllm" 
-       class="feature-cell">
-       <h3>
-           vLLM
-       </h3>
-       <p>
-            Deploy Qwen3.6-27B with vLLM
-        </p>
-    </a>
-    <a href="/docs/examples/inference/nim" 
-       class="feature-cell">
-       <h3>
-           NIM
-       </h3>
-       <p>
-            Deploy a DeepSeek distilled model with NIM
-        </p>
-    </a>
-    <a href="/docs/examples/inference/trtllm"
-       class="feature-cell">
-       <h3>
-           TensorRT-LLM
-       </h3>
-       <p>
-            Deploy Qwen3 with TensorRT-LLM
-        </p>
-    </a>
-</div>
-
 ## Accelerators
 
 <div class="tx-landing__highlights_grid">
