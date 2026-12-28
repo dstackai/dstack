@@ -9,7 +9,7 @@
 - STEP 5: The autoscaler (configured via `dstack.yml`) computes the desired replica count for each replica group.
 - STEP 6: `RunPipeline` applies that desired state.
     - For scale-up, it creates new `SUBMITTED` jobs. `JobSubmittedPipeline` then assigns existing capacity or provisions new capacity for them.
-    - For scale-down, it marks the least-important active replicas as `TERMINATING` with `SCALED_DOWN`. `JobTerminatingPipeline` unregisters and cleans them up.
+    - For scale-down, it marks the least-important active replicas as `TERMINATING` with `SCALED_DOWN`. `JobTerminatingPipeline` waits until they stop getting requests, stops their running jobs gracefully, and cleans them up.
 - STEP 7: If the service is in rolling deployment, `RunPipeline` handles that in the same active-run processing path.
     - It allows only a limited surge of replacement replicas.
     - It delays teardown of old replicas until replacement capacity is available.

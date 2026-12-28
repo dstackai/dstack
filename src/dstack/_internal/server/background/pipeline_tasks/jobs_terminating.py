@@ -13,8 +13,10 @@ from dstack._internal.core.backends.base.backend import Backend
 from dstack._internal.core.backends.base.compute import ComputeWithVolumeSupport
 from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT, DSTACK_SHIM_HTTP_PORT
 from dstack._internal.core.errors import BackendError
+from dstack._internal.core.models.configurations import ServiceConfiguration
 from dstack._internal.core.models.gateways import GatewayReplicaStatus
 from dstack._internal.core.models.instances import InstanceStatus, InstanceTerminationReason
+from dstack._internal.core.models.routers import RouterType
 from dstack._internal.core.models.runs import (
     JobProvisioningData,
     JobSpec,
@@ -79,6 +81,11 @@ from dstack._internal.server.services.pipelines import PipelineHinterProtocol
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
 from dstack._internal.server.services.runs import get_run_spec
+from dstack._internal.server.services.runs.replicas import job_belongs_to_group
+from dstack._internal.server.services.services.router_worker_sync import (
+    get_synced_router_type,
+    smg,
+)
 from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
 from dstack._internal.server.services.ssh_targets.containers import JobOwner
 from dstack._internal.server.services.ssh_targets.pool import get_ssh_connection_pool
@@ -105,9 +112,9 @@ JOB_LOGS_TIMEOUT = timedelta(seconds=30)
 # it -- to hand over its last logs before its container is killed.
 JOB_STOP_LOGS_TIMEOUT = timedelta(seconds=20)
 
-# How long a service replica waits to be unregistered from gateway replicas before it is
-# terminated anyway. Gateway replicas normally unregister it within seconds, but one that cannot
-# be reached keeps it registered for as long as it stays unreachable.
+# How long a service replica waits to be unregistered from gateway replicas, or a worker replica
+# from SMG router replicas, before it is terminated anyway. They normally unregister it within
+# seconds, but one that cannot be reached keeps it registered for as long as it stays unreachable.
 JOB_UNREGISTER_TIMEOUT = timedelta(minutes=1)
 
 
@@ -691,7 +698,7 @@ async def _process_terminating_job(
 ) -> _ProcessResult:
     """
     Terminates the job:
-        1. waits until gateway replicas stop routing requests to it
+        1. waits until gateway or router replicas stop routing requests to it
         2. tells the runner to stop the job's command
         3. tells the shim to stop the container
         4. detaches the job from the instance
@@ -866,28 +873,38 @@ def _is_aborted(job_model: JobModel) -> bool:
 
 async def _should_wait_for_unregistration(job_model: JobModel, result: _ProcessResult) -> bool:
     """
-    Whether to keep the job running until gateway replicas stop routing requests to it.
+    Whether to keep the job running until gateway replicas or, for an SMG worker, router replicas
+    stop routing requests to it.
 
-    Until then, stopping the job would fail the requests that gateway replicas still send to it.
-    The wait is capped by `unregister_deadline`, since a gateway replica that cannot be reached
-    keeps the job registered for as long as it stays unreachable.
+    Until then, stopping the job would fail the requests that they still send to it. The wait is
+    capped by `unregister_deadline`, since a replica that cannot be reached keeps the job
+    registered for as long as it stays unreachable.
+
+    Other services need no wait. The in-server proxy routes requests only to running replicas,
+    and a Dynamo worker unregisters itself from the router when it is asked to stop.
     """
-    if not job_model.registered:
-        return False
-    gateway_replica_names = await _get_registered_gateway_replica_names(job_model)
-    if len(gateway_replica_names) == 0:
+    if job_model.registered:
+        registered_on = "gateway replicas"
+        replica_names = await _get_registered_gateway_replica_names(job_model)
+    else:
+        # A worker is never `registered`: it gets requests from the router, not from dstack-proxy
+        registered_on = "router replicas"
+        replica_names = await _get_smg_router_replicas_routing_to_worker(job_model)
+    if len(replica_names) == 0:
         return False
     now = get_current_datetime()
     if job_model.unregister_deadline is None:
         result.job_update_map["unregister_deadline"] = now + JOB_UNREGISTER_TIMEOUT
-        result.sync_gateway_replicas = True
+        # The router sync has no such hint, but it syncs every few seconds anyway
+        result.sync_gateway_replicas = job_model.registered
         return True
     if now < job_model.unregister_deadline:
         return True
     logger.warning(
-        "%s: still registered on gateway replicas %s, terminating anyway",
+        "%s: still registered on %s %s, terminating anyway",
         fmt(job_model),
-        ", ".join(gateway_replica_names),
+        registered_on,
+        ", ".join(replica_names),
     )
     return False
 
@@ -909,6 +926,62 @@ async def _get_registered_gateway_replica_names(job_model: JobModel) -> list[str
             .order_by(GatewayReplicaModel.name)
         )
         return list(res.scalars().all())
+
+
+async def _get_smg_router_replicas_routing_to_worker(job_model: JobModel) -> list[str]:
+    """
+    Returns the names of the running SMG router replicas that may still route requests to the
+    job, if it is a worker replica. The router sync removes it from them, since it isn't running.
+    """
+    run_spec = get_run_spec(job_model.run)
+    configuration = run_spec.configuration
+    # Only the first node of a replica is registered with the routers, see the router sync
+    if job_model.job_num != 0 or get_synced_router_type(run_spec) != RouterType.SMG:
+        return []
+    assert isinstance(configuration, ServiceConfiguration)
+    worker_group_names = {g.name for g in configuration.worker_replica_groups}
+    if get_job_spec(job_model).replica_group not in worker_group_names:
+        return []
+    router_group_name = next(
+        get_or_error(g.name) for g in configuration.replica_groups if g.router is not None
+    )
+    async with get_session_ctx() as session:
+        res = await session.execute(
+            select(JobModel)
+            .where(
+                JobModel.run_id == job_model.run_id,
+                JobModel.status == JobStatus.RUNNING,
+                JobModel.job_num == 0,
+            )
+            .options(
+                load_only(
+                    JobModel.id,
+                    JobModel.project_id,
+                    JobModel.run_id,
+                    JobModel.job_name,
+                    JobModel.status,
+                    JobModel.job_spec_data,
+                    JobModel.job_provisioning_data,
+                    JobModel.job_runtime_data,
+                ),
+                joinedload(JobModel.project).load_only(
+                    ProjectModel.id, ProjectModel.ssh_private_key
+                ),
+                joinedload(JobModel.instance)
+                .load_only(InstanceModel.id, InstanceModel.remote_connection_info)
+                .joinedload(InstanceModel.project)
+                .load_only(ProjectModel.id, ProjectModel.ssh_private_key),
+            )
+        )
+        router_jobs = [
+            j for j in res.unique().scalars().all() if job_belongs_to_group(j, router_group_name)
+        ]
+    if len(router_jobs) == 0:
+        return []
+    routing_router_jobs = await smg.get_routers_routing_to_worker(
+        router_jobs, worker_job=job_model, configuration=configuration
+    )
+    return sorted(j.job_name for j in routing_router_jobs)
 
 
 def _has_logs_to_drain(job_model: JobModel) -> bool:

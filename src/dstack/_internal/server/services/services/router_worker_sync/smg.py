@@ -25,7 +25,7 @@ from typing_extensions import NotRequired, TypedDict
 
 from dstack._internal.core.errors import SSHError
 from dstack._internal.core.models.configurations import ServiceConfiguration
-from dstack._internal.core.models.runs import JobStatus, get_service_port
+from dstack._internal.core.models.runs import JobSpec, JobStatus, get_service_port
 from dstack._internal.server.models import JobModel, RunModel
 from dstack._internal.server.services.jobs import get_job_provisioning_data, get_job_spec
 from dstack._internal.server.services.jobs.replica_connections.grpc_client import (
@@ -108,9 +108,9 @@ async def sync_workers(run_model: RunModel) -> set[UUID]:
             job_id = _get_current_worker_job_id(current_worker)
             if job_id is None:
                 # For backward compatibility with workers registered before
-                # _DSTACK_JOB_ID_WORKER_LABEL was introduced: look up a job by worker's URL
+                # _WORKER_LABEL_DSTACK_JOB_ID was introduced: look up a job by worker's URL
                 # TODO: remove eventually
-                address = urlsplit(current_worker["url"]).netloc
+                address = _get_current_worker_address(current_worker)
                 job_id = worker_address_to_job_id_map.get(address)
             if job_id is not None:
                 job_id_to_current_worker_map[job_id] = current_worker
@@ -181,6 +181,32 @@ async def sync_workers(run_model: RunModel) -> set[UUID]:
     if sync_coros:
         await gather_async(sync_coros, max_concurrency=_MAX_REPLICA_CONCURRENCY)
     return routable_worker_job_ids
+
+
+async def get_routers_routing_to_worker(
+    router_jobs: list[JobModel], worker_job: JobModel, configuration: ServiceConfiguration
+) -> list[JobModel]:
+    """
+    Returns the router replicas that may still route requests to the worker replica: those that
+    list it among their workers or don't return their workers.
+
+    `sync_workers()` removes a worker that isn't running from the routers, but a router removes
+    it in the background, so the router still lists it for a moment after the sync.
+
+    Args:
+        router_jobs: `JobModel`s with `project`, `instance` and `instance.project` fields loaded.
+    """
+    worker_address = _get_worker_address(worker_job, get_job_spec(worker_job), configuration)
+    routing_router_jobs: list[JobModel] = []
+    for router_job, current_workers in await gather_map_async(
+        router_jobs, _get_router_replica_workers, max_concurrency=_MAX_REPLICA_CONCURRENCY
+    ):
+        if current_workers is None or any(
+            _is_current_worker_of_job(w, job_id=worker_job.id, address=worker_address)
+            for w in current_workers
+        ):
+            routing_router_jobs.append(router_job)
+    return routing_router_jobs
 
 
 async def _get_router_replica_workers(job: JobModel) -> Optional[list["_CurrentWorker"]]:
@@ -289,25 +315,36 @@ def _get_worker_jobs_with_addresses(
             logger.debug("%s: not running, skipping", fmt(job))
             continue
 
-        jpd = get_job_provisioning_data(job)
-        if jpd is None:
-            logger.debug("%s: no job provisioning data, skipping", fmt(job))
+        address = _get_worker_address(job, job_spec, configuration)
+        if address is None:
             continue
-
-        hostname = jpd.internal_ip
-        if not hostname:
-            if jpd.hostname:
-                hostname = jpd.hostname
-                logger.debug("%s: internal_ip is not set, using hostname as a fallback", fmt(job))
-            else:
-                logger.debug("%s: neither internal_ip nor hostname is set, skipping", fmt(job))
-                continue
-
-        port = get_service_port(job_spec, configuration)
-        address = f"{hostname}:{port}"
         worker_jobs_with_addresses.append((job, address))
 
     return worker_jobs_with_addresses
+
+
+def _get_worker_address(
+    job: JobModel, job_spec: JobSpec, configuration: ServiceConfiguration
+) -> Optional[str]:
+    """
+    Returns the worker's address, "{internal_ip or hostname}:{port}", or `None` if the job has
+    neither.
+    """
+    jpd = get_job_provisioning_data(job)
+    if jpd is None:
+        logger.debug("%s: no job provisioning data, skipping", fmt(job))
+        return None
+
+    hostname = jpd.internal_ip
+    if not hostname:
+        if not jpd.hostname:
+            logger.debug("%s: neither internal_ip nor hostname is set, skipping", fmt(job))
+            return None
+        hostname = jpd.hostname
+        logger.debug("%s: internal_ip is not set, using hostname as a fallback", fmt(job))
+
+    port = get_service_port(job_spec, configuration)
+    return f"{hostname}:{port}"
 
 
 def _get_current_worker_job_id(worker: "_CurrentWorker") -> Optional[UUID]:
@@ -322,6 +359,25 @@ def _get_current_worker_job_id(worker: "_CurrentWorker") -> Optional[UUID]:
     except ValueError as e:
         logger.warning("Unparsable dstack job id worker label: %r: %s", job_id, e)
         return None
+
+
+def _get_current_worker_address(worker: "_CurrentWorker") -> str:
+    """
+    Returns the worker's address in the format of `_get_worker_address()`, without the scheme,
+    which differs for HTTP and gRPC workers.
+    """
+    return urlsplit(worker["url"]).netloc
+
+
+def _is_current_worker_of_job(
+    worker: "_CurrentWorker", *, job_id: UUID, address: Optional[str]
+) -> bool:
+    current_worker_job_id = _get_current_worker_job_id(worker)
+    if current_worker_job_id is not None:
+        return current_worker_job_id == job_id
+    # For backward compatibility with workers registered before _WORKER_LABEL_DSTACK_JOB_ID was
+    # introduced, see `sync_workers()`
+    return address is not None and _get_current_worker_address(worker) == address
 
 
 def _set_target_worker_job_id(worker: "_TargetWorker", job_id: UUID) -> None:

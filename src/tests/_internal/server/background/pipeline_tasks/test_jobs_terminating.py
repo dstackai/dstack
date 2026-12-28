@@ -10,7 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from dstack._internal.core.models.backends.base import BackendType
-from dstack._internal.core.models.configurations import TaskConfiguration
+from dstack._internal.core.models.configurations import (
+    TaskConfiguration,
+    parse_run_configuration,
+)
 from dstack._internal.core.models.events import EventTargetType
 from dstack._internal.core.models.gateways import GatewayReplicaStatus, GatewayStatus
 from dstack._internal.core.models.instances import InstanceStatus
@@ -166,6 +169,70 @@ async def _create_terminating_service_replica(
         registered=True,
     )
     return job, gateway_replicas
+
+
+async def _create_terminating_router_worker(
+    session: AsyncSession,
+    router_type: str = "smg",
+    replica_group_name: str = "worker",
+    router_count: int = 1,
+) -> tuple[JobModel, list[JobModel]]:
+    """
+    Creates a scaled down replica of a service with a router, to be stopped gracefully, and
+    running router replicas.
+    """
+    project = await create_project(session=session)
+    user = await create_user(session=session)
+    repo = await create_repo(session=session, project_id=project.id)
+    configuration = parse_run_configuration(
+        {
+            "type": "service",
+            "port": 8000,
+            "gateway": False,
+            "replicas": [
+                {
+                    "name": "router",
+                    "count": 1,
+                    "commands": ["router"],
+                    "router": {"type": router_type},
+                },
+                {"name": "worker", "count": 1, "commands": ["worker"], "worker": True},
+            ],
+        }
+    )
+    run = await create_run(
+        session=session,
+        project=project,
+        repo=repo,
+        user=user,
+        status=RunStatus.RUNNING,
+        run_spec=get_run_spec(repo_id=repo.name, configuration=configuration),
+    )
+    router_jobs = [
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            replica_num=replica_num,
+            replica_group_name="router",
+        )
+        for replica_num in range(router_count)
+    ]
+    instance = await create_instance(session=session, project=project, status=InstanceStatus.BUSY)
+    job = await create_job(
+        session=session,
+        run=run,
+        status=JobStatus.TERMINATING,
+        termination_reason=JobTerminationReason.SCALED_DOWN,
+        replica_num=router_count,
+        replica_group_name=replica_group_name,
+        job_provisioning_data=get_job_provisioning_data(dockerized=True),
+        instance=instance,
+        running_at=get_current_datetime() - timedelta(minutes=1),
+        ready=True,
+    )
+    job.graceful_termination_attempts = 0
+    return job, router_jobs
 
 
 def _register_replica(
@@ -827,8 +894,11 @@ class TestJobTerminatingWorker:
     @pytest.mark.parametrize(
         ("termination_reason", "graceful_termination_attempts"),
         [
-            pytest.param(JobTerminationReason.SCALED_DOWN, None, id="scaled_down"),
+            pytest.param(JobTerminationReason.SCALED_DOWN, 0, id="scaled_down"),
             pytest.param(JobTerminationReason.TERMINATED_BY_USER, 0, id="stopped"),
+            pytest.param(
+                JobTerminationReason.TERMINATED_BY_SERVER, None, id="terminated_by_server"
+            ),
         ],
     )
     async def test_waits_for_replica_to_be_unregistered_from_gateway(
@@ -951,6 +1021,127 @@ class TestJobTerminatingWorker:
         await session.refresh(job)
         assert job.graceful_termination_attempts == 1
         assert job.remove_at is not None
+
+    async def test_waits_for_worker_to_be_removed_from_smg_routers(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        job, router_jobs = await _create_terminating_router_worker(session=session, router_count=2)
+        # A router replaced by a rolling deployment is no longer synced
+        router_jobs[1].status = JobStatus.TERMINATING
+        _lock_job(job)
+        await session.commit()
+
+        with (
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.jobs_terminating.smg.get_routers_routing_to_worker",
+                new=AsyncMock(return_value=[router_jobs[0]]),
+            ) as get_routers_routing_to_worker,
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.jobs_terminating.stop_runner",
+                new=AsyncMock(),
+            ) as stop_runner,
+        ):
+            await worker.process(_job_to_pipeline_item(job))
+
+        get_routers_routing_to_worker.assert_awaited_once()
+        await_args = get_routers_routing_to_worker.await_args
+        assert await_args is not None
+        assert [j.id for j in await_args.args[0]] == [router_jobs[0].id]
+        assert await_args.kwargs["worker_job"].id == job.id
+        stop_runner.assert_not_awaited()
+
+        await session.refresh(job)
+        assert job.graceful_termination_attempts == 0
+        assert job.remove_at is None
+        assert job.unregister_deadline is not None
+        assert job.unregister_deadline > get_current_datetime() + timedelta(seconds=30)
+        cast(Mock, worker._pipeline_hinter.hint_fetch).assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("routing", "deadline_passed"),
+        [
+            pytest.param(False, False, id="removed"),
+            # A router that cannot be reached must not hold the job forever
+            pytest.param(True, True, id="deadline_passed"),
+        ],
+    )
+    async def test_stops_worker_once_removed_from_smg_routers(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobTerminatingWorker,
+        routing: bool,
+        deadline_passed: bool,
+    ):
+        job, [router_job] = await _create_terminating_router_worker(session=session)
+        job.unregister_deadline = get_current_datetime() + timedelta(
+            seconds=-1 if deadline_passed else 10
+        )
+        _lock_job(job)
+        await session.commit()
+
+        with (
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.jobs_terminating.smg.get_routers_routing_to_worker",
+                new=AsyncMock(return_value=[router_job] if routing else []),
+            ),
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.jobs_terminating.stop_runner",
+                new=AsyncMock(),
+            ) as stop_runner,
+        ):
+            await worker.process(_job_to_pipeline_item(job))
+
+        stop_runner.assert_awaited_once()
+
+        await session.refresh(job)
+        assert job.graceful_termination_attempts == 1
+        assert job.remove_at is not None
+
+    @pytest.mark.parametrize(
+        ("router_type", "replica_group_name", "router_status"),
+        [
+            # The router itself gets requests from the gateway or the in-server proxy
+            pytest.param("smg", "router", JobStatus.RUNNING, id="smg_router"),
+            # No running router would ever remove the worker
+            pytest.param("smg", "worker", JobStatus.TERMINATING, id="smg_router_terminating"),
+            # A Dynamo worker unregisters itself from the router when it is asked to stop
+            pytest.param("dynamo", "worker", JobStatus.RUNNING, id="dynamo_worker"),
+        ],
+    )
+    async def test_does_not_wait_for_replica_not_routed_by_smg_router(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobTerminatingWorker,
+        router_type: str,
+        replica_group_name: str,
+        router_status: JobStatus,
+    ):
+        job, [router_job] = await _create_terminating_router_worker(
+            session=session, router_type=router_type, replica_group_name=replica_group_name
+        )
+        router_job.status = router_status
+        _lock_job(job)
+        await session.commit()
+
+        with (
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.jobs_terminating.smg.get_routers_routing_to_worker",
+                new=AsyncMock(return_value=[router_job]),
+            ) as get_routers_routing_to_worker,
+            patch(
+                "dstack._internal.server.background.pipeline_tasks.jobs_terminating.stop_runner",
+                new=AsyncMock(),
+            ) as stop_runner,
+        ):
+            await worker.process(_job_to_pipeline_item(job))
+
+        get_routers_routing_to_worker.assert_not_awaited()
+        stop_runner.assert_awaited_once()
+
+        await session.refresh(job)
+        assert job.unregister_deadline is None
 
     async def test_does_not_wait_for_aborted_replica_to_be_unregistered_from_gateway(
         self,

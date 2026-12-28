@@ -1259,10 +1259,22 @@ class TestRunActiveWorker:
         await session.commit()
         return run
 
+    @pytest.mark.parametrize(
+        ("scaled_down_status", "graceful_termination_attempts"),
+        [
+            pytest.param(JobStatus.RUNNING, 0, id="running-stopped-gracefully"),
+            pytest.param(JobStatus.PROVISIONING, None, id="provisioning-not-stopped"),
+        ],
+    )
     async def test_service_scale_down(
-        self, test_db, session: AsyncSession, worker: RunWorker
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: RunWorker,
+        scaled_down_status: JobStatus,
+        graceful_termination_attempts: Optional[int],
     ) -> None:
-        """Service with min=1 and 2 RUNNING replicas terminates 1 with SCALED_DOWN."""
+        """Service with min=1 and 2 replicas terminates 1 with SCALED_DOWN."""
         project = await create_project(session=session)
         user = await create_user(session=session)
         repo = await create_repo(session=session, project_id=project.id)
@@ -1295,7 +1307,7 @@ class TestRunActiveWorker:
         await create_job(
             session=session,
             run=run,
-            status=JobStatus.RUNNING,
+            status=scaled_down_status,
             replica_num=1,
         )
         lock_run(run)
@@ -1312,12 +1324,12 @@ class TestRunActiveWorker:
         )
         jobs = list(res.scalars().all())
         assert len(jobs) == 2
-        # One should remain RUNNING, the other should be TERMINATING with SCALED_DOWN
-        running = [j for j in jobs if j.status == JobStatus.RUNNING]
-        terminating = [j for j in jobs if j.status == JobStatus.TERMINATING]
-        assert len(running) == 1
-        assert len(terminating) == 1
-        assert terminating[0].termination_reason == JobTerminationReason.SCALED_DOWN
+        # The less important replica, or the later one if equal, is scaled down
+        assert jobs[0].status == JobStatus.RUNNING
+        assert jobs[0].graceful_termination_attempts is None
+        assert jobs[1].status == JobStatus.TERMINATING
+        assert jobs[1].termination_reason == JobTerminationReason.SCALED_DOWN
+        assert jobs[1].graceful_termination_attempts == graceful_termination_attempts
 
     async def test_service_zero_scale_noop(
         self, test_db, session: AsyncSession, worker: RunWorker

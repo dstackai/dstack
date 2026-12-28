@@ -1,11 +1,13 @@
 import importlib.resources
 import subprocess
 import tempfile
+import time
 from asyncio import Lock
 from pathlib import Path
 from typing import Literal, Optional
 
 import jinja2
+import psutil
 from pydantic import BaseModel
 
 from dstack._internal.proxy.gateway.const import PROXY_PORT_ON_GATEWAY
@@ -18,6 +20,10 @@ from dstack._internal.utils.logging import get_logger
 CERTBOT_TIMEOUT = 40
 CERTBOT_2ND_TIMEOUT = 5
 NGINX_DIR = Path("/etc/nginx")
+# How long nginx is given to apply a new configuration after a reload. It keeps the current one
+# if the new one is invalid, so a reload that takes longer is considered failed.
+NGINX_RELOAD_TIMEOUT = 10
+NGINX_RELOAD_POLL_INTERVAL = 0.1
 logger = get_logger(__name__)
 
 
@@ -109,10 +115,20 @@ class Nginx:
 
     @staticmethod
     def reload() -> None:
+        """
+        Reloads nginx and waits until it applies the new configuration.
+
+        The reload command returns as soon as it has signaled the nginx master process. The
+        master then starts new workers and makes the old ones stop accepting requests. Until
+        then, the old workers still route requests as before, e.g., to a replica that has just
+        been removed and that the dstack server stops once it is unregistered.
+        """
+        old_worker_pids = get_nginx_worker_pids()
         cmd = ["sudo", "systemctl", "reload", "nginx.service"]
         r = subprocess.run(cmd, timeout=10)
         if r.returncode != 0:
             raise UnexpectedProxyError("Failed to reload nginx")
+        wait_for_nginx_workers_to_stop_accepting(old_worker_pids)
 
     def write_conf(self, conf: str, conf_path: Path) -> None:
         """Update config and reload nginx. Rollback changes on error."""
@@ -183,6 +199,43 @@ class Nginx:
 
         nginx_conf = read_package_resource("nginx.conf")
         self.write_conf(nginx_conf, self._nginx_conf_path)
+
+
+def get_nginx_worker_pids() -> set[int]:
+    """
+    Returns the PIDs of the nginx workers that accept requests. An old worker that finishes its
+    requests after a reload is not included: nginx changes its title to "worker process is
+    shutting down" before it stops accepting requests.
+    """
+    pids: set[int] = set()
+    for process in psutil.process_iter(["cmdline"]):
+        # nginx writes the title over its arguments. psutil splits it on the null bytes that pad
+        # it or, if there is no padding, on spaces, so the parts are joined back.
+        cmdline = process.info["cmdline"] or []
+        if " ".join(cmdline).rstrip() == "nginx: worker process":
+            pids.add(process.pid)
+    return pids
+
+
+def wait_for_nginx_workers_to_stop_accepting(
+    pids: set[int],
+    timeout: float = NGINX_RELOAD_TIMEOUT,
+    poll_interval: float = NGINX_RELOAD_POLL_INTERVAL,
+) -> None:
+    """
+    Waits until none of the nginx workers `pids` accepts requests: each has exited or is shutting
+    down.
+
+    Raises:
+        UnexpectedProxyError: some still accept requests after `timeout` seconds.
+    """
+    deadline = time.monotonic() + timeout
+    while pids and pids & get_nginx_worker_pids():
+        if time.monotonic() >= deadline:
+            raise UnexpectedProxyError(
+                f"nginx did not apply the new configuration in {timeout}s, see the nginx error log"
+            )
+        time.sleep(poll_interval)
 
 
 def read_package_resource(file: str) -> str:
