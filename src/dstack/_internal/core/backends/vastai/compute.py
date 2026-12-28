@@ -246,10 +246,11 @@ class VastAICompute(
             return
         if resp is not None:
             if resp["actual_status"] == "running":
-                provisioning_data.hostname = resp["public_ipaddr"].strip()
-                provisioning_data.ssh_port = int(
-                    resp["ports"][f"{DSTACK_RUNNER_SSH_PORT}/tcp"][0]["HostPort"]
-                )
+                # Vast.ai can report a running instance without port mappings
+                port_mappings = (resp.get("ports") or {}).get(f"{DSTACK_RUNNER_SSH_PORT}/tcp")
+                if port_mappings:
+                    provisioning_data.hostname = resp["public_ipaddr"].strip()
+                    provisioning_data.ssh_port = int(port_mappings[0]["HostPort"])
                 # TODO: Set provisioning_data.gpu_driver from resp["driver_version"]
             if (
                 resp["actual_status"] == "created"
