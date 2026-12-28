@@ -2,10 +2,9 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
-import type { PropertyFilterProps, ToggleProps } from 'components';
+import type { PropertyFilterProps } from 'components';
 import { Button, ListEmptyMessage } from 'components';
 
-import { useLocalStorageState } from 'hooks';
 import { useRememberedProject } from 'hooks/useRememberedProject';
 import {
     getNamePatternFilterRequestParams,
@@ -62,7 +61,6 @@ const limit = 100;
 
 export const useFilters = () => {
     const [searchParams, setSearchParams] = useSearchParams();
-    const [onlyActive, setOnlyActive] = useLocalStorageState('model-list-filter-only-active', true);
     const propertyFilterRef = useRef<PropertyFilterProps.Ref>(null);
     const [filteringOptions, setFilteringOptions] = useState<PropertyFilterProps.FilteringOption[]>([]);
     const [filteringStatusType, setFilteringStatusType] = useState<PropertyFilterProps.StatusType | undefined>();
@@ -107,10 +105,6 @@ export const useFilters = () => {
 
     // Keeps the project
     const clearFilter = () => setQuery({ ...propertyFilterQuery, tokens: propertyFilterQuery.tokens.filter(isProjectToken) });
-
-    const onChangeOnlyActive: ToggleProps['onChange'] = ({ detail }) => {
-        setOnlyActive(detail.checked);
-    };
 
     const filteringRequestParams = useMemo(() => {
         return tokensToRequestParams<RequestParamsKeys>({
@@ -173,8 +167,6 @@ export const useFilters = () => {
         onChangePropertyFilter,
         filteringOptions,
         filteringProperties,
-        onlyActive,
-        onChangeOnlyActive,
         filteringStatusType,
         handleLoadItems,
     } as const;
