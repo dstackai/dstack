@@ -1410,12 +1410,23 @@ func (c *CLIArgs) DockerShellCommands(authorizedKeys []string, runnerHttpAddress
 		runnerCommand = append(runnerCommand, "--http-address", runnerHttpAddress)
 	}
 	for _, key := range authorizedKeys {
-		runnerCommand = append(runnerCommand, "--ssh-authorized-key", fmt.Sprintf("'%s'", key))
+		runnerCommand = append(runnerCommand, "--ssh-authorized-key", key)
 	}
 	if c.Runner.SSHLogLevel != "" {
 		runnerCommand = append(runnerCommand, "--ssh-log-level", c.Runner.SSHLogLevel)
 	}
-	return append(commands, strings.Join(runnerCommand, " "))
+	return append(commands, shellJoin(runnerCommand))
+}
+
+// shellJoin builds a POSIX shell command from args, quoting each of them so that the shell
+// passes it verbatim.
+func shellJoin(args []string) string {
+	quoted := make([]string, 0, len(args))
+	for _, arg := range args {
+		// A single quote cannot be escaped inside single quotes, so it is closed, escaped, and reopened
+		quoted = append(quoted, "'"+strings.ReplaceAll(arg, "'", `'\''`)+"'")
+	}
+	return strings.Join(quoted, " ")
 }
 
 func (c *CLIArgs) DockerMounts(hostTaskDir string) ([]mount.Mount, error) {

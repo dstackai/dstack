@@ -6,9 +6,11 @@ import (
 	"errors"
 	"math/rand"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -257,6 +259,35 @@ func TestShouldRetryWithoutNvidiaDisplayCapability(t *testing.T) {
 	assert.True(t, shouldRetryWithoutNvidiaDisplayCapability(gpu.GpuVendorNvidia, err))
 	assert.False(t, shouldRetryWithoutNvidiaDisplayCapability(gpu.GpuVendorAmd, err))
 	assert.False(t, shouldRetryWithoutNvidiaDisplayCapability(gpu.GpuVendorNvidia, nil))
+}
+
+// Runs a real shell, since the shell's own parsing is what is being tested.
+func TestDockerShellCommands_AuthorizedKeysArePassedVerbatim(t *testing.T) {
+	keys := []string{
+		"ssh-ed25519 AAAA user@host",
+		"ssh-ed25519 AAAA user's laptop",
+		"ssh-ed25519 AAAA 'user'; 'host'",
+		"ssh-ed25519 AAAA $(hostname) `hostname` $HOME \\ \"",
+		"ssh-ed25519 AAAA first\nssh-ed25519 BBBB second",
+		"",
+	}
+	args := CLIArgs{}
+	commands := args.DockerShellCommands(keys, "")
+	runnerCommand := commands[len(commands)-1]
+
+	// Prints the runner command's arguments instead of executing it
+	output, err := exec.Command("/bin/sh", "-c", `printf '%s\0' `+runnerCommand).Output()
+	require.NoError(t, err)
+
+	passedArgs := strings.Split(strings.TrimSuffix(string(output), "\x00"), "\x00")
+	assert.Equal(t, consts.RunnerBinaryPath, passedArgs[0])
+	var passedKeys []string
+	for i, arg := range passedArgs {
+		if arg == "--ssh-authorized-key" {
+			passedKeys = append(passedKeys, passedArgs[i+1])
+		}
+	}
+	assert.Equal(t, keys, passedKeys)
 }
 
 func TestMakeTaskDir(t *testing.T) {

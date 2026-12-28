@@ -112,6 +112,10 @@ from dstack._internal.utils.common import get_current_datetime, get_or_error
 from dstack._internal.utils.interpolator import InterpolatorError
 from tests._internal.server.background.pipeline_tasks.instances.helpers import process_instance
 
+USER_SSH_PUBLIC_KEY = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+)
+
 pytestmark = pytest.mark.usefixtures("image_config_mock", "test_log_storage")
 
 
@@ -694,6 +698,7 @@ class TestJobRunningWorker:
         user = await create_user(session=session)
         repo = await create_repo(session=session, project_id=project.id)
         run_spec = get_run_spec(run_name="test-run", repo_id=repo.name)
+        run_spec.ssh_key_pub = f"{USER_SSH_PUBLIC_KEY}  user\t@  host"
         run = await create_run(
             session=session,
             project=project,
@@ -746,10 +751,10 @@ class TestJobRunningWorker:
             instance_mounts=[],
             gpu_devices=[],
             host_ssh_user="" if sshproxy_enforced else "ubuntu",
-            host_ssh_keys=[] if sshproxy_enforced else ["user_ssh_key"],
+            host_ssh_keys=[] if sshproxy_enforced else [run_spec.ssh_key_pub],
             container_ssh_keys=[project_ssh_pub_key]
             if sshproxy_enforced
-            else [project_ssh_pub_key, "user_ssh_key"],
+            else [project_ssh_pub_key, f"{USER_SSH_PUBLIC_KEY} user @ host"],
             instance_id=job_provisioning_data.instance_id,
         )
         await session.refresh(job)
@@ -783,6 +788,7 @@ class TestJobRunningWorker:
             region="us-east-1",
         )
         run_spec = get_run_spec(run_name="test-run", repo_id=repo.name)
+        run_spec.ssh_key_pub = USER_SSH_PUBLIC_KEY
         run_spec.configuration.privileged = privileged
         run_spec.configuration.volumes = [
             VolumeMountPoint(name="my-vol", path="/volume"),
@@ -840,8 +846,8 @@ class TestJobRunningWorker:
             instance_mounts=[InstanceMountPoint(instance_path="/root/.cache", path="/cache")],
             gpu_devices=[],
             host_ssh_user="ubuntu",
-            host_ssh_keys=["user_ssh_key"],
-            container_ssh_keys=[project_ssh_pub_key, "user_ssh_key"],
+            host_ssh_keys=[USER_SSH_PUBLIC_KEY],
+            container_ssh_keys=[project_ssh_pub_key, USER_SSH_PUBLIC_KEY],
             instance_id=job_provisioning_data.instance_id,
         )
         await session.refresh(job)
