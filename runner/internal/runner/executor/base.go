@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/dstackai/dstack/runner/internal/common/types"
 	"github.com/dstackai/dstack/runner/internal/runner/schemas"
@@ -29,6 +30,10 @@ type Executor interface {
 
 	GetRunnerState() string
 	SetRunnerState(state string)
+	// SetStopDuration sets how long the job has to exit once it is asked to stop, before it is
+	// killed: DefaultStopDuration until set, UnlimitedStopDuration for no limit. It only takes
+	// effect if called before the job is asked to stop.
+	SetStopDuration(d time.Duration)
 	// Empty until a job is submitted
 	GetJobSubmissionId() string
 

@@ -48,6 +48,14 @@ const (
 	intrChar = 0x03
 	// intrWriteTimeout bounds how long writing INTR to the pty master may block.
 	intrWriteTimeout = 5 * time.Second
+
+	// DefaultStopDuration is how long a job has to exit after it is asked to stop, unless the
+	// stop request says otherwise. Servers that predate `stop_duration` never do.
+	DefaultStopDuration = 10 * time.Second
+	// UnlimitedStopDuration means the job is never killed: it has as long as it takes to exit.
+	UnlimitedStopDuration time.Duration = -1
+	// hupLead is how long before SIGKILL the job's session gets SIGHUP as a last warning.
+	hupLead = 5 * time.Second
 )
 
 type ConnectionTracker interface {
@@ -92,10 +100,11 @@ type RunExecutor struct {
 	finalizeOnce    sync.Once
 	timestamp       *MonotonicTimestamp
 
-	// How long after the job is asked to stop before SIGHUP goes to its session, and before
-	// SIGKILL does. Both are measured from the interrupt.
-	hupDelay  time.Duration
-	killDelay time.Duration
+	// How long the job has to exit after it is asked to stop, measured from the interrupt,
+	// before SIGKILL goes to its session, and how long before that SIGHUP does. See
+	// terminateSession.
+	stopDuration time.Duration
+	hupLead      time.Duration
 	// How long output may go on being copied after the command has exited, before the pty
 	// master is closed. Only reached when the job leaves processes holding the terminal open.
 	logsDrainDelay    time.Duration
@@ -133,8 +142,8 @@ func NewRunExecutor(tempDir string, dstackDir string, currentUser linuxuser.User
 		runnerLogs:      newAppendWriter(mu, timestamp),
 		timestamp:       timestamp,
 
-		hupDelay:          5 * time.Second,
-		killDelay:         10 * time.Second,
+		stopDuration:      DefaultStopDuration,
+		hupLead:           hupLead,
 		logsDrainDelay:    2 * time.Second,
 		connectionTracker: connectionTracker,
 	}, nil
@@ -381,6 +390,10 @@ func (ex *RunExecutor) SetRunnerState(state string) {
 	ex.state = state
 }
 
+func (ex *RunExecutor) SetStopDuration(d time.Duration) {
+	ex.stopDuration = d
+}
+
 // Finalize closes runner logging and marks the state it serves as final. Setup and Run call it
 // themselves, so callers only need it as a safeguard; it is idempotent, and concurrent calls
 // block until the first one has finished.
@@ -614,7 +627,7 @@ func (ex *RunExecutor) execJob(ctx context.Context, jobLogFile io.Writer) error 
 
 	log.Trace(ctx, "Starting exec", "cmd", cmd.String(), "working_dir", cmd.Dir, "env", cmd.Env)
 
-	ptm, err := startCommand(cmd)
+	ptm, err := startCommand(cmd, ex.cancelJob)
 	if err != nil {
 		return fmt.Errorf("start command: %w", err)
 	}
@@ -842,7 +855,9 @@ func isPtyError(err error) bool {
 // with two additions:
 // * controlling terminal is properly set (cmd.Extrafiles, Cmd.SysProcAttr.Ctty)
 // * owner of slave pty is changed to the child process uid
-func startCommand(cmd *exec.Cmd) (*os.File, error) {
+//
+// cancel becomes cmd.Cancel, and is given the pty master.
+func startCommand(cmd *exec.Cmd, cancel func(ptm *os.File) error) (*os.File, error) {
 	ptm, pts, err := openPty()
 	if err != nil {
 		return nil, err
@@ -875,13 +890,26 @@ func startCommand(cmd *exec.Cmd) (*os.File, error) {
 	}
 
 	// Cancel must be set before Start, which installs the goroutine that calls it.
-	cmd.Cancel = func() error { return interruptJob(ptm) }
+	cmd.Cancel = func() error { return cancel(ptm) }
 
 	if err := cmd.Start(); err != nil {
 		_ = ptm.Close()
 		return nil, fmt.Errorf("start command: %w", err)
 	}
 	return ptm, nil
+}
+
+// cancelJob is the command's Cancel: it interrupts the job, unless the stop duration is zero.
+// The job is then killed right away (see terminateSession), and an interrupt racing SIGKILL
+// could only start a shutdown that the job has no time to finish.
+func (ex *RunExecutor) cancelJob(ptm *os.File) error {
+	ex.mu.RLock()
+	stopDuration := ex.stopDuration
+	ex.mu.RUnlock()
+	if stopDuration == 0 {
+		return nil
+	}
+	return interruptJob(ptm)
 }
 
 // interruptJob asks the job to stop the way Ctrl-C does. Writing the terminal's INTR character

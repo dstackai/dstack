@@ -43,7 +43,7 @@ from dstack._internal.core.models.configurations import (
     ServiceConfiguration,
 )
 from dstack._internal.core.models.profiles import (
-    DEFAULT_STOP_DURATION,
+    DEFAULT_VOLUME_DETACH_DURATION,
     SpotPolicy,
     UtilizationPolicy,
 )
@@ -227,7 +227,7 @@ class JobConfigurator(ABC):
             privileged=self._privileged(),
             single_branch=self._single_branch(),
             max_duration=self._max_duration(),
-            stop_duration=self._stop_duration(),
+            volume_detach_duration=self._volume_detach_duration(),
             utilization_policy=self._utilization_policy(),
             registry_auth=self._registry_auth(),
             requirements=await self._requirements(jobs_per_replica, node_group),
@@ -394,12 +394,12 @@ class JobConfigurator(ABC):
             return None
         return self.run_spec.merged_profile.max_duration
 
-    def _stop_duration(self) -> Optional[int]:
-        if self.run_spec.merged_profile.stop_duration is None:
-            return DEFAULT_STOP_DURATION
-        if self.run_spec.merged_profile.stop_duration == "off":
+    def _volume_detach_duration(self) -> Optional[int]:
+        if self.run_spec.merged_profile.volume_detach_duration is None:
+            return DEFAULT_VOLUME_DETACH_DURATION
+        if self.run_spec.merged_profile.volume_detach_duration == "off":
             return None
-        return self.run_spec.merged_profile.stop_duration
+        return self.run_spec.merged_profile.volume_detach_duration
 
     def _utilization_policy(self) -> Optional[UtilizationPolicy]:
         return self.run_spec.merged_profile.utilization_policy

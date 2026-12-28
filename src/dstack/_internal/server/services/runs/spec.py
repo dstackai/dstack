@@ -54,7 +54,11 @@ _TYPE_SPECIFIC_UPDATABLE_SPEC_FIELDS = {
         "working_dir",
     ],
 }
-_CONF_UPDATABLE_FIELDS = ["priority"]
+_CONF_UPDATABLE_FIELDS = [
+    "priority",
+    # Read from the current run spec when a job is stopped
+    "stop_duration",
+]
 _TYPE_SPECIFIC_CONF_UPDATABLE_FIELDS = {
     "dev-environment": ["inactivity_duration"],
     "service": [
@@ -445,6 +449,8 @@ def check_can_update_run_spec(current_run_spec: RunSpec, new_run_spec: RunSpec) 
     Raises ServerClientError otherwise.
     """
     spec_diff = diff_models(current_run_spec, new_run_spec)
+    # Derived from `profile` and `configuration`, whose changes are checked on their own
+    spec_diff.pop("merged_profile", None)
     changed_spec_fields = list(spec_diff.keys())
     updatable_spec_fields = _UPDATABLE_SPEC_FIELDS + _TYPE_SPECIFIC_UPDATABLE_SPEC_FIELDS.get(
         new_run_spec.configuration.type, []

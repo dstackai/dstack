@@ -1,7 +1,7 @@
 import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional, cast
+from typing import Optional, Union, cast
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -23,6 +23,7 @@ from dstack._internal.core.models.runs import (
 from dstack._internal.core.models.volumes import VolumeStatus
 from dstack._internal.core.services.ssh.tunnel import SSHTunnel
 from dstack._internal.server.background.pipeline_tasks.jobs_terminating import (
+    JOB_STOP_LOGS_TIMEOUT,
     JobTerminatingFetcher,
     JobTerminatingPipeline,
     JobTerminatingPipelineItem,
@@ -436,7 +437,7 @@ class TestJobTerminatingWorker:
 
         await worker.process(_job_to_pipeline_item(job))
 
-        runner_client_mock.stop.assert_called_once_with(job.id)
+        runner_client_mock.stop.assert_called_once_with(job.id, 10)
 
     async def test_stops_job_gracefully_before_terminating_container(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker
@@ -492,7 +493,82 @@ class TestJobTerminatingWorker:
         assert instance.lock_owner is None
 
         events = await list_events(session)
-        assert any(event.message == "Graceful job stop requested" for event in events)
+        assert any(
+            event.message == "Graceful job stop requested. Stop duration: 10s" for event in events
+        )
+
+    @pytest.mark.parametrize(
+        ("stop_duration", "expected_stop_duration", "expected_event"),
+        [
+            pytest.param(None, 10, "Stop duration: 10s", id="default"),
+            pytest.param(90, 90, "Stop duration: 90s", id="seconds"),
+            pytest.param("off", None, "Stop duration: off", id="off"),
+        ],
+    )
+    async def test_gives_job_run_stop_duration(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobTerminatingWorker,
+        ssh_tunnel_mock: Mock,
+        runner_client_mock: Mock,
+        stop_duration: Optional[Union[int, str]],
+        expected_stop_duration: Optional[int],
+        expected_event: str,
+    ):
+        """
+        The runner gives the job the run's stop duration to exit, and the container is kept up
+        long enough after it for the last logs. Without a limit, nothing kills the container.
+        """
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                repo_id=repo.name,
+                configuration=TaskConfiguration(
+                    commands=["sleep infinity"], stop_duration=stop_duration
+                ),
+            ),
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.TERMINATING,
+            termination_reason=JobTerminationReason.TERMINATED_BY_USER,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+        )
+        job.graceful_termination_attempts = 0
+        _lock_job(job)
+        await session.commit()
+
+        started_at = get_current_datetime()
+        await worker.process(_job_to_pipeline_item(job))
+
+        runner_client_mock.stop.assert_called_once_with(job.id, expected_stop_duration)
+        await session.refresh(job)
+        assert job.graceful_termination_attempts == 1
+        if expected_stop_duration is None:
+            assert job.remove_at is None
+        else:
+            remove_after = timedelta(seconds=expected_stop_duration) + JOB_STOP_LOGS_TIMEOUT
+            assert job.remove_at is not None
+            assert started_at + remove_after <= job.remove_at
+            assert job.remove_at <= get_current_datetime() + remove_after
+        events = await list_events(session)
+        assert any(
+            event.message == f"Graceful job stop requested. {expected_event}" for event in events
+        )
 
     async def test_gives_finished_job_time_to_hand_over_logs(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker
@@ -592,6 +668,14 @@ class TestJobTerminatingWorker:
             pytest.param(None, True, id="not_reported"),
         ],
     )
+    @pytest.mark.parametrize(
+        "remove_at",
+        [
+            pytest.param(timedelta(seconds=30), id="remove_at"),
+            # Stopped with `stop_duration: off`, the job is waited for until it exits
+            pytest.param(None, id="no_remove_at"),
+        ],
+    )
     async def test_collects_last_logs_before_terminating_container(
         self,
         test_db,
@@ -601,6 +685,7 @@ class TestJobTerminatingWorker:
         runner_client_mock: Mock,
         has_more: Optional[bool],
         container_stopped: bool,
+        remove_at: Optional[timedelta],
     ):
         project = await create_project(session=session)
         user = await create_user(session=session)
@@ -621,7 +706,7 @@ class TestJobTerminatingWorker:
             running_at=get_current_datetime() - timedelta(minutes=1),
         )
         job.graceful_termination_attempts = 1
-        job.remove_at = get_current_datetime() + timedelta(seconds=30)
+        job.remove_at = None if remove_at is None else get_current_datetime() + remove_at
         job.runner_timestamp = 1
         _lock_job(job)
         await session.commit()

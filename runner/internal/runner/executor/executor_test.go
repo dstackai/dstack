@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -202,7 +203,7 @@ func TestExecutor_MaxDuration(t *testing.T) {
 	}
 
 	ex := makeTestExecutor(t)
-	ex.killDelay = 500 * time.Millisecond
+	ex.stopDuration = 500 * time.Millisecond
 	ex.jobSpec.Commands = append(ex.jobSpec.Commands, "echo 1 && sleep 2 && echo 2")
 	ex.jobSpec.MaxDuration = 1 // seconds
 	makeCodeTar(t, ex)
@@ -225,7 +226,7 @@ func TestExecutor_LogQuota(t *testing.T) {
 	}
 
 	ex := makeTestExecutor(t)
-	ex.killDelay = 500 * time.Millisecond
+	ex.stopDuration = 500 * time.Millisecond
 	// Output >100 bytes to trigger the quota
 	ex.jobSpec.Commands = append(ex.jobSpec.Commands, "for i in $(seq 1 20); do echo 'This line is long enough to exceed the quota easily'; done")
 	ex.jobLogs.SetQuota(100)
@@ -311,7 +312,7 @@ func TestExecutor_StopInterruptsWorkload(t *testing.T) {
 
 	ex := makeTestExecutor(t)
 	// The SIGKILL backstop must not be what stops the job.
-	ex.killDelay = 60 * time.Second
+	ex.stopDuration = 60 * time.Second
 	// The trailing `&& :` is load-bearing. Given a single simple command, bash and BusyBox ash
 	// exec it in place, leaving no shell at all -- and the interrupt used to reach a workload
 	// that was the direct child just fine. A command list keeps the wrapper shell, which is the
@@ -337,7 +338,7 @@ func TestExecutor_StopInterruptsWorkload(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("Run did not return after the job was stopped")
 	}
-	assert.Less(t, time.Since(stoppedAt), ex.killDelay,
+	assert.Less(t, time.Since(stoppedAt), ex.stopDuration,
 		"the job was stopped by the SIGKILL backstop rather than by INTR")
 
 	history := ex.GetHistory(0)
@@ -345,6 +346,41 @@ func TestExecutor_StopInterruptsWorkload(t *testing.T) {
 		"the workload did not receive SIGINT")
 	lastState := history.JobStates[len(history.JobStates)-1]
 	assert.Equal(t, schemas.JobStateTerminated, lastState.State)
+}
+
+// With no time to exit, the job is killed right away and is not interrupted at all: SIGKILL
+// would cut short whatever shutdown the interrupt started.
+func TestExecutor_CancelJob(t *testing.T) {
+	cases := []struct {
+		name          string
+		stopDuration  time.Duration
+		wantInterrupt bool
+	}{
+		{"default", DefaultStopDuration, true},
+		{"unlimited", UnlimitedStopDuration, true},
+		{"zero", 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// A pipe stands in for the pty master: both are pollable, so the write deadline
+			// interruptJob sets is honoured
+			r, w, err := os.Pipe()
+			require.NoError(t, err)
+			defer func() { _ = r.Close() }()
+			ex := &RunExecutor{mu: &sync.RWMutex{}, stopDuration: tc.stopDuration}
+
+			require.NoError(t, ex.cancelJob(w))
+			require.NoError(t, w.Close())
+
+			written, err := io.ReadAll(r)
+			require.NoError(t, err)
+			if tc.wantInterrupt {
+				assert.Equal(t, []byte{intrChar}, written)
+			} else {
+				assert.Empty(t, written)
+			}
+		})
+	}
 }
 
 // jobLogsSoFar reads the log history while the job is still running, under the lock the
@@ -357,61 +393,96 @@ func jobLogsSoFar(ex *RunExecutor) string {
 
 // A job that ignores the interrupt is escalated: SIGHUP to its session, then SIGKILL. The
 // escalation has to cover what the job left outside the terminal's foreground process group,
-// since that is all the interrupt itself, or the kernel's hangup, can reach.
+// since that is all the interrupt itself, or the kernel's hangup, can reach. A stop duration
+// too short for the SIGHUP warning goes straight to SIGKILL.
 func TestExecutor_StopKillsWholeSession(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
 	}
 
-	dir := t.TempDir()
-	pidPath := filepath.Join(dir, "background.pid")
-	// Backgrounded, so job control gives it a process group of its own and neither the
-	// interrupt nor the kernel's hangup SIGHUP reaches it. It ignores both signals anyway, so
-	// only the SIGKILL stage can clear it.
-	background := filepath.Join(dir, "background.sh")
-	require.NoError(t, os.WriteFile(background, []byte(
-		"trap '' INT HUP\n"+
-			"echo $$ > "+pidPath+"\n"+
-			"while :; do sleep 0.2; done\n"), 0o600))
-	// Ignores the interrupt, so the job does not stop on its own and the shell stays alive.
-	foreground := filepath.Join(dir, "foreground.sh")
-	require.NoError(t, os.WriteFile(foreground, []byte(
-		"trap '' INT\n"+
-			"echo ready\n"+
-			"while :; do sleep 0.2; done\n"), 0o600))
-
-	ex := makeTestExecutor(t)
-	ex.hupDelay = 300 * time.Millisecond
-	ex.killDelay = 900 * time.Millisecond
-	ex.jobSpec.Commands = []string{
-		"/bin/sh", "-i", "-c",
-		"/bin/sh " + background + " & /bin/sh " + foreground,
+	cases := []struct {
+		name         string
+		stopDuration time.Duration
+		wantLogs     []string
+		wantNoLogs   []string
+	}{
+		{
+			"with SIGHUP", 900 * time.Millisecond,
+			[]string{"Stopping the job", "sent SIGHUP", "after the stop duration, sent SIGKILL"},
+			nil,
+		},
+		{
+			"too short for SIGHUP", 500 * time.Millisecond,
+			[]string{"Stopping the job", "after the stop duration, sent SIGKILL"},
+			[]string{"sent SIGHUP"},
+		},
+		{
+			"zero", 0,
+			[]string{"Killing the job, sent SIGKILL"},
+			[]string{"Stopping the job", "sent SIGHUP"},
+		},
 	}
-	makeCodeTar(t, ex)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			pidPath := filepath.Join(dir, "background.pid")
+			// Backgrounded, so job control gives it a process group of its own and neither the
+			// interrupt nor the kernel's hangup SIGHUP reaches it. It ignores both signals
+			// anyway, so only the SIGKILL stage can clear it.
+			background := filepath.Join(dir, "background.sh")
+			require.NoError(t, os.WriteFile(background, []byte(
+				"trap '' INT HUP\n"+
+					"echo $$ > "+pidPath+"\n"+
+					"while :; do sleep 0.2; done\n"), 0o600))
+			// Ignores the interrupt, so the job does not stop on its own and the shell stays
+			// alive.
+			foreground := filepath.Join(dir, "foreground.sh")
+			require.NoError(t, os.WriteFile(foreground, []byte(
+				"trap '' INT\n"+
+					"echo ready\n"+
+					"while :; do sleep 0.2; done\n"), 0o600))
 
-	ctx, cancel := context.WithCancel(t.Context())
-	runDone := make(chan error, 1)
-	setUpTestExecutor(t, ex)
-	go func() { runDone <- ex.Run(ctx) }()
+			ex := makeTestExecutor(t)
+			ex.hupLead = 300 * time.Millisecond
+			ex.stopDuration = tc.stopDuration
+			ex.jobSpec.Commands = []string{
+				"/bin/sh", "-i", "-c",
+				"/bin/sh " + background + " & /bin/sh " + foreground,
+			}
+			makeCodeTar(t, ex)
 
-	require.Eventually(t, func() bool {
-		return strings.Contains(jobLogsSoFar(ex), "ready")
-	}, 30*time.Second, 100*time.Millisecond, "the job never started")
-	backgroundPid := readRecordedPid(t, pidPath)
-	t.Cleanup(func() { _ = syscall.Kill(backgroundPid, syscall.SIGKILL) })
+			ctx, cancel := context.WithCancel(t.Context())
+			runDone := make(chan error, 1)
+			setUpTestExecutor(t, ex)
+			go func() { runDone <- ex.Run(ctx) }()
 
-	cancel() // what /api/stop does
-	select {
-	case <-runDone:
-	case <-time.After(30 * time.Second):
-		t.Fatal("Run did not return after the job was stopped")
+			require.Eventually(t, func() bool {
+				return strings.Contains(jobLogsSoFar(ex), "ready")
+			}, 30*time.Second, 100*time.Millisecond, "the job never started")
+			backgroundPid := readRecordedPid(t, pidPath)
+			t.Cleanup(func() { _ = syscall.Kill(backgroundPid, syscall.SIGKILL) })
+
+			cancel() // what /api/stop does
+			select {
+			case <-runDone:
+			case <-time.After(30 * time.Second):
+				t.Fatal("Run did not return after the job was stopped")
+			}
+
+			assert.False(t, processAlive(backgroundPid),
+				"a process the job left outside the foreground group survived the stop")
+			history := ex.GetHistory(0)
+			runnerLogs := combineLogMessages(history.RunnerLogs)
+			for _, msg := range tc.wantLogs {
+				assert.Contains(t, runnerLogs, msg)
+			}
+			for _, msg := range tc.wantNoLogs {
+				assert.NotContains(t, runnerLogs, msg)
+			}
+			lastState := history.JobStates[len(history.JobStates)-1]
+			assert.Equal(t, schemas.JobStateTerminated, lastState.State)
+		})
 	}
-
-	assert.False(t, processAlive(backgroundPid),
-		"a process the job left outside the foreground group survived the stop")
-	history := ex.GetHistory(0)
-	lastState := history.JobStates[len(history.JobStates)-1]
-	assert.Equal(t, schemas.JobStateTerminated, lastState.State)
 }
 
 func readRecordedPid(t *testing.T, path string) int {

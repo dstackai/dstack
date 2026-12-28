@@ -1030,6 +1030,32 @@ class TestValidateRunSpecCpuArchAndImage:
         _validate(run_spec)
 
 
+class TestCheckCanUpdateRunSpecStopDuration:
+    def test_allows_changing_stop_duration(self):
+        # Read from the current run spec when a job is stopped, for any run type
+        current = get_run_spec(
+            repo_id="test-repo", configuration=TaskConfiguration(commands=["echo"])
+        )
+        new = get_run_spec(
+            repo_id="test-repo",
+            configuration=TaskConfiguration(commands=["echo"], stop_duration=60),
+        )
+
+        check_can_update_run_spec(current, new)
+
+    def test_rejects_changing_volume_detach_duration(self):
+        current = get_run_spec(
+            repo_id="test-repo", configuration=TaskConfiguration(commands=["echo"])
+        )
+        new = get_run_spec(
+            repo_id="test-repo",
+            configuration=TaskConfiguration(commands=["echo"], volume_detach_duration=60),
+        )
+
+        with pytest.raises(ServerClientError, match="volume_detach_duration"):
+            check_can_update_run_spec(current, new)
+
+
 def _gpu_vendor(resources: ResourcesSpec) -> Optional[gpuhunt.AcceleratorVendor]:
     assert resources.gpu is not None
     return resources.gpu.vendor
