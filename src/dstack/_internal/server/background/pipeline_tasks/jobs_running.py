@@ -10,6 +10,7 @@ from sqlalchemy import and_, exists, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, contains_eager, joinedload, load_only, selectinload
 
+from dstack._internal.core.backends.base.authorized_keys import normalize_authorized_keys
 from dstack._internal.core.consts import DSTACK_RUNNER_HTTP_PORT, DSTACK_SHIM_HTTP_PORT
 from dstack._internal.core.models.common import (
     NetworkMode,
@@ -662,7 +663,9 @@ async def _process_provisioning_status(
         # The shim pulls the image with the interpolated `registry_auth`
         if not _interpolate_secrets_or_terminate(context, result, secrets):
             return
-        extra_authorized_keys = get_extra_authorized_keys(context.run.run_spec)
+        extra_authorized_keys = normalize_authorized_keys(
+            get_extra_authorized_keys(context.run.run_spec)
+        )
         public_keys = [context.project.ssh_public_key.strip(), *extra_authorized_keys]
         # Host access, unlike container access, is all or nothing -- the user key is added to
         # the host only if they are allowed to bypass the SSH proxy
