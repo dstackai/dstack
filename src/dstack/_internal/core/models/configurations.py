@@ -54,7 +54,6 @@ from dstack._internal.core.services import is_valid_replica_group_name
 from dstack._internal.proxy.gateway.const import SERVICE_SCALING_WINDOWS
 from dstack._internal.utils.common import has_duplicates, list_enum_values_for_annotation
 
-CommandsList = List[str]
 ValidPort = conint(gt=0, le=65535)
 MAX_INT64 = 2**63 - 1
 SERVICE_HTTPS_DEFAULT = True
@@ -510,6 +509,19 @@ PortMappingOrShorthand = Annotated[
             ValidPort, constr(pattern=r"^(?:[0-9]+|\*):[0-9]+$"), PortMapping
         ],
     ),
+]
+
+
+def _parse_commands_shorthand(v: Any) -> Any:
+    if isinstance(v, str):
+        return [v]
+    return v
+
+
+# A single string is accepted as input, but the value is always stored and returned as a list.
+CommandsList = Annotated[
+    List[str],
+    BeforeValidator(_parse_commands_shorthand, json_schema_input_type=Union[List[str], str]),
 ]
 
 
