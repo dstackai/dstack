@@ -3,7 +3,8 @@ import heapq
 import itertools
 import time
 from collections import deque
-from collections.abc import Container, Iterable, Iterator
+from collections.abc import Collection, Container, Iterable, Iterator
+from dataclasses import dataclass
 from typing import List, Literal, Optional, Tuple, TypeVar, Union
 
 import gpuhunt
@@ -58,63 +59,20 @@ async def get_offers_by_requirements(
     (see `services.backends.cache.lease_project_backends()`) and must not use the returned backends
     after the lease is released.
     """
-    backend_types: Optional[list[BackendType]] = profile.backends
-    regions: Optional[list[str]] = profile.regions
-    availability_zones: Optional[list[str]] = profile.availability_zones
-    instance_types: Optional[list[str]] = profile.instance_types
-    # (BackendType, region.lower() | None). None means any region.
-    volumes_locations: Optional[set[tuple[BackendType, Optional[str]]]] = None
-
-    if volumes:
-        volumes_locations = {
-            (
-                v.get_backend(),
-                v.get_region().lower()
-                if isinstance(v.configuration, VolumeConfigurationWithRegion)
-                else None,
-            )
-            for v in volumes[0]
-        }
-
-    if multinode:
-        if backend_types is None:
-            backend_types = BACKENDS_WITH_MULTINODE_SUPPORT
-        backend_types = [b for b in backend_types if b in BACKENDS_WITH_MULTINODE_SUPPORT]
-
-    if privileged:
-        if backend_types is None:
-            backend_types = BACKENDS_WITH_PRIVILEGED_SUPPORT
-        backend_types = [b for b in backend_types if b in BACKENDS_WITH_PRIVILEGED_SUPPORT]
-
-    if instance_mounts:
-        if backend_types is None:
-            backend_types = BACKENDS_WITH_INSTANCE_VOLUMES_SUPPORT
-        backend_types = [b for b in backend_types if b in BACKENDS_WITH_INSTANCE_VOLUMES_SUPPORT]
-
-    if create_instance_support:
-        if backend_types is None:
-            backend_types = BACKENDS_WITH_CREATE_INSTANCE_SUPPORT
-        backend_types = [b for b in backend_types if b in BACKENDS_WITH_CREATE_INSTANCE_SUPPORT]
-
-    if requirements.reservation is not None:
-        if backend_types is None:
-            backend_types = BACKENDS_WITH_RESERVATION_SUPPORT
-        backend_types = [b for b in backend_types if b in BACKENDS_WITH_RESERVATION_SUPPORT]
-
-    # For multi-node, restrict backend and region.
-    # The default behavior is to provision all nodes in the same backend and region.
-    if master_job_provisioning_data is not None:
-        if backend_types is None:
-            backend_types = [master_job_provisioning_data.get_base_backend()]
-        if regions is None:
-            regions = [master_job_provisioning_data.region]
-        backend_types = [
-            b for b in backend_types if b == master_job_provisioning_data.get_base_backend()
+    filters = _get_offer_filters(
+        profile=profile,
+        requirements=requirements,
+        multinode=multinode,
+        master_job_provisioning_data=master_job_provisioning_data,
+        volumes=volumes,
+        privileged=privileged,
+        instance_mounts=instance_mounts,
+        create_instance_support=create_instance_support,
+    )
+    if filters.backend_types is not None:
+        backends = [
+            b for b in backends if b.TYPE in filters.backend_types or b.TYPE == BackendType.DSTACK
         ]
-        regions = [r for r in regions if r == master_job_provisioning_data.region]
-
-    if backend_types is not None:
-        backends = [b for b in backends if b.TYPE in backend_types or b.TYPE == BackendType.DSTACK]
 
     offers = await get_backend_offers(
         backends=backends,
@@ -127,12 +85,12 @@ async def get_offers_by_requirements(
     offers = _filter_offers(
         offers=offers,
         # Double filtering by backends if backend returns offers for other backend.
-        backend_types=backend_types,
-        regions=regions,
-        availability_zones=availability_zones,
-        instance_types=instance_types,
+        backend_types=filters.backend_types,
+        regions=filters.regions,
+        availability_zones=filters.availability_zones,
+        instance_types=filters.instance_types,
         placement_group=placement_group,
-        volumes_locations=volumes_locations,
+        volumes_locations=filters.volumes_locations,
     )
 
     if blocks != 1:
@@ -263,12 +221,110 @@ def get_instance_offer_with_restricted_az(
     return instance_offer
 
 
+@dataclass(frozen=True)
+class _OfferFilters:
+    """
+    Effective filters for offers, derived from the profile and the job's needs.
+    `None` means no filter. Collections are sorted and deduplicated, so equal filters compare
+    and hash equal regardless of the order they were specified in.
+    """
+
+    backend_types: Optional[tuple[BackendType, ...]]
+    regions: Optional[tuple[str, ...]]
+    availability_zones: Optional[tuple[str, ...]]
+    instance_types: Optional[tuple[str, ...]]
+    volumes_locations: Optional[frozenset[tuple[BackendType, Optional[str]]]]
+    """(BackendType, region.lower() | None). None means any region."""
+
+
+def _get_offer_filters(
+    profile: Profile,
+    requirements: Requirements,
+    multinode: bool,
+    master_job_provisioning_data: Optional[JobProvisioningData],
+    volumes: Optional[List[List[Volume]]],
+    privileged: bool,
+    instance_mounts: bool,
+    create_instance_support: bool,
+) -> _OfferFilters:
+    backend_types: Optional[list[BackendType]] = profile.backends
+    regions: Optional[list[str]] = profile.regions
+    availability_zones: Optional[list[str]] = profile.availability_zones
+    instance_types: Optional[list[str]] = profile.instance_types
+    volumes_locations: Optional[frozenset[tuple[BackendType, Optional[str]]]] = None
+
+    if volumes:
+        volumes_locations = frozenset(
+            (
+                v.get_backend(),
+                v.get_region().lower()
+                if isinstance(v.configuration, VolumeConfigurationWithRegion)
+                else None,
+            )
+            for v in volumes[0]
+        )
+
+    if multinode:
+        if backend_types is None:
+            backend_types = BACKENDS_WITH_MULTINODE_SUPPORT
+        backend_types = [b for b in backend_types if b in BACKENDS_WITH_MULTINODE_SUPPORT]
+
+    if privileged:
+        if backend_types is None:
+            backend_types = BACKENDS_WITH_PRIVILEGED_SUPPORT
+        backend_types = [b for b in backend_types if b in BACKENDS_WITH_PRIVILEGED_SUPPORT]
+
+    if instance_mounts:
+        if backend_types is None:
+            backend_types = BACKENDS_WITH_INSTANCE_VOLUMES_SUPPORT
+        backend_types = [b for b in backend_types if b in BACKENDS_WITH_INSTANCE_VOLUMES_SUPPORT]
+
+    if create_instance_support:
+        if backend_types is None:
+            backend_types = BACKENDS_WITH_CREATE_INSTANCE_SUPPORT
+        backend_types = [b for b in backend_types if b in BACKENDS_WITH_CREATE_INSTANCE_SUPPORT]
+
+    if requirements.reservation is not None:
+        if backend_types is None:
+            backend_types = BACKENDS_WITH_RESERVATION_SUPPORT
+        backend_types = [b for b in backend_types if b in BACKENDS_WITH_RESERVATION_SUPPORT]
+
+    # For multi-node, restrict backend and region.
+    # The default behavior is to provision all nodes in the same backend and region.
+    if master_job_provisioning_data is not None:
+        if backend_types is None:
+            backend_types = [master_job_provisioning_data.get_base_backend()]
+        if regions is None:
+            regions = [master_job_provisioning_data.region]
+        backend_types = [
+            b for b in backend_types if b == master_job_provisioning_data.get_base_backend()
+        ]
+        regions = [r for r in regions if r == master_job_provisioning_data.region]
+
+    return _OfferFilters(
+        backend_types=_sorted_or_none(backend_types),
+        regions=_sorted_or_none(regions),
+        availability_zones=_sorted_or_none(availability_zones),
+        instance_types=_sorted_or_none(instance_types),
+        volumes_locations=volumes_locations,
+    )
+
+
+_StrT = TypeVar("_StrT", bound=str)
+
+
+def _sorted_or_none(values: Optional[Iterable[_StrT]]) -> Optional[tuple[_StrT, ...]]:
+    if values is None:
+        return None
+    return tuple(sorted(set(values)))
+
+
 def _filter_offers(
     offers: Iterable[Tuple[Backend, InstanceOfferWithAvailability]],
-    backend_types: Optional[List[BackendType]] = None,
-    regions: Optional[List[str]] = None,
-    availability_zones: Optional[List[str]] = None,
-    instance_types: Optional[List[str]] = None,
+    backend_types: Optional[Collection[BackendType]] = None,
+    regions: Optional[Collection[str]] = None,
+    availability_zones: Optional[Collection[str]] = None,
+    instance_types: Optional[Collection[str]] = None,
     placement_group: Optional[PlacementGroup] = None,
     volumes_locations: Optional[Container[tuple[BackendType, Optional[str]]]] = None,
 ) -> Iterator[Tuple[Backend, InstanceOfferWithAvailability]]:
