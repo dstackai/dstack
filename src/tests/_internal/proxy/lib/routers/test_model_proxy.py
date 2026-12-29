@@ -925,7 +925,7 @@ class TestImportedModelQuotas:
 
     async def test_counts_tokens_of_stream_as_its_chunks_arrive(self, mock_service) -> None:
         async def stream() -> AsyncIterator[bytes]:
-            yield sse(chunk("Hello", usage(9, 1, cached_tokens=4)), done=False)
+            yield sse(chunk("Hello", usage(13, 1, cached_tokens=4)), done=False)
             await asyncio.Event().wait()  # the model keeps generating
 
         mock_service(lambda request: httpx2.Response(200, content=stream()))
@@ -965,6 +965,37 @@ class TestImportedModelQuotas:
 
         request.disconnect()
         await asyncio.wait_for(request.wait(), timeout=10)
+
+    async def test_does_not_count_cached_tokens(self, mock_service) -> None:
+        mock_service(
+            lambda request: httpx2.Response(
+                200,
+                content=sse(chunk("Hello", usage(9, 1, 5)), chunk(" there", usage(9, 2, 5))),
+                headers={"content-type": "text/event-stream"},
+            )
+        )
+        quotas = GatewayProxyQuotas()
+        quotas.set(
+            [
+                ImportQuotas(
+                    export_id=EXPORT_ID, name="test-model", priced=False, tokens_per_hour=7
+                )
+            ],
+            owners_with_balance=None,
+        )
+        client = make_http_client(
+            await make_repo_with_import(),
+            ProxyTestAuthProvider({"test-proj": {"token"}}),
+            quotas=quotas,
+        )
+        body = {"model": "test-model", "messages": [], "stream": True}
+        with time_machine.travel(datetime(2026, 11, 20, 10, tzinfo=timezone.utc), tick=False):
+            responses = [
+                await client.post(CHAT_COMPLETIONS_URL, json=body, headers=AUTH_HEADERS)
+                for _ in range(3)
+            ]
+        # A request counts 6 tokens: 4 input tokens that are not cached and 2 output tokens.
+        assert [resp.status_code for resp in responses] == [200, 200, 429]
 
 
 @pytest.mark.asyncio
