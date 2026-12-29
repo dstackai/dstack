@@ -230,13 +230,26 @@ async def get_plan_offers_by_requirements(
     offers = [offer for _, offer in result.offers]
 
     if cache is not None:
-        entry = _PlanOffersCacheEntry(offers=offers, complete=result.complete)
-        if _get_plan_offers_cache_entry_size(entry) > cache.maxsize:
-            record_plan_offers_cache_event("too_large")
-        else:
-            cache[key] = entry
-            record_plan_offers_cache_event("cached" if result.complete else "cached_incomplete")
+        _put_plan_offers(
+            cache, key, _PlanOffersCacheEntry(offers=offers, complete=result.complete)
+        )
     return offers
+
+
+def _put_plan_offers(
+    cache: "_PlanOffersCache", key: Hashable, entry: "_PlanOffersCacheEntry"
+) -> None:
+    if _get_plan_offers_cache_entry_size(entry) > cache.maxsize:
+        record_plan_offers_cache_event("too_large")
+        return
+    if not entry.complete:
+        current_entry = cache.get(key)
+        if current_entry is not None and current_entry.complete:
+            # A concurrent request for the same key got all offers while some backends failed
+            # for this one, so keep its complete offers.
+            return
+    cache[key] = entry
+    record_plan_offers_cache_event("cached" if entry.complete else "cached_incomplete")
 
 
 _PLAN_OFFERS_TTL = 60
