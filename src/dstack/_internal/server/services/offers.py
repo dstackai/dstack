@@ -1,13 +1,16 @@
 import asyncio
+import hashlib
 import heapq
 import itertools
+import json
 import time
 from collections import deque
-from collections.abc import Collection, Container, Iterable, Iterator
+from collections.abc import Callable, Collection, Container, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import List, Literal, Optional, Tuple, TypeVar, Union
 
 import gpuhunt
+from cachetools import TLRUCache
 
 from dstack._internal.core.backends.base.backend import Backend
 from dstack._internal.core.backends.base.compute import ComputeWithPlacementGroupSupport
@@ -31,6 +34,10 @@ from dstack._internal.core.models.placement import PlacementGroup
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.runs import JobProvisioningData, Requirements
 from dstack._internal.core.models.volumes import Volume, VolumeConfigurationWithRegion
+from dstack._internal.server import settings
+from dstack._internal.server.models import ProjectModel
+from dstack._internal.server.services.backends import cache as backends_cache
+from dstack._internal.server.utils.otel import record_plan_offers_cache_event
 from dstack._internal.utils.common import run_async
 from dstack._internal.utils.logging import get_logger
 
@@ -147,6 +154,183 @@ async def _get_offers_by_requirements(
     # so it must not run on the event loop.
     sorted_offers = await run_async(_sort_offers_by_availability, offers)
     return _OffersResult(offers=sorted_offers, complete=complete)
+
+
+async def get_plan_offers_by_requirements(
+    project: ProjectModel,
+    profile: Profile,
+    requirements: Requirements,
+    multinode: bool = False,
+    master_job_provisioning_data: Optional[JobProvisioningData] = None,
+    volumes: Optional[List[List[Volume]]] = None,
+    privileged: bool = False,
+    instance_mounts: bool = False,
+    create_instance_support: bool = False,
+    blocks: Union[int, Literal["auto"]] = 1,
+    max_offers: Optional[int] = None,
+    full_offers: bool = False,
+    unallocated_resources: bool = False,
+) -> Sequence[InstanceOfferWithAvailability]:
+    """
+    Returns offers of `project`'s backends for showing in plans. Unlike
+    `get_offers_by_requirements()`, leases the backends itself and returns offers without
+    backends.
+
+    Results are cached for `_PLAN_OFFERS_TTL` seconds (`_PLAN_OFFERS_INCOMPLETE_TTL` if some
+    backends failed), so repeated plans with the same requirements do not process every offer
+    again. Use it only where slightly stale offers are fine, i.e. not for provisioning.
+    The returned offers are shared between callers and must not be modified.
+
+    `project` must be the project that owns the backends, e.g. the fleet's project for
+    imported fleets.
+    """
+    cache = _plan_offers_cache
+    key: Optional[Hashable] = None
+    if cache is not None:
+        key = _get_plan_offers_cache_key(
+            project=project,
+            filters=_get_offer_filters(
+                profile=profile,
+                requirements=requirements,
+                multinode=multinode,
+                master_job_provisioning_data=master_job_provisioning_data,
+                volumes=volumes,
+                privileged=privileged,
+                instance_mounts=instance_mounts,
+                create_instance_support=create_instance_support,
+            ),
+            requirements=requirements,
+            blocks=blocks,
+            max_offers=max_offers,
+            full_offers=full_offers,
+            unallocated_resources=unallocated_resources,
+        )
+        entry = cache.get(key)
+        if entry is not None:
+            record_plan_offers_cache_event("hit")
+            return entry.offers
+        record_plan_offers_cache_event("miss")
+
+    async with backends_cache.lease_project_backends(project) as backends:
+        result = await _get_offers_by_requirements(
+            backends=backends,
+            profile=profile,
+            requirements=requirements,
+            multinode=multinode,
+            master_job_provisioning_data=master_job_provisioning_data,
+            volumes=volumes,
+            privileged=privileged,
+            instance_mounts=instance_mounts,
+            create_instance_support=create_instance_support,
+            blocks=blocks,
+            max_offers=max_offers,
+            full_offers=full_offers,
+            unallocated_resources=unallocated_resources,
+        )
+    offers = [offer for _, offer in result.offers]
+
+    if cache is not None:
+        entry = _PlanOffersCacheEntry(offers=offers, complete=result.complete)
+        if _get_plan_offers_cache_entry_size(entry) > cache.maxsize:
+            record_plan_offers_cache_event("too_large")
+        else:
+            cache[key] = entry
+            record_plan_offers_cache_event("cached" if result.complete else "cached_incomplete")
+    return offers
+
+
+_PLAN_OFFERS_TTL = 60
+_PLAN_OFFERS_INCOMPLETE_TTL = 10
+"""
+Incomplete results are cached briefly: a transient backend failure stops showing soon,
+and a persistent one still does not make every plan process all offers again.
+"""
+
+
+@dataclass(frozen=True)
+class _PlanOffersCacheEntry:
+    offers: List[InstanceOfferWithAvailability]
+    complete: bool
+
+
+def _get_plan_offers_cache_entry_size(entry: _PlanOffersCacheEntry) -> int:
+    # Empty results still take space, so they must count against the limit.
+    return max(1, len(entry.offers))
+
+
+def _get_plan_offers_cache_entry_expiry(
+    key: Hashable, entry: _PlanOffersCacheEntry, now: float
+) -> float:
+    return now + (_PLAN_OFFERS_TTL if entry.complete else _PLAN_OFFERS_INCOMPLETE_TTL)
+
+
+class _PlanOffersCache(TLRUCache[Hashable, _PlanOffersCacheEntry]):
+    """
+    Plan offers by key, limited by the total number of offers. Not thread-safe:
+    accessed only from the event loop.
+    """
+
+    def popitem(self) -> tuple[Hashable, _PlanOffersCacheEntry]:
+        # Called only to make room for a new entry once expired entries are removed.
+        item = super().popitem()
+        record_plan_offers_cache_event("evicted")
+        return item
+
+
+def _create_plan_offers_cache(
+    limit: int, timer: Callable[[], float] = time.monotonic
+) -> Optional[_PlanOffersCache]:
+    if limit <= 0:
+        return None
+    return _PlanOffersCache(
+        maxsize=limit,
+        ttu=_get_plan_offers_cache_entry_expiry,
+        timer=timer,
+        getsizeof=_get_plan_offers_cache_entry_size,
+    )
+
+
+_plan_offers_cache = _create_plan_offers_cache(settings.SERVER_PLAN_OFFERS_CACHE_LIMIT)
+
+
+def _get_plan_offers_cache_key(
+    project: ProjectModel,
+    filters: "_OfferFilters",
+    requirements: Requirements,
+    blocks: Union[int, Literal["auto"]],
+    max_offers: Optional[int],
+    full_offers: bool,
+    unallocated_resources: bool,
+) -> Hashable:
+    return (
+        project.id,
+        _get_backends_fingerprint(project),
+        filters,
+        requirements.model_dump_json(),
+        blocks,
+        max_offers,
+        full_offers,
+        unallocated_resources,
+    )
+
+
+def _get_backends_fingerprint(project: ProjectModel) -> str:
+    """
+    Returns a digest of the project's backend configs, so that adding, removing, or changing
+    a backend changes the plan offers cache key. Covers the same fields that make
+    `services.backends.cache` replace a cached backend. Credentials go only into the digest.
+    """
+    digest = hashlib.sha256()
+    for backend_model in sorted(project.backends, key=lambda b: str(b.id)):
+        auth = (
+            backend_model.auth.get_plaintext_or_error() if backend_model.auth.decrypted else None
+        )
+        digest.update(
+            json.dumps(
+                [str(backend_model.id), backend_model.type.value, backend_model.config, auth]
+            ).encode()
+        )
+    return digest.hexdigest()
 
 
 def _sort_offers_by_availability(

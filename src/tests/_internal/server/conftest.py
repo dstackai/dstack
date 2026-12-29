@@ -6,9 +6,11 @@ import gpuhunt
 import httpx2
 import pytest
 
+from dstack._internal.server import settings
 from dstack._internal.server.main import app
 from dstack._internal.server.services import encryption as encryption  # import for side-effect
 from dstack._internal.server.services import logs as logs_services
+from dstack._internal.server.services import offers as offers_services
 from dstack._internal.server.services.docker import ImageConfig, ImageConfigObject
 from dstack._internal.server.services.logs.filelog import FileLogStorage
 from dstack._internal.server.testing.conf import (  # noqa: F401
@@ -17,6 +19,16 @@ from dstack._internal.server.testing.conf import (  # noqa: F401
     session,
     test_db,
 )
+
+
+@pytest.fixture(autouse=True)
+def empty_plan_offers_cache(monkeypatch: pytest.MonkeyPatch):
+    """Gives every test an empty plan offers cache, so that plans do not reuse other tests' offers."""
+    monkeypatch.setattr(
+        offers_services,
+        "_plan_offers_cache",
+        offers_services._create_plan_offers_cache(settings.SERVER_PLAN_OFFERS_CACHE_LIMIT),
+    )
 
 
 @pytest.fixture
