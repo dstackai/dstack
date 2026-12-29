@@ -28,6 +28,7 @@ from dstack._internal.server.services.runs.plan import (
     _freeze_offer_identity_value,
     _get_backend_offer_identity,
     _get_backend_offers_in_fleet,
+    find_optimal_fleet_with_offers,
     get_backend_offers_in_run_candidate_fleets,
     get_instance_offers_from_instances,
     get_job_plans,
@@ -948,6 +949,63 @@ class TestGetBackendOffersInRunCandidateFleets:
 
         assert offers == []
         select_candidate_fleet_models_mock.assert_not_awaited()
+
+
+class TestFindOptimalFleetWithOffers:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @pytest.mark.parametrize(("kwargs", "expected_plan"), [({}, False), ({"plan": True}, True)])
+    async def test_uses_plan_offers_only_if_requested(
+        self,
+        test_db,
+        session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+        kwargs: dict,
+        expected_plan: bool,
+    ) -> None:
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet_spec = get_fleet_spec()
+        fleet_spec.configuration.nodes = FleetNodesSpec(min=0, target=0, max=2)
+        fleet = await create_fleet(session=session, project=project, spec=fleet_spec)
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            configuration=TaskConfiguration(image="debian", commands=["echo"]),
+        )
+        jobs = await get_jobs_from_run_spec(run_spec=run_spec, secrets={}, replica_num=0)
+        monkeypatch.setattr(
+            "dstack._internal.server.services.runs.plan._run_can_fit_into_fleet",
+            Mock(return_value=True),
+        )
+        monkeypatch.setattr(
+            "dstack._internal.server.services.runs.plan.get_instance_offers_in_fleet",
+            Mock(return_value=[]),
+        )
+        get_backend_offers_in_fleet_mock = AsyncMock(
+            return_value=[get_instance_offer_with_availability()]
+        )
+        monkeypatch.setattr(
+            "dstack._internal.server.services.runs.plan._get_backend_offers_in_fleet",
+            get_backend_offers_in_fleet_mock,
+        )
+
+        await find_optimal_fleet_with_offers(
+            project=project,
+            fleet_models=[fleet],
+            run_model=None,
+            run_spec=run_spec,
+            job=jobs[0],
+            master_job_provisioning_data=None,
+            volumes=None,
+            exclude_not_available=True,
+            **kwargs,
+        )
+
+        # The cheapest fleet is chosen by limited offers, then its offers are fetched in full.
+        assert get_backend_offers_in_fleet_mock.await_count == 2
+        for call in get_backend_offers_in_fleet_mock.await_args_list:
+            assert call.kwargs["plan"] is expected_plan
 
 
 class TestGetBackendOffersInFleet:

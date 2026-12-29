@@ -333,6 +333,12 @@ def make_project() -> ProjectModel:
     )
 
 
+def iter_raising(error: Exception):
+    """Returns an iterator that raises `error` when consumed, like lazy backend offers."""
+    raise error
+    yield
+
+
 def make_requirements(gpu: Optional[int] = None) -> Requirements:
     return Requirements(
         resources=ResourcesSpec.model_validate({} if gpu is None else {"gpu": gpu})
@@ -378,24 +384,19 @@ class TestGetPlanOffersByRequirements:
         return lease
 
     @pytest.mark.asyncio
-    @pytest.mark.usefixtures("timer")
-    async def test_returns_cached_offers_within_ttl(self, lease: Mock):
+    async def test_caches_offers_for_ttl(self, timer: FakeTimer, lease: Mock):
         project = make_project()
         offers = await get_plan_offers_by_requirements(
             project, Profile(name="p"), make_requirements()
         )
+        timer.now += offers_services._PLAN_OFFERS_TTL - 1
         cached_offers = await get_plan_offers_by_requirements(
             project, Profile(name="p"), make_requirements()
         )
         assert len(offers) == 1
         assert cached_offers is offers
         assert lease.call_count == 1
-
-    @pytest.mark.asyncio
-    async def test_recomputes_after_ttl(self, timer: FakeTimer, lease: Mock):
-        project = make_project()
-        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
-        timer.now += offers_services._PLAN_OFFERS_TTL
+        timer.now += 1
         await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
         assert lease.call_count == 2
 
@@ -427,34 +428,92 @@ class TestGetPlanOffersByRequirements:
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("timer")
     @pytest.mark.parametrize(
-        ("profile", "requirements", "max_offers"),
+        ("profile", "requirements", "kwargs"),
         [
-            pytest.param(Profile(name="p"), make_requirements(gpu=1), None, id="requirements"),
+            pytest.param(Profile(name="p"), make_requirements(gpu=1), {}, id="requirements"),
             pytest.param(
-                Profile(name="p", regions=["us-east-1"]), make_requirements(), None, id="regions"
+                Profile(name="p", regions=["us-east-1"]), make_requirements(), {}, id="regions"
             ),
-            pytest.param(Profile(name="p"), make_requirements(), 10, id="max_offers"),
+            pytest.param(
+                Profile(name="p"), make_requirements(), {"max_offers": 10}, id="max_offers"
+            ),
+            pytest.param(Profile(name="p"), make_requirements(), {"blocks": 2}, id="blocks"),
+            pytest.param(
+                Profile(name="p"), make_requirements(), {"multinode": True}, id="multinode"
+            ),
+            pytest.param(
+                Profile(name="p"), make_requirements(), {"full_offers": True}, id="full_offers"
+            ),
+            pytest.param(
+                Profile(name="p"),
+                make_requirements(),
+                {"unallocated_resources": True},
+                id="unallocated_resources",
+            ),
+            pytest.param(
+                Profile(name="p", regions=[]), make_requirements(), {}, id="empty_vs_no_regions"
+            ),
         ],
     )
     async def test_recomputes_for_different_inputs(
-        self, lease: Mock, profile: Profile, requirements: Requirements, max_offers: Optional[int]
+        self, lease: Mock, profile: Profile, requirements: Requirements, kwargs: dict
     ):
         project = make_project()
         await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
-        await get_plan_offers_by_requirements(
-            project, profile, requirements, max_offers=max_offers
-        )
+        await get_plan_offers_by_requirements(project, profile, requirements, **kwargs)
         assert lease.call_count == 2
 
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("timer")
-    async def test_ignores_profile_fields_not_affecting_offers(self, lease: Mock):
+    async def test_ignores_profile_differences_not_affecting_offers(self, lease: Mock):
         project = make_project()
-        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
         await get_plan_offers_by_requirements(
-            project, Profile(name="other", idle_duration=600), make_requirements()
+            project, Profile(name="p", regions=["us-east-1", "eu-west-1"]), make_requirements()
+        )
+        await get_plan_offers_by_requirements(
+            project,
+            Profile(name="other", idle_duration=600, regions=["eu-west-1", "us-east-1"]),
+            make_requirements(),
         )
         assert lease.call_count == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("timer")
+    async def test_caches_empty_offers(self, lease: Mock, aws_backend: Mock):
+        aws_backend.compute.return_value.get_offers.side_effect = lambda *args: []
+        project = make_project()
+        assert (
+            await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+            == []
+        )
+        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        assert lease.call_count == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("timer")
+    async def test_does_not_cache_errors(self, lease: Mock, aws_backend: Mock):
+        aws_backend.compute.return_value.get_offers.side_effect = [
+            iter_raising(RuntimeError("bug")),
+            [get_instance_offer_with_availability(backend=BackendType.AWS)],
+        ]
+        project = make_project()
+        with pytest.raises(RuntimeError):
+            await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        offers = await get_plan_offers_by_requirements(
+            project, Profile(name="p"), make_requirements()
+        )
+        assert len(offers) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("timer")
+    async def test_keeps_complete_offers_over_incomplete(self):
+        cache = offers_services._plan_offers_cache
+        assert cache is not None
+        complete = offers_services._PlanOffersCacheEntry(offers=[], complete=True)
+        incomplete = offers_services._PlanOffersCacheEntry(offers=[], complete=False)
+        offers_services._put_plan_offers(cache, "key", complete)
+        offers_services._put_plan_offers(cache, "key", incomplete)
+        assert cache["key"] is complete
 
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("timer")
