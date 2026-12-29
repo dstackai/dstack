@@ -296,7 +296,7 @@ Gateways meter the input, cached input, and output tokens of requests to the pro
 [imported models](exports.md#imported-models) are metered under the importer project.
 Project admins can view the tokens on the `Usage` tab of the model's page.
 
-To meter cached input tokens, make sure the model reports them, e.g. by passing `--enable-cache-report` to SGLang or `--enable-prompt-tokens-details` to vLLM.
+To meter cached input tokens, make sure the model reports them, e.g. by passing `--enable-cache-report` to SGLang or `--enable-prompt-tokens-details` to vLLM. With vLLM, use version 0.34.0 or later, otherwise the cached tokens of streamed responses may be billed and counted against quotas as regular input tokens.
 
 > Token metering is only supported in [dstack Sky](https://dstack.ai/products/sky/) and [dstack Factory](https://dstack.ai/products/factory/).
 
