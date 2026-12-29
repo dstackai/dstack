@@ -31,6 +31,7 @@ const makeImports = (endpoint: Partial<IImportExportedModel> = {}): IImport[] =>
             id: 'models-id',
             name: 'models',
             project_name: 'exporter-proj',
+            exported_fleets: [],
             exported_models: [{ name: QWEN, base_url: getUrl('importer-proj'), ...endpoint }],
         },
     },

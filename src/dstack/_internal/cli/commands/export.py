@@ -7,13 +7,20 @@ from rich.table import Table
 from dstack._internal.cli.commands import APIBaseCommand
 from dstack._internal.cli.services.completion import ExportNameCompleter, set_completer
 from dstack._internal.cli.utils.common import add_row_from_dict, confirm_ask, console, warn
+from dstack._internal.cli.utils.fleet import format_exported_fleet
 from dstack._internal.core.errors import CLIError, MethodNotAllowedError, URLNotFoundError
 from dstack._internal.core.models.exports import (
     MAX_EXPORTED_MODEL_PRICE,
     Export,
+    ExportedFleetPolicy,
     ExportedModelPolicy,
     ExportedModelPrices,
     ExportedModelQuotas,
+)
+
+_POLICIES_NOT_SUPPORTED_ERROR = (
+    "This dstack server does not support export policies."
+    " Export policies are available in dstack Sky and dstack Factory."
 )
 
 # The CLI takes and shows prices in USD per million tokens.
@@ -186,7 +193,7 @@ class ExportCommand(APIBaseCommand):
 
         policy_set_parser = policy_subparsers.add_parser(
             "set",
-            help="Set the prices and quotas of an exported model",
+            help="Set the policy of an exported model or fleet",
             formatter_class=self._parser.formatter_class,
         )
         set_completer(
@@ -196,52 +203,74 @@ class ExportCommand(APIBaseCommand):
             ),
             ExportNameCompleter(),
         )
-        policy_set_parser.add_argument(
+        policy_target_group = policy_set_parser.add_mutually_exclusive_group(required=True)
+        policy_target_group.add_argument(
             "--model",
             help="The name of the exported model",
-            required=True,
         )
-        policy_set_parser.add_argument(
+        policy_target_group.add_argument(
+            "--fleet",
+            help="The name of the exported SSH fleet",
+        )
+        policy_model_group = policy_set_parser.add_argument_group("Model Options")
+        policy_model_group.add_argument(
             "--price-input",
             type=_price,
             metavar="PRICE",
             help="The price of input tokens that are not cached, in USD per million tokens",
         )
-        policy_set_parser.add_argument(
+        policy_model_group.add_argument(
             "--price-cached-input",
             type=_price,
             metavar="PRICE",
             help="The price of cached input tokens, in USD per million tokens",
         )
-        policy_set_parser.add_argument(
+        policy_model_group.add_argument(
             "--price-output",
             type=_price,
             metavar="PRICE",
             help="The price of output tokens, in USD per million tokens",
         )
-        policy_set_parser.add_argument(
+        policy_model_group.add_argument(
             "--requests-per-minute",
             type=_quota,
             metavar="N",
             help="The quota of requests per minute, per importer project",
         )
-        policy_set_parser.add_argument(
+        policy_model_group.add_argument(
             "--tokens-per-minute",
             type=_quota,
             metavar="N",
             help="The quota of input and output tokens per minute, per importer project",
         )
-        policy_set_parser.add_argument(
+        policy_model_group.add_argument(
             "--tokens-per-hour",
             type=_quota,
             metavar="N",
             help="The quota of input and output tokens per clock hour, per importer project",
         )
-        policy_set_parser.add_argument(
+        policy_model_group.add_argument(
             "--tokens-per-day",
             type=_quota,
             metavar="N",
             help="The quota of input and output tokens per UTC day, per importer project",
+        )
+        policy_fleet_group = policy_set_parser.add_argument_group("Fleet Options")
+        policy_fleet_group.add_argument(
+            "--marketplace",
+            action="store_true",
+            help=(
+                "Require importers to pay for the metered tokens"
+                " of the models they deploy on the fleet"
+            ),
+        )
+        policy_fleet_group.add_argument(
+            "--spot",
+            action="store_true",
+            help=(
+                "Show the instances to importers as spot, since you can take them back"
+                " at any time. Requires --marketplace"
+            ),
         )
         policy_set_parser.set_defaults(subfunc=self._set_policy)
 
@@ -297,8 +326,8 @@ class ExportCommand(APIBaseCommand):
         console.print(f"Export [code]{args.name}[/] deleted")
 
     def _set_policy(self, args: argparse.Namespace):
-        if all(
-            value is None
+        has_prices_or_quotas = any(
+            value is not None
             for value in (
                 args.price_input,
                 args.price_cached_input,
@@ -308,16 +337,40 @@ class ExportCommand(APIBaseCommand):
                 args.tokens_per_hour,
                 args.tokens_per_day,
             )
-        ):
-            raise CLIError("No prices or quotas specified")
+        )
+        if args.fleet is not None:
+            if not args.marketplace:
+                raise CLIError("--fleet requires --marketplace")
+            if has_prices_or_quotas:
+                raise CLIError("Prices and quotas can only be set with --model")
+            self._set_fleet_policy(args)
+        else:
+            if args.marketplace or args.spot:
+                option = "--marketplace" if args.marketplace else "--spot"
+                raise CLIError(f"{option} can only be set with --fleet")
+            if not has_prices_or_quotas:
+                raise CLIError("No prices or quotas specified")
+            self._set_model_policy(args)
+
+    def _set_fleet_policy(self, args: argparse.Namespace):
+        with console.status("Setting export policy..."):
+            try:
+                policy = self.api.client.exports.set_fleet_policy(
+                    project_name=self.api.project,
+                    export_name=args.name,
+                    fleet_name=args.fleet,
+                    policy=ExportedFleetPolicy(marketplace=args.marketplace, spot=args.spot),
+                )
+            except (URLNotFoundError, MethodNotAllowedError):
+                raise CLIError(_POLICIES_NOT_SUPPORTED_ERROR)
+        print_export_fleet_policy_table(args.name, args.fleet, policy)
+
+    def _set_model_policy(self, args: argparse.Namespace):
         with console.status("Setting export policy..."):
             try:
                 policies = self.api.client.exports.list_policies(self.api.project)
             except (URLNotFoundError, MethodNotAllowedError):
-                raise CLIError(
-                    "This dstack server does not support export policies."
-                    " Export policies are available in dstack Sky and dstack Factory."
-                )
+                raise CLIError(_POLICIES_NOT_SUPPORTED_ERROR)
             exports = self.api.client.exports.list_exports(self.api.project).exports
             export = next((export for export in exports if export.name == args.name), None)
             if export is None:
@@ -424,6 +477,27 @@ def print_export_policy_table(export_name: str, model_name: str, policy: Exporte
     console.print()
 
 
+def print_export_fleet_policy_table(
+    export_name: str, fleet_name: str, policy: ExportedFleetPolicy
+):
+    table = Table(box=None)
+    table.add_column("EXPORT", no_wrap=True)
+    table.add_column("FLEET")
+    table.add_column("MARKETPLACE")
+    if policy.spot:
+        table.add_column("SPOT")
+    row = {
+        "EXPORT": export_name,
+        "FLEET": fleet_name,
+        "MARKETPLACE": "✓" if policy.marketplace else "",
+        "SPOT": "✓" if policy.spot else "",
+    }
+    add_row_from_dict(table, row)
+
+    console.print(table)
+    console.print()
+
+
 def _format_prices(prices: Optional[ExportedModelPrices]) -> str:
     if prices is None:
         return "-"
@@ -464,7 +538,9 @@ def print_exports_table(exports: list[Export]):
 
     for export in exports:
         fleets = (
-            ", ".join([f.name for f in export.exported_fleets]) if export.exported_fleets else "-"
+            ", ".join([format_exported_fleet(f) for f in export.exported_fleets])
+            if export.exported_fleets
+            else "-"
         )
         gateways = (
             ", ".join([g.name for g in export.exported_gateways])

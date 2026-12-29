@@ -73,6 +73,7 @@ class TestListProjects:
                 "members": [],
                 "is_public": False,
                 "templates_repo": None,
+                "allow_marketplace_fleet_imports": False,
             }
         ]
 
@@ -253,6 +254,7 @@ class TestListProjects:
                 "members": [],
                 "is_public": False,
                 "templates_repo": None,
+                "allow_marketplace_fleet_imports": False,
             }
         ]
         response = await client.post(
@@ -286,6 +288,7 @@ class TestListProjects:
                 "members": [],
                 "is_public": False,
                 "templates_repo": None,
+                "allow_marketplace_fleet_imports": False,
             }
         ]
         response = await client.post(
@@ -319,6 +322,7 @@ class TestListProjects:
                 "members": [],
                 "is_public": False,
                 "templates_repo": None,
+                "allow_marketplace_fleet_imports": False,
             }
         ]
 
@@ -371,6 +375,7 @@ class TestListProjects:
                     "members": [],
                     "is_public": False,
                     "templates_repo": None,
+                    "allow_marketplace_fleet_imports": False,
                 }
             ],
         }
@@ -913,6 +918,7 @@ class TestCreateProject:
             ],
             "is_public": False,
             "templates_repo": None,
+            "allow_marketplace_fleet_imports": False,
         }
 
     @pytest.mark.asyncio
@@ -1474,6 +1480,7 @@ class TestGetProject:
             ],
             "is_public": False,
             "templates_repo": None,
+            "allow_marketplace_fleet_imports": False,
         }
 
     @pytest.mark.asyncio
@@ -2257,6 +2264,39 @@ class TestUpdateProjectVisibility:
         )
         assert response.status_code == 200
         assert response.json().get("templates_repo") is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_only_project_admin_allows_marketplace_fleet_imports(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        admin_user = await create_user(session=session, name="admin", global_role=GlobalRole.USER)
+        manager_user = await create_user(
+            session=session, name="manager", global_role=GlobalRole.USER
+        )
+        project = await create_project(session=session, owner=admin_user)
+        await add_project_member(
+            session=session, project=project, user=admin_user, project_role=ProjectRole.ADMIN
+        )
+        await add_project_member(
+            session=session, project=project, user=manager_user, project_role=ProjectRole.MANAGER
+        )
+        body = {"allow_marketplace_fleet_imports": True}
+
+        response = await client.post(
+            f"/api/projects/{project.name}/update",
+            headers=get_auth_headers(manager_user.token),
+            json=body,
+        )
+        assert response.status_code == 403
+
+        response = await client.post(
+            f"/api/projects/{project.name}/update",
+            headers=get_auth_headers(admin_user.token),
+            json=body,
+        )
+        assert response.status_code == 200
+        assert response.json()["allow_marketplace_fleet_imports"] is True
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)

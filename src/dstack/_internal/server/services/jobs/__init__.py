@@ -301,16 +301,26 @@ def get_job_provisioning_data_from_instance(
     """
     Returns the serialized copy of the instance's provisioning data to store in the job.
     If the instance is shared, `instance_type` is replaced with the job's share of the instance.
+    If the job was offered the instance as spot, it is spot for the job, even if it is on-demand
+    for the project that exports it.
     """
     blocks, total_blocks = get_job_blocks(job_runtime_data)
-    if blocks == total_blocks:
+    spot = (
+        job_runtime_data is not None
+        and job_runtime_data.offer is not None
+        and job_runtime_data.offer.instance.resources.spot
+    )
+    if blocks == total_blocks and not spot:
         return instance_model.job_provisioning_data
     job_provisioning_data = get_instance_provisioning_data(instance_model)
     if job_provisioning_data is None:
         return None
-    job_provisioning_data.instance_type = get_shared_instance_type(
-        job_provisioning_data.instance_type, blocks, total_blocks
-    )
+    if blocks != total_blocks:
+        job_provisioning_data.instance_type = get_shared_instance_type(
+            job_provisioning_data.instance_type, blocks, total_blocks
+        )
+    if spot:
+        job_provisioning_data.instance_type.resources.spot = True
     return job_provisioning_data.model_dump_json()
 
 

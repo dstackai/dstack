@@ -22,7 +22,20 @@ export const meteringApi = createApi({
 
             transformResponse: (response: { rows: IMeteringRow[] }) => response.rows,
         }),
+
+        // The tokens served on a fleet that is exported with a `marketplace` policy
+        getFleetMetering: builder.query<IMeteringRow[], TFleetMeteringListRequestParams>({
+            query: (body) => {
+                return {
+                    url: API.METERING.FLEETS_LIST(),
+                    method: 'POST',
+                    body,
+                };
+            },
+
+            transformResponse: (response: { rows: IMeteringRow[] }) => response.rows,
+        }),
     }),
 });
 
-export const { useGetMeteringQuery, useLazyGetMeteringQuery } = meteringApi;
+export const { useGetMeteringQuery, useLazyGetMeteringQuery, useGetFleetMeteringQuery } = meteringApi;

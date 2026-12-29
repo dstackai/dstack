@@ -107,6 +107,7 @@ from dstack._internal.server.services.instances import (
     format_instance_blocks_for_event,
     get_instance_effective_offer,
     get_instance_provisioning_data,
+    get_spot_fleet_ids,
     is_placeholder_instance,
     switch_instance_status,
 )
@@ -143,6 +144,7 @@ from dstack._internal.server.services.placement import (
 )
 from dstack._internal.server.services.runs import run_model_to_run
 from dstack._internal.server.services.runs.plan import (
+    can_run_use_marketplace_fleets,
     find_optimal_fleet_with_offers,
     get_instance_offers_in_fleet,
     get_run_candidate_fleet_models_filters,
@@ -382,6 +384,9 @@ class _SubmittedJobContext:
     replica_job_model_ids: list[uuid.UUID]
     fleet_model: Optional[FleetModel]
     multinode: bool
+    can_use_marketplace_fleets: bool
+    spot_fleet_ids: set[uuid.UUID]
+    """The fleets whose instances are spot for the project."""
 
 
 @dataclass
@@ -574,6 +579,10 @@ async def _select_assignment(
     candidate_fleet_models: list[FleetModel],
     kept_blocks: KeptBlocks,
 ) -> _AssignmentResult:
+    if context.run_model.fleet is not None and not candidate_fleet_models:
+        # The run can no longer use its fleet, e.g. the fleet is no longer imported, or a service
+        # on a fleet with a `marketplace` policy lost its gateway.
+        return _NoFleetAssignment()
     creation_policy = context.run.run_spec.merged_profile.creation_policy
     # Getting backend offers can be slow, so fleet selection must happen outside the DB transaction.
     fleet_model, fleet_instances_with_offers, _ = await find_optimal_fleet_with_offers(
@@ -588,6 +597,7 @@ async def _select_assignment(
         skip_backend_offers=creation_policy == CreationPolicy.REUSE,
         skip_backend_offers_on_pool_capacity=True,
         kept_blocks=kept_blocks.blocks,
+        spot_fleet_ids=context.spot_fleet_ids,
     )
     kept_instances_message = _get_kept_instances_message(
         context=context,
@@ -647,6 +657,7 @@ async def _select_targeted_instance_assignment(
             exclude_not_available=True,
             fleet_id=context.run_model.fleet_id,
             kept_blocks=kept_blocks.blocks,
+            include_marketplace_fleets=context.can_use_marketplace_fleets,
         )
         if len(instance_offers) < required_instance_offers and kept_blocks.blocks:
             instance_offers_ignoring_kept_blocks = await get_targeted_instance_offers(
@@ -658,6 +669,7 @@ async def _select_targeted_instance_assignment(
                 volumes=preconditions.prepared_job_volumes.volumes,
                 exclude_not_available=True,
                 fleet_id=context.run_model.fleet_id,
+                include_marketplace_fleets=context.can_use_marketplace_fleets,
             )
             if len(instance_offers_ignoring_kept_blocks) >= required_instance_offers:
                 return _TerminateSubmittedJobResult(
@@ -895,6 +907,8 @@ async def _load_submitted_job_context(
         ],
         fleet_model=run_model.fleet or job_model.fleet,
         multinode=job.job_spec.jobs_per_replica > 1,
+        can_use_marketplace_fleets=can_run_use_marketplace_fleets(run_model, run.run_spec),
+        spot_fleet_ids=await get_spot_fleet_ids(session, [run_model.project_id]),
     )
 
 
@@ -1092,6 +1106,7 @@ async def _load_assignment_candidate_fleets(
             project=context.project,
             run_model=context.run_model,
             run_spec=context.run.run_spec,
+            include_marketplace_fleets=context.can_use_marketplace_fleets,
         )
         (
             fleets_with_instances,
@@ -1137,6 +1152,7 @@ def _get_kept_instances_message(
             master_job_provisioning_data=preconditions.master_job_provisioning_data,
             volumes=preconditions.prepared_job_volumes.volumes,
             exclude_not_available=True,
+            spot_fleet_ids=context.spot_fleet_ids,
         )
         if any(
             not is_instance_offer_available(instance, offer, kept_blocks.blocks)
@@ -1208,6 +1224,7 @@ async def _lock_targeted_instance_offers_for_assignment(
         fleet_id=assignment.fleet_id,
         lock_instances=True,
         kept_blocks=kept_blocks,
+        include_marketplace_fleets=context.can_use_marketplace_fleets,
     )
     instance_ids = sorted(instance.id for instance, _ in instance_offers)
     if not instance_ids or not is_db_sqlite():
@@ -1229,6 +1246,7 @@ async def _lock_targeted_instance_offers_for_assignment(
         instance_ids=instance_ids,
         lock_instances=True,
         kept_blocks=kept_blocks,
+        include_marketplace_fleets=context.can_use_marketplace_fleets,
     )
 
 
@@ -1243,6 +1261,7 @@ async def _lock_assignment_fleet_for_existing_instance_assignment(
         project=context.project,
         run_model=context.run_model,
         run_spec=context.run.run_spec,
+        include_marketplace_fleets=context.can_use_marketplace_fleets,
     )
     fleet_filters.append(FleetModel.id == fleet_id)
 
@@ -1396,6 +1415,7 @@ def _get_current_reusable_instance_offers(
         volumes=assignment.volumes,
         exclude_not_available=True,
         kept_blocks=kept_blocks,
+        spot_fleet_ids=context.spot_fleet_ids,
     )
 
 

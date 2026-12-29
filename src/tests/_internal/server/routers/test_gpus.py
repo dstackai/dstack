@@ -25,6 +25,7 @@ from dstack._internal.server.models import DecryptedString, FleetModel, ProjectM
 from dstack._internal.server.services import gpus as gpus_services
 from dstack._internal.server.services.projects import add_project_member
 from dstack._internal.server.testing.common import (
+    create_export,
     create_fleet,
     create_instance,
     create_project,
@@ -877,6 +878,35 @@ class TestListGpus:
 
         assert response.status_code == 200
         # Only the selected instance's GPU is listed: not the other instance, not backend offers.
+        assert {gpu["name"] for gpu in response.json()["gpus"]} == {"A100"}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_lists_instance_of_fleet_imported_with_marketplace_policy(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user, project, repo, _ = await gpu_test_setup(session)
+        exporter = await create_project(session=session, name="exporter", owner=user)
+        fleet = await create_fleet(session=session, project=exporter, name="fleet")
+        await create_gpu_pool_instance(session, exporter, fleet, name="fleet-0")
+        await create_export(
+            session=session,
+            exporter_project=exporter,
+            importer_projects=[project],
+            exported_fleets=[fleet],
+            marketplace=True,
+        )
+        run_spec = get_run_spec(
+            run_name="test-run",
+            repo_id=repo.name,
+            profile=Profile.model_validate(
+                {"name": "default", "instances": [{"fleet": "exporter/fleet", "instance": 0}]}
+            ),
+        )
+
+        response = await call_gpus_api(client, project.name, user.token, run_spec)
+
+        assert response.status_code == 200
         assert {gpu["name"] for gpu in response.json()["gpus"]} == {"A100"}
 
     @pytest.mark.asyncio

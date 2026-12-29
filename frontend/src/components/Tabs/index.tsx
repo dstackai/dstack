@@ -23,10 +23,10 @@ export const Tabs: React.FC<IProps> = ({ className, withNavigation, onChange, ac
         if (activeTabIdProp) return activeTabIdProp;
 
         if (withNavigation) {
-            const tab = props.tabs.find((t) => pathname === t.href);
-            return tab?.id;
+            // Never undefined, or the tabs keep their own state and ignore a matching tab that is added later
+            return (props.tabs.find((t) => pathname === t.href) ?? props.tabs[0])?.id;
         }
-    }, [pathname, activeTabIdProp]);
+    }, [pathname, activeTabIdProp, props.tabs]);
 
     const onChangeTab: TabsProps['onChange'] = (event) => {
         if (withNavigation) {

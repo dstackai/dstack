@@ -380,6 +380,14 @@
                 "public": "Public",
                 "private_description": "Only project members and global admins can access this project",
                 "public_description": "Any authorized user can see this project and join it as a member"
+            },
+            "marketplace_fleet_imports": {
+                "title": "Marketplace fleet imports",
+                "allowed": "Allowed",
+                "not_allowed": "Not allowed",
+                "allowed_description": "Admins of any project can export marketplace fleets to this project, which has to pay them for the metered tokens",
+                "not_allowed_description": "Only admins of this project can add it to exports of marketplace fleets",
+                "update_success": "Marketplace fleet imports updated successfully"
             }
         },
         "create": {
@@ -650,6 +658,7 @@
             "cached_input_price": "Cached input price",
             "output_price": "Output price",
             "quotas": "Quotas",
+            "policy": "Policy",
             "empty_message_title": "No exports",
             "empty_message_text": "No exports to display."
         },
@@ -676,6 +685,9 @@
             "title": "No fleets",
             "description": "The project has no fleets. Create one before submitting a run.",
             "button_title": "Create a fleet"
+        },
+        "metering": {
+            "empty_message_text": "No usage to display. Only projects that import this fleet with a marketplace policy are metered."
         },
         "fleet": "Fleet",
         "fleet_column_name": "Name",
@@ -714,6 +726,7 @@
             "instance_num": "Num",
             "created": "Created",
             "status": "Status",
+            "user": "User",
             "project": "Project",
             "hostname": "Hostname",
             "instance_type": "Type",
@@ -735,7 +748,11 @@
             "termination_reason": "Termination reason",
             "health": "Health",
             "blocks": "Blocks",
-            "inspect": "Inspect"
+            "inspect": "Inspect",
+            "drain": "Drain",
+            "resume": "Resume",
+            "drain_confirm_title": "Drain instance",
+            "drain_confirm_message": "{{name}} is busy. Its jobs will be interrupted."
         },
         "edit": {
             "name": "Name",

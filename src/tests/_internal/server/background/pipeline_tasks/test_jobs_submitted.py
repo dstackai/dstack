@@ -1,8 +1,9 @@
 import asyncio
+import json
 import uuid
 from collections.abc import Container
 from datetime import timedelta
-from typing import Optional, cast
+from typing import Optional, Union, cast
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import gpuhunt
@@ -41,6 +42,7 @@ from dstack._internal.core.models.profiles import (
     InstanceNameSelector,
     InstanceSelector,
     Profile,
+    SpotPolicy,
 )
 from dstack._internal.core.models.resources import CPUSpec, Memory, Range, ResourcesSpec
 from dstack._internal.core.models.runs import (
@@ -71,6 +73,7 @@ from dstack._internal.server.background.pipeline_tasks.jobs_submitted import (
 from dstack._internal.server.models import (
     ComputeGroupModel,
     FleetModel,
+    GatewayModel,
     InstanceModel,
     JobModel,
     PlacementGroupModel,
@@ -89,8 +92,10 @@ from dstack._internal.server.services.jobs.configurators.base import JobConfigur
 from dstack._internal.server.services.runs.priority import KeptBlocks
 from dstack._internal.server.testing.common import (
     ComputeMockSpec,
+    create_backend,
     create_export,
     create_fleet,
+    create_gateway,
     create_instance,
     create_job,
     create_placement_group,
@@ -181,7 +186,7 @@ async def _create_run_retrying_on_no_capacity(
     user: UserModel,
     priority: int,
     nodes: int = 1,
-    configuration: Optional[TaskConfiguration] = None,
+    configuration: Optional[Union[ServiceConfiguration, TaskConfiguration]] = None,
     run_name: str = "retrying-run",
 ) -> RunModel:
     if configuration is None:
@@ -206,6 +211,26 @@ async def _create_run_retrying_on_no_capacity(
             termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
         )
     return run
+
+
+async def _create_gateway(session: AsyncSession, project: ProjectModel) -> GatewayModel:
+    backend = await create_backend(session=session, project_id=project.id)
+    return await create_gateway(session=session, project_id=project.id, backend_id=backend.id)
+
+
+async def _create_ssh_fleet_with_instance(
+    session: AsyncSession, project: ProjectModel, name: str, price: float = 0
+) -> tuple[FleetModel, InstanceModel]:
+    fleet = await create_fleet(
+        session=session,
+        project=project,
+        name=name,
+        spec=get_fleet_spec(get_ssh_fleet_configuration()),
+    )
+    instance = await create_instance(
+        session=session, project=project, fleet=fleet, status=InstanceStatus.IDLE, price=price
+    )
+    return fleet, instance
 
 
 async def _get_job(session: AsyncSession, job_id) -> JobModel:
@@ -1629,6 +1654,132 @@ class TestJobSubmittedWorker:
         assert job.instance_assigned
         assert job.instance is not None and job.instance.id == selected.id
         assert job.fleet_id == exported_fleet.id
+
+    @pytest.mark.parametrize(
+        ("configuration", "has_gateway", "expected_fleet_name"),
+        [
+            pytest.param(
+                ServiceConfiguration(image="debian", port=80, model="my-model"),
+                True,
+                "marketplace-fleet",
+                id="service-with-model",
+            ),
+            pytest.param(
+                ServiceConfiguration(image="debian", port=80),
+                True,
+                "own-fleet",
+                id="service-no-model",
+            ),
+            pytest.param(
+                ServiceConfiguration(image="debian", port=80, model="my-model"),
+                False,
+                "own-fleet",
+                id="service-no-gateway",
+            ),
+            pytest.param(TaskConfiguration(image="debian"), False, "own-fleet", id="task"),
+        ],
+    )
+    async def test_assigns_only_services_with_model_on_gateway_to_fleet_imported_with_marketplace_policy(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobSubmittedWorker,
+        configuration: Union[ServiceConfiguration, TaskConfiguration],
+        has_gateway: bool,
+        expected_fleet_name: str,
+    ):
+        user = await create_user(session)
+        exporter = await create_project(session, name="exporter", owner=user)
+        importer = await create_project(session, name="importer", owner=user)
+        repo = await create_repo(session=session, project_id=importer.id)
+        # The cheapest instance, so the run is assigned to it if it can use the fleet
+        marketplace_fleet, _ = await _create_ssh_fleet_with_instance(
+            session=session, project=exporter, name="marketplace-fleet", price=0
+        )
+        await _create_ssh_fleet_with_instance(
+            session=session, project=importer, name="own-fleet", price=1
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter,
+            importer_projects=[importer],
+            exported_fleets=[marketplace_fleet],
+            marketplace=True,
+        )
+        run = await create_run(
+            session=session,
+            project=importer,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(repo_id=repo.name, configuration=configuration),
+            gateway=await _create_gateway(session, importer) if has_gateway else None,
+        )
+        job = await create_job(session=session, run=run)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        assert job.fleet is not None and job.fleet.name == expected_fleet_name
+
+    @pytest.mark.parametrize(
+        ("project_name", "spot_policy", "is_assigned"),
+        [
+            pytest.param("importer", None, False, id="importer-default"),
+            pytest.param("importer", SpotPolicy.SPOT, True, id="importer-spot"),
+            pytest.param("importer", SpotPolicy.AUTO, True, id="importer-auto"),
+            pytest.param("exporter", None, True, id="exporter-default"),
+            pytest.param("exporter", SpotPolicy.SPOT, False, id="exporter-spot"),
+        ],
+    )
+    async def test_instances_of_fleet_exported_with_spot_policy_are_spot_only_for_importer(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobSubmittedWorker,
+        project_name: str,
+        spot_policy: Optional[SpotPolicy],
+        is_assigned: bool,
+    ):
+        user = await create_user(session)
+        projects = {
+            name: await create_project(session, name=name, owner=user)
+            for name in ("exporter", "importer")
+        }
+        project = projects[project_name]
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet, instance = await _create_ssh_fleet_with_instance(
+            session=session, project=projects["exporter"], name="spot-fleet"
+        )
+        await create_export(
+            session=session,
+            exporter_project=projects["exporter"],
+            importer_projects=[projects["importer"]],
+            exported_fleets=[fleet],
+            marketplace=True,
+            spot=True,
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                repo_id=repo.name,
+                configuration=ServiceConfiguration(image="debian", port=80, model="my-model"),
+                profile=Profile(spot_policy=spot_policy),
+            ),
+            gateway=await _create_gateway(session, project),
+        )
+        job = await create_job(session=session, run=run)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        assert (job.instance is not None and job.instance.id == instance.id) == is_assigned
+        if is_assigned:
+            assert job.job_provisioning_data is not None
+            resources = json.loads(job.job_provisioning_data)["instance_type"]["resources"]
+            assert resources["spot"] == (project_name == "importer")
 
     async def test_does_not_assign_multinode_job_without_enough_specific_instances(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
@@ -3437,6 +3588,164 @@ class TestJobSubmittedWorker:
         )
         await session.refresh(instance)
         assert instance.status == InstanceStatus.IDLE
+
+    @pytest.mark.parametrize(
+        ("configuration", "is_run_in_fleet"),
+        [
+            pytest.param(
+                TaskConfiguration(
+                    image="debian",
+                    instances=[{"fleet": "exporter/marketplace-fleet", "instance": 0}],
+                ),
+                False,
+                id="task-with-instances",
+            ),
+            pytest.param(
+                ServiceConfiguration(image="debian", port=80, model="my-model", gateway=False),
+                True,
+                id="new-replica-of-service-that-lost-gateway",
+            ),
+        ],
+    )
+    async def test_fails_job_that_can_only_use_fleet_imported_with_marketplace_policy(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobSubmittedWorker,
+        configuration: Union[ServiceConfiguration, TaskConfiguration],
+        is_run_in_fleet: bool,
+    ):
+        user = await create_user(session)
+        exporter = await create_project(session, name="exporter", owner=user)
+        importer = await create_project(session, name="importer", owner=user)
+        repo = await create_repo(session=session, project_id=importer.id)
+        fleet, _ = await _create_ssh_fleet_with_instance(
+            session=session, project=exporter, name="marketplace-fleet"
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter,
+            importer_projects=[importer],
+            exported_fleets=[fleet],
+            marketplace=True,
+        )
+        run = await create_run(
+            session=session,
+            project=importer,
+            repo=repo,
+            user=user,
+            fleet=fleet if is_run_in_fleet else None,
+            run_spec=get_run_spec(repo_id=repo.name, configuration=configuration),
+        )
+        job = await create_job(session=session, run=run)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        assert job.status == JobStatus.TERMINATING
+        assert job.termination_reason == JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY
+
+    @pytest.mark.parametrize("nodes", [1, 2])
+    async def test_fails_job_that_fits_only_with_drained_instance(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker, nodes: int
+    ):
+        user = await create_user(session)
+        project = await create_project(session, owner=user)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet_spec = get_fleet_spec(get_ssh_fleet_configuration(hosts=["10.0.0.1", "10.0.0.2"]))
+        fleet_spec.configuration.placement = InstanceGroupPlacement.CLUSTER
+        fleet = await create_fleet(session=session, project=project, spec=fleet_spec)
+        for instance_num in range(nodes):
+            await create_instance(
+                session=session,
+                project=project,
+                fleet=fleet,
+                instance_num=instance_num,
+                backend=BackendType.REMOTE,
+                drain=instance_num == 0,
+            )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                repo_id=repo.name,
+                configuration=TaskConfiguration(image="debian", nodes=nodes, commands=["echo"]),
+            ),
+        )
+        job = await create_job(session=session, run=run)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        assert job.status == JobStatus.TERMINATING
+        assert job.termination_reason == JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY
+        assert job.instance is None
+
+    @pytest.mark.parametrize(
+        ("configuration", "spot"),
+        [
+            pytest.param(TaskConfiguration(image="debian"), False, id="task"),
+            pytest.param(
+                ServiceConfiguration(image="debian", port=80, model="my-model"),
+                True,
+                id="on-demand-service-spot-policy",
+            ),
+        ],
+    )
+    async def test_does_not_keep_instance_for_run_with_higher_priority_that_policy_excludes(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobSubmittedWorker,
+        configuration: Union[ServiceConfiguration, TaskConfiguration],
+        spot: bool,
+    ):
+        user = await create_user(session)
+        exporter = await create_project(session, name="exporter", owner=user)
+        importer = await create_project(session, name="importer", owner=user)
+        repo = await create_repo(session=session, project_id=importer.id)
+        fleet, instance = await _create_ssh_fleet_with_instance(
+            session=session, project=exporter, name="marketplace-fleet"
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter,
+            importer_projects=[importer],
+            exported_fleets=[fleet],
+            marketplace=True,
+            spot=spot,
+        )
+        gateway = await _create_gateway(session, importer)
+        waiting_run = await _create_run_retrying_on_no_capacity(
+            session=session,
+            project=importer,
+            repo=repo,
+            user=user,
+            priority=50,
+            configuration=configuration,
+        )
+        waiting_run.gateway = gateway if configuration.type == "service" else None
+        await session.commit()
+        run = await create_run(
+            session=session,
+            project=importer,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                repo_id=repo.name,
+                configuration=ServiceConfiguration(image="debian", port=80, model="my-model"),
+                profile=Profile(spot_policy=SpotPolicy.AUTO),
+            ),
+            gateway=gateway,
+        )
+        job = await create_job(session=session, run=run)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        assert job.instance is not None and job.instance.id == instance.id
 
     async def test_keeps_idle_instances_for_two_runs_with_higher_priority(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker

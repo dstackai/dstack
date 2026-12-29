@@ -192,6 +192,8 @@ was using spot instances and was interrupted. To address this, you can either se
 [`spot_policy`](../reference/dstack.yml/task.md#spot_policy) to `on-demand` or specify the 
 [`retry`](../reference/dstack.yml/task.md#retry) property.
 
+On an SSH fleet, it means that the instance was [drained](../concepts/fleets.md#drain-instances).
+
 [//]: # (#### Other)
 [//]: # (TODO: Explain how to get the shim logs)
 

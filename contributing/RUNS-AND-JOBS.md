@@ -74,10 +74,11 @@ Services' run lifecycle has some modifications:
   - Once `dstack-shim` (for VM-featured backends) becomes available, the pipeline submits the image and the job becomes `PULLING`.
   - Once `dstack-runner` inside the container becomes available, the pipeline uploads the code and job spec, and the job becomes `RUNNING`.
   - While the job is `RUNNING`, the pipeline keeps collecting logs and runner status.
+  - If the job's instance is drained, the job becomes `TERMINATING` with `INTERRUPTED_BY_NO_CAPACITY`.
   - If startup, runner communication, or replica registration fails, the job becomes `TERMINATING`.
 - STEP 4: Once the job is actually ready, `JobRunningPipeline` initializes probes.
 - STEP 5: `JobTerminatingPipeline` processes `TERMINATING` jobs.
-  - If the job has `remove_at` in the future, it waits. This gives the job time for a graceful stop.
+  - If the job has `remove_at` in the future, it waits. This gives the job time for a graceful stop. A job on a drained instance is not given this time, even if it was already being stopped.
   - Once `remove_at` is in the past, it stops the container, detaches volumes, unregisters service replicas if needed, and releases the instance assignment.
   - If some volumes are not detached yet, the job stays `TERMINATING` and is retried.
   - When cleanup is complete, the job becomes `TERMINATED`, `DONE`, `FAILED`, or `ABORTED` based on `JobTerminationReason`.

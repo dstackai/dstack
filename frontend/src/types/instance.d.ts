@@ -17,6 +17,11 @@ declare type TInstanceStatus =
 
 declare type THealthStatus = 'healthy' | 'warning' | 'failure';
 
+declare interface IInstanceUser {
+    project_name: string;
+    user: string;
+}
+
 declare interface IInstance {
     id: string;
     fleet_name: string;
@@ -34,6 +39,7 @@ declare interface IInstance {
     hostname: string;
     status: TInstanceStatus;
     unreachable: boolean;
+    drain: boolean;
     health_status: THealthStatus;
     termination_reason: string | null;
     termination_reason_message: string | null;
@@ -44,4 +50,6 @@ declare interface IInstance {
     price: number | null;
     total_blocks: number | null;
     busy_blocks: number;
+    // Not set by an older server
+    users?: IInstanceUser[];
 }

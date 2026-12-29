@@ -461,7 +461,7 @@ class TestGetInstanceOffersFromInstances:
         jobs = await get_jobs_from_run_spec(run_spec=run_spec, secrets={}, replica_num=0)
 
         offers = get_instance_offers_from_instances(
-            instances=[instance], run_spec=run_spec, job=jobs[0]
+            instances=[instance], run_spec=run_spec, job=jobs[0], spot_fleet_ids=()
         )
 
         assert [o.instance.name for _, o in offers] == expected_instance_types

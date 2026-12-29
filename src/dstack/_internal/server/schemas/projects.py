@@ -64,6 +64,7 @@ class UpdateProjectRequest(CoreModel):
     is_public: Optional[bool] = None
     templates_repo: Optional[str] = None
     reset_templates_repo: bool = False
+    allow_marketplace_fleet_imports: Optional[bool] = None
     owner: Annotated[
         Optional[str],
         Field(

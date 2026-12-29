@@ -58,7 +58,7 @@ import { PRESETS_INFO, VISIBILITY_INFO } from '../../constants';
 import { GatewaysTable } from '../../Gateways';
 import { useGatewaysTable } from '../../Gateways/hooks';
 import { ProjectSecrets } from '../../Secrets';
-import { TEMPLATES_REPO_INFO } from './constants';
+import { MARKETPLACE_FLEET_IMPORTS_INFO, TEMPLATES_REPO_INFO } from './constants';
 
 import styles from './styles.module.scss';
 
@@ -129,6 +129,12 @@ export const ProjectSettings: React.FC = () => {
     const isUpdatingVisibility = isUpdatingProject || isUpdatingPublicPresets;
     const [visibilityEnabled, setVisibilityEnabled] = useState(false);
     const [isChangeVisibilityVisible, setIsChangeVisibilityVisible] = useState(false);
+    const marketplaceFleetImportsOptions = [
+        { label: t('projects.edit.marketplace_fleet_imports.not_allowed'), value: 'not_allowed' },
+        { label: t('projects.edit.marketplace_fleet_imports.allowed'), value: 'allowed' },
+    ];
+    const [marketplaceFleetImportsAllowed, setMarketplaceFleetImportsAllowed] = useState(false);
+    const [isChangeMarketplaceFleetImportsVisible, setIsChangeMarketplaceFleetImportsVisible] = useState(false);
     const [templatesRepoValue, setTemplatesRepoValue] = useState<string>('');
     const [templatesRepoError, setTemplatesRepoError] = useState<string | null>(null);
     const [isChangeTemplatesRepoVisible, setIsChangeTemplatesRepoVisible] = useState(false);
@@ -256,6 +262,26 @@ export const ProjectSettings: React.FC = () => {
                     product.hasPresets ? 'projects.edit.update_presets_success' : 'projects.edit.update_visibility_success',
                 ),
             });
+        } catch (error: unknown) {
+            pushNotification({ type: 'error', content: getApiErrorMessage(error) });
+        }
+    };
+
+    const openChangeMarketplaceFleetImportsDialog = () => {
+        setMarketplaceFleetImportsAllowed(!!data?.allow_marketplace_fleet_imports);
+        setIsChangeMarketplaceFleetImportsVisible(true);
+    };
+
+    const confirmChangeMarketplaceFleetImports = async () => {
+        if (isUpdatingProject) return;
+
+        try {
+            await updateProject({
+                project_name: paramProjectName,
+                allow_marketplace_fleet_imports: marketplaceFleetImportsAllowed,
+            }).unwrap();
+            setIsChangeMarketplaceFleetImportsVisible(false);
+            pushNotification({ type: 'success', content: t('projects.edit.marketplace_fleet_imports.update_success') });
         } catch (error: unknown) {
             pushNotification({ type: 'error', content: getApiErrorMessage(error) });
         }
@@ -591,6 +617,28 @@ export const ProjectSettings: React.FC = () => {
                                         </>
                                     )}
 
+                                    {product.hasBilling && (
+                                        <>
+                                            <div className={styles.dangerSectionTitle}>
+                                                <Box variant="h5" color="text-body-secondary">
+                                                    {t('projects.edit.marketplace_fleet_imports.title')}
+                                                </Box>
+                                                <InfoLink onFollow={() => openHelpPanel(MARKETPLACE_FLEET_IMPORTS_INFO)} />
+                                            </div>
+
+                                            <div>
+                                                <Button
+                                                    variant="danger-normal"
+                                                    disabled={!isProjectAdmin(data) || isUpdatingProject}
+                                                    formAction="none"
+                                                    onClick={openChangeMarketplaceFleetImportsDialog}
+                                                >
+                                                    {t('projects.edit.change_visibility')}
+                                                </Button>
+                                            </div>
+                                        </>
+                                    )}
+
                                     <Box variant="h5" color="text-body-secondary">
                                         {t('projects.edit.transfer_ownership')}
                                     </Box>
@@ -683,6 +731,37 @@ export const ProjectSettings: React.FC = () => {
                                 selectedOption={visibilityOptions[visibilityEnabled ? 1 : 0]}
                                 onChange={({ detail }) => setVisibilityEnabled(detail.selectedOption.value === 'public')}
                                 disabled={isUpdatingVisibility}
+                                expandToViewport
+                                filteringType="auto"
+                            />
+                        </div>
+                    </FormField>
+                }
+            />
+
+            <ConfirmationDialog
+                danger
+                visible={isChangeMarketplaceFleetImportsVisible}
+                onDiscard={() => setIsChangeMarketplaceFleetImportsVisible(false)}
+                onConfirm={confirmChangeMarketplaceFleetImports}
+                title={t('projects.edit.marketplace_fleet_imports.title')}
+                confirmButtonLabel={t('projects.edit.change_visibility')}
+                content={
+                    <FormField
+                        description={t(
+                            `projects.edit.marketplace_fleet_imports.${
+                                marketplaceFleetImportsAllowed ? 'allowed' : 'not_allowed'
+                            }_description`,
+                        )}
+                    >
+                        <div className={styles.dangerSectionField}>
+                            <SelectCSD
+                                options={marketplaceFleetImportsOptions}
+                                selectedOption={marketplaceFleetImportsOptions[marketplaceFleetImportsAllowed ? 1 : 0]}
+                                onChange={({ detail }) =>
+                                    setMarketplaceFleetImportsAllowed(detail.selectedOption.value === 'allowed')
+                                }
+                                disabled={isUpdatingProject}
                                 expandToViewport
                                 filteringType="auto"
                             />

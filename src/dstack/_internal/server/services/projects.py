@@ -249,6 +249,7 @@ async def update_project(
     is_public: Optional[bool] = None,
     templates_repo: Optional[str] = None,
     reset_templates_repo: bool = False,
+    allow_marketplace_fleet_imports: Optional[bool] = None,
     owner: Optional[str] = None,
 ):
     updated_fields = []
@@ -258,6 +259,12 @@ async def update_project(
     if is_public is not None and is_public != project.is_public:
         project.is_public = is_public
         updated_fields.append(f"is_public={is_public}")
+    if (
+        allow_marketplace_fleet_imports is not None
+        and allow_marketplace_fleet_imports != project.allow_marketplace_fleet_imports
+    ):
+        project.allow_marketplace_fleet_imports = allow_marketplace_fleet_imports
+        updated_fields.append(f"allow_marketplace_fleet_imports={allow_marketplace_fleet_imports}")
 
     update_templates_repo, new_templates_repo = await _resolve_new_templates_repo(
         project=project,
@@ -735,6 +742,7 @@ def project_model_to_project(
         backends=backends,
         members=members,
         is_public=project_model.is_public,
+        allow_marketplace_fleet_imports=project_model.allow_marketplace_fleet_imports,
         **(
             {"templates_repo": project_model.templates_repo}
             if project_model.templates_repo is not None

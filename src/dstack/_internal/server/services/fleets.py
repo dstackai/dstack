@@ -16,6 +16,7 @@ from dstack._internal.core.backends.features import BACKENDS_WITH_CREATE_INSTANC
 from dstack._internal.core.errors import (
     ForbiddenError,
     ResourceExistsError,
+    ResourceNotExistsError,
     ServerClientError,
 )
 from dstack._internal.core.models.common import ApplyAction, CoreModel, validate_json_extra_ignore
@@ -247,7 +248,9 @@ async def list_fleets(
         limit=limit,
         ascending=ascending,
     )
-    return [fleet_model_to_fleet(v) for v in fleet_models]
+    return await _fleet_models_to_fleets(
+        session=session, user=user, projects=projects, fleet_models=fleet_models
+    )
 
 
 async def list_projects_fleet_models(
@@ -319,6 +322,7 @@ async def list_projects_fleet_models(
 
 async def list_project_fleets(
     session: AsyncSession,
+    user: UserModel,
     project: ProjectModel,
     names: Optional[List[str]] = None,
     include_imported: bool = False,
@@ -326,7 +330,24 @@ async def list_project_fleets(
     fleet_models = await list_project_fleet_models(
         session=session, project=project, names=names, include_imported=include_imported
     )
-    return [fleet_model_to_fleet(v) for v in fleet_models]
+    return await _fleet_models_to_fleets(
+        session=session, user=user, projects=[project], fleet_models=fleet_models
+    )
+
+
+async def _fleet_models_to_fleets(
+    session: AsyncSession,
+    user: UserModel,
+    projects: List[ProjectModel],
+    fleet_models: List[FleetModel],
+) -> List[Fleet]:
+    fleets = [fleet_model_to_fleet(v) for v in fleet_models]
+    instances = [i for f in fleets for i in f.instances]
+    await instances_services.set_instances_users(session=session, user=user, instances=instances)
+    await instances_services.set_instances_spot(
+        session=session, projects=projects, instances=instances
+    )
+    return fleets
 
 
 async def list_project_fleet_models(
@@ -367,6 +388,7 @@ async def list_project_fleet_models(
 
 async def get_fleet(
     session: AsyncSession,
+    user: UserModel,
     project: ProjectModel,
     name_or_id: EntityNameOrID,
     include_sensitive: bool = False,
@@ -381,7 +403,15 @@ async def get_fleet(
         )
     if fleet_model is None:
         return None
-    return fleet_model_to_fleet(fleet_model, include_sensitive=include_sensitive)
+    fleet = fleet_model_to_fleet(fleet_model, include_sensitive=include_sensitive)
+    await instances_services.set_instances_users(
+        session=session, user=user, instances=fleet.instances
+    )
+    projects = await list_user_project_models(session=session, user=user, only_names=True)
+    await instances_services.set_instances_spot(
+        session=session, projects=projects, instances=fleet.instances
+    )
+    return fleet
 
 
 async def get_project_fleet_model_by_id(
@@ -450,6 +480,7 @@ async def get_plan(
     if effective_spec.configuration.name is not None:
         current_fleet = await get_fleet(
             session=session,
+            user=user,
             project=project,
             name_or_id=EntityName(effective_spec.configuration.name),
             include_sensitive=True,
@@ -904,6 +935,45 @@ async def delete_fleets(
             pipeline_hinter.hint_fetch(FleetModel.__name__)
 
 
+async def set_fleet_instances_drain(
+    session: AsyncSession,
+    project: ProjectModel,
+    user: UserModel,
+    name: str,
+    instance_nums: List[int],
+    drain: bool,
+) -> None:
+    fleet_model = await get_project_fleet_model_by_name(
+        session=session, project=project, name=name
+    )
+    if fleet_model is None:
+        raise ResourceNotExistsError(f"Fleet {name} not found")
+    if get_fleet_spec(fleet_model).configuration.ssh_config is None:
+        raise ServerClientError("Only instances of SSH fleets can be drained and resumed")
+    _check_can_manage_ssh_fleets(user=user, project=project)
+    instance_models = {i.instance_num: i for i in fleet_model.instances}
+    missing_nums = sorted(set(instance_nums) - set(instance_models))
+    if missing_nums:
+        raise ResourceNotExistsError(f"Fleet {name} has no instances {missing_nums}")
+    # No need to lock the instances: pipelines do not change `drain`, and set
+    # `last_job_processed_at` only to the current time, as it is done here.
+    for instance_num in sorted(set(instance_nums)):
+        instance_model = instance_models[instance_num]
+        if instance_model.drain == drain:
+            continue
+        instance_model.drain = drain
+        if not drain and instance_model.status == InstanceStatus.IDLE:
+            # Retry the runs waiting for capacity right away, as when a job releases the instance.
+            instance_model.last_job_processed_at = get_current_datetime()
+        events.emit(
+            session,
+            "Instance drained" if drain else "Instance resumed",
+            actor=events.UserActor.from_user(user),
+            targets=[events.Target.from_model(instance_model)],
+        )
+    await session.commit()
+
+
 def fleet_model_to_fleet(
     fleet_model: FleetModel,
     include_deleted_instances: bool = False,
@@ -1258,7 +1328,10 @@ async def _update_fleet(
                 _terminate_fleet_instances(session, fleet_model, removed_instance_nums, actor=user)
 
         await session.commit()
-        return fleet_model_to_fleet(fleet_model)
+    fleets = await _fleet_models_to_fleets(
+        session=session, user=user, projects=[project], fleet_models=[fleet_model]
+    )
+    return fleets[0]
 
 
 _SSH_KEY_UPDATE_WAIT_SECONDS = 30

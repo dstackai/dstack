@@ -13,9 +13,23 @@ class ExportImport(CoreModel):
     project_name: str
 
 
+class ExportedFleetPolicy(CoreModel):
+    """The terms on which the importer projects of an export use an exported fleet."""
+
+    marketplace: bool
+    """The importer pays the exporter for the tokens that its models serve on the fleet."""
+    spot: bool = False
+    """
+    The exporter can take the instances back at any time, so they are spot for the importer.
+    Can be set only with `marketplace`.
+    """
+
+
 class ExportedFleet(CoreModel):
     id: uuid.UUID
     name: str
+    policy: Optional[ExportedFleetPolicy] = None
+    """`None` if the fleet is exported without a policy."""
 
 
 class ExportedGateway(CoreModel):

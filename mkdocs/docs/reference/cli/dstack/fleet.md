@@ -29,4 +29,30 @@ $ dstack fleet delete --help
 
 </div>
 
+## dstack fleet drain
+
+The `dstack fleet drain` command interrupts the jobs on instances of an SSH fleet, and runs no new ones there until the instances are resumed.
+
+<div class="termy">
+
+```shell
+$ dstack fleet drain --help
+#GENERATE#
+```
+
+</div>
+
+## dstack fleet resume
+
+The `dstack fleet resume` command resumes drained instances.
+
+<div class="termy">
+
+```shell
+$ dstack fleet resume --help
+#GENERATE#
+```
+
+</div>
+
 [//]: # (TODO: Provide examples)

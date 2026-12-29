@@ -246,6 +246,12 @@ class TestListImports:
             name="fleet2",
             spec=get_fleet_spec(get_ssh_fleet_configuration()),
         )
+        fleet3 = await create_fleet(
+            session=session,
+            project=exporter_project2,
+            name="fleet3",
+            spec=get_fleet_spec(get_ssh_fleet_configuration()),
+        )
         backend1 = await create_backend(session=session, project_id=exporter_project1.id)
         gateway1 = await create_gateway(
             session=session,
@@ -276,6 +282,14 @@ class TestListImports:
             exported_gateways=[gateway2],
             name="export2",
         )
+        await create_export(
+            session=session,
+            exporter_project=exporter_project2,
+            importer_projects=[importer_project],
+            exported_fleets=[fleet3],
+            marketplace=True,
+            name="export3",
+        )
 
         response = await client.post(
             f"/api/project/{importer_project.name}/imports/list",
@@ -283,13 +297,14 @@ class TestListImports:
         )
         assert response.status_code == 200
         imports = response.json()["imports"]
-        assert len(imports) == 2
+        assert len(imports) == 3
         imports.sort(key=lambda i: i["export"]["name"])
 
         assert imports[0]["export"]["name"] == "export1"
         assert imports[0]["export"]["project_name"] == "ExporterProject1"
         assert len(imports[0]["export"]["exported_fleets"]) == 1
         assert imports[0]["export"]["exported_fleets"][0]["name"] == "fleet1"
+        assert imports[0]["export"]["exported_fleets"][0]["policy"] is None
         assert len(imports[0]["export"]["exported_gateways"]) == 1
         assert imports[0]["export"]["exported_gateways"][0]["name"] == "gateway1"
 
@@ -299,6 +314,12 @@ class TestListImports:
         assert imports[1]["export"]["exported_fleets"][0]["name"] == "fleet2"
         assert len(imports[1]["export"]["exported_gateways"]) == 1
         assert imports[1]["export"]["exported_gateways"][0]["name"] == "gateway2"
+
+        assert imports[2]["export"]["exported_fleets"][0]["name"] == "fleet3"
+        assert imports[2]["export"]["exported_fleets"][0]["policy"] == {
+            "marketplace": True,
+            "spot": False,
+        }
 
     async def test_returns_400_when_disabled_and_no_imports(
         self, session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch

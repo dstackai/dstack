@@ -42,6 +42,7 @@ from dstack._internal.server.models import (
 from dstack._internal.server.services.fleets import get_fleet_spec
 from dstack._internal.server.services.instances import (
     InstanceDataCache,
+    get_spot_fleet_ids,
     select_instances_by_selectors,
 )
 from dstack._internal.server.services.jobs import (
@@ -52,6 +53,7 @@ from dstack._internal.server.services.jobs import (
 )
 from dstack._internal.server.services.runs import get_run_spec
 from dstack._internal.server.services.runs.plan import (
+    can_run_use_marketplace_fleets,
     get_instance_offers_from_instances,
     get_run_candidate_fleet_filters,
     get_run_candidate_fleet_models_filters,
@@ -162,6 +164,7 @@ async def can_retrying_run_get_released_instances(
         session=session,
         run_model=run_model,
         latest_job_models=run_model.jobs,
+        spot_fleet_ids=await get_spot_fleet_ids(session, [run_model.project_id]),
     )
     if waiting_run is None:
         return False
@@ -170,6 +173,7 @@ async def can_retrying_run_get_released_instances(
         project=run_model.project,
         run_model=None,
         run_spec=waiting_run.run_spec,
+        include_marketplace_fleets=can_run_use_marketplace_fleets(run_model, waiting_run.run_spec),
     )
     res = await session.execute(
         select(InstanceModel.id)
@@ -252,13 +256,18 @@ class _RunWaitingForCapacity:
     """The volumes of each of `jobs`, grouped by mount points."""
     master_job_provisioning_data: Optional[JobProvisioningData]
     """Set if the master job has an instance and other jobs of the replica do not."""
+    spot_fleet_ids: set[uuid.UUID]
+    """The fleets whose instances are spot for the run's project."""
 
 
 _JobsOffers = list[list[tuple[InstanceModel, InstanceOfferWithAvailability]]]
 """For each job, the offers of the instances it can use, idle or not."""
 
-_CandidateFleetsKey = tuple[uuid.UUID, Optional[uuid.UUID], Optional[tuple[str, ...]]]
-"""What the candidate fleets of a run depend on: its project, its fleet, and its `fleets`."""
+_CandidateFleetsKey = tuple[uuid.UUID, Optional[uuid.UUID], Optional[tuple[str, ...]], bool]
+"""
+What the candidate fleets of a run depend on: its project, its fleet, its `fleets`,
+and whether it can use fleets imported with a `marketplace` policy.
+"""
 
 
 def _have_idle_blocks(fleet_models: list[FleetModel], kept_blocks: dict[uuid.UUID, int]) -> bool:
@@ -378,12 +387,17 @@ async def _load_runs_waiting_for_capacity(
     for job_model in res.scalars().all():
         run_id_to_latest_job_models[job_model.run_id].append(job_model)
 
+    project_id_to_spot_fleet_ids = {
+        project_id: await get_spot_fleet_ids(session, [project_id])
+        for project_id in {r.project_id for r in run_models}
+    }
     waiting_runs = []
     for waiting_run_model in run_models:
         waiting_run = await _get_run_waiting_for_capacity(
             session=session,
             run_model=waiting_run_model,
             latest_job_models=run_id_to_latest_job_models[waiting_run_model.id],
+            spot_fleet_ids=project_id_to_spot_fleet_ids[waiting_run_model.project_id],
         )
         if waiting_run is not None:
             waiting_runs.append(waiting_run)
@@ -394,6 +408,7 @@ async def _get_run_waiting_for_capacity(
     session: AsyncSession,
     run_model: RunModel,
     latest_job_models: list[JobModel],
+    spot_fleet_ids: set[uuid.UUID],
 ) -> Optional[_RunWaitingForCapacity]:
     """
     Returns `None` if the run does not wait for capacity or its volumes cannot be used.
@@ -430,6 +445,7 @@ async def _get_run_waiting_for_capacity(
         jobs=jobs,
         jobs_volumes=jobs_volumes,
         master_job_provisioning_data=master_job_provisioning_data,
+        spot_fleet_ids=spot_fleet_ids,
     )
 
 
@@ -495,6 +511,7 @@ async def _get_run_candidate_instances(
     """
     run_model = waiting_run.run_model
     profile = waiting_run.run_spec.merged_profile
+    include_marketplace_fleets = can_run_use_marketplace_fleets(run_model, waiting_run.run_spec)
     if profile.instances is not None:
         selected_instance_models = await select_instances_by_selectors(
             session=session,
@@ -502,6 +519,7 @@ async def _get_run_candidate_instances(
             selectors=profile.instances,
             fleets=profile.fleets,
             fleet_id=run_model.fleet_id,
+            include_marketplace_fleets=include_marketplace_fleets,
         )
         selected_instance_ids = {i.id for i in selected_instance_models}
         return {
@@ -512,6 +530,7 @@ async def _get_run_candidate_instances(
         run_model.project_id,
         run_model.fleet_id,
         None if profile.fleets is None else tuple(str(fleet) for fleet in profile.fleets),
+        include_marketplace_fleets,
     )
     candidate_fleet_ids = key_to_candidate_fleet_ids.get(key)
     if candidate_fleet_ids is None:
@@ -519,6 +538,7 @@ async def _get_run_candidate_instances(
             project=run_model.project,
             run_model=run_model if run_model.fleet_id is not None else None,
             run_spec=waiting_run.run_spec,
+            include_marketplace_fleets=include_marketplace_fleets,
         )
         res = await session.execute(
             select(FleetModel.id)
@@ -598,6 +618,7 @@ def _get_replicas_jobs_offers(
                 master_job_provisioning_data=master_job_provisioning_data,
                 volumes=volumes,
                 instance_data_cache=instance_data_cache,
+                spot_fleet_ids=waiting_run.spot_fleet_ids,
             )
         )
     replicas_jobs_offers = list(replica_num_to_jobs_offers.values())

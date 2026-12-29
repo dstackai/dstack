@@ -7,6 +7,8 @@ import { Button, ContentLayout, DetailsHeader, Tabs } from 'components';
 enum CodeTab {
     Details = 'details',
     Offers = 'offers',
+    Exports = 'exports',
+    Metering = 'metering',
     Events = 'events',
     Inspect = 'inspect',
 }
@@ -16,6 +18,7 @@ import { ROUTES } from 'routes';
 import { useGetFleetDetailsQuery } from 'services/fleet';
 
 import { useDeleteFleet } from '../List/useDeleteFleet';
+import { useHasFleetExports, useHasFleetMetering } from './hooks';
 
 import styles from './styles.module.scss';
 
@@ -39,6 +42,9 @@ export const FleetDetails: React.FC = () => {
     );
 
     useNotFoundPage(error);
+
+    const hasExports = useHasFleetExports(paramProjectName);
+    const hasMetering = useHasFleetMetering(paramProjectName, paramFleetId);
 
     useBreadcrumbs([
         {
@@ -100,6 +106,24 @@ export const FleetDetails: React.FC = () => {
                             id: CodeTab.Offers,
                             href: ROUTES.FLEETS.DETAILS.OFFERS.FORMAT(paramProjectName, paramFleetId),
                         },
+                        ...(hasExports
+                            ? [
+                                  {
+                                      label: t('models.exports.title'),
+                                      id: CodeTab.Exports,
+                                      href: ROUTES.FLEETS.DETAILS.EXPORTS.FORMAT(paramProjectName, paramFleetId),
+                                  },
+                              ]
+                            : []),
+                        ...(hasMetering
+                            ? [
+                                  {
+                                      label: t('models.metering.title'),
+                                      id: CodeTab.Metering,
+                                      href: ROUTES.FLEETS.DETAILS.METERING.FORMAT(paramProjectName, paramFleetId),
+                                  },
+                              ]
+                            : []),
                         {
                             label: 'Events',
                             id: CodeTab.Events,

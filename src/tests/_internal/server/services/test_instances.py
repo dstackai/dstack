@@ -92,6 +92,18 @@ class TestSwitchInstanceStatus:
 
 
 class TestFilterInstances:
+    @pytest.mark.parametrize("drain", [False, True])
+    def test_skips_drained_instances(self, drain: bool):
+        instance = InstanceModel(
+            unreachable=False,
+            drain=drain,
+            health=HealthStatus.HEALTHY,
+            total_blocks=1,
+            job_provisioning_data=get_job_provisioning_data().model_dump_json(),
+        )
+        result = instances_services.filter_instances(instances=[instance], profile=Profile())
+        assert result == ([] if drain else [instance])
+
     @pytest.mark.parametrize("backend", [BackendType.AWS, BackendType.GCP])
     @pytest.mark.parametrize(
         ("instance_zone", "volume_zone", "matches"),
@@ -618,6 +630,7 @@ class TestInstanceModelToInstance:
             hostname="hostname_test",
             status=InstanceStatus.PENDING,
             unreachable=False,
+            drain=False,
             health_status=HealthStatus.WARNING,
             created=created,
             region="eu-west-1",
@@ -633,6 +646,7 @@ class TestInstanceModelToInstance:
             instance_num=0,
             status=InstanceStatus.PENDING,
             unreachable=False,
+            drain=False,
             health=HealthStatus.WARNING,
             project=project,
             job_provisioning_data='{"ssh_proxy":null, "backend":"aws","hostname":"hostname_test","region":"eu-west-1","price":1.0,"username":"user1","ssh_port":12345,"dockerized":false,"instance_id":"test_instance","gpu_driver":{"vendor":"nvidia","version":"570.86.15"},"instance_type": {"name": "instance", "resources": {"cpus": 1, "memory_mib": 512, "gpus": [], "spot": false, "disk": {"size_mib": 102400}, "description":""}}}',

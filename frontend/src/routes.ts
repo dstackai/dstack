@@ -174,6 +174,16 @@ export const ROUTES = {
                 FORMAT: (projectName: string, fleetId: string) =>
                     buildRoute(ROUTES.FLEETS.DETAILS.OFFERS.TEMPLATE, { projectName, fleetId }),
             },
+            EXPORTS: {
+                TEMPLATE: `/projects/:projectName/fleets/:fleetId/exports`,
+                FORMAT: (projectName: string, fleetId: string) =>
+                    buildRoute(ROUTES.FLEETS.DETAILS.EXPORTS.TEMPLATE, { projectName, fleetId }),
+            },
+            METERING: {
+                TEMPLATE: `/projects/:projectName/fleets/:fleetId/metering`,
+                FORMAT: (projectName: string, fleetId: string) =>
+                    buildRoute(ROUTES.FLEETS.DETAILS.METERING.TEMPLATE, { projectName, fleetId }),
+            },
             INSPECT: {
                 TEMPLATE: `/projects/:projectName/fleets/:fleetId/inspect`,
                 FORMAT: (projectName: string, fleetId: string) =>

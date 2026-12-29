@@ -7,7 +7,7 @@ import { Box, ColumnLayout, Container, Header, Loader, NavigateLink, StatusIndic
 
 import { DATE_TIME_FORMAT } from 'consts';
 import { formatBackend, getStatusIconColor, getStatusIconType } from 'libs/fleet';
-import { getHealthStatusIconType, prettyEnumValue } from 'libs/instance';
+import { formatInstanceStatusText, formatInstanceUsers, getHealthStatusIconType, prettyEnumValue } from 'libs/instance';
 import { formatResources } from 'libs/resources';
 import { ROUTES } from 'routes';
 import { useGetInstanceDetailsQuery } from 'services/instance';
@@ -64,17 +64,15 @@ export const InstanceDetails = () => {
                         <div>
                             <Box variant="awsui-key-label">{t('fleets.instances.status')}</Box>
                             <div>
-                                <StatusIndicator
-                                    type={getStatusIconType(data.status)}
-                                    colorOverride={getStatusIconColor(data.status)}
-                                >
-                                    {(data.status === 'idle' || data.status === 'busy') &&
-                                    data.total_blocks !== null &&
-                                    data.total_blocks > 1
-                                        ? `${data.busy_blocks}/${data.total_blocks} Busy`
-                                        : prettyEnumValue(data.status)}
+                                <StatusIndicator type={getStatusIconType(data)} colorOverride={getStatusIconColor(data.status)}>
+                                    {formatInstanceStatusText(data)}
                                 </StatusIndicator>
                             </div>
+                        </div>
+
+                        <div>
+                            <Box variant="awsui-key-label">{t('fleets.instances.user')}</Box>
+                            <div>{formatInstanceUsers(data)}</div>
                         </div>
 
                         <div>

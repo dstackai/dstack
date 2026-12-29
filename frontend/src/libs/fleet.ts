@@ -7,7 +7,7 @@ export const formatBackend = (backend: TBackendType | string | null | undefined)
     return backend;
 };
 
-export const getStatusIconType = (status: IInstance['status']): StatusIndicatorProps['type'] => {
+export const getStatusIconType = ({ status, drain }: IInstance): StatusIndicatorProps['type'] => {
     switch (status) {
         case 'pending':
         case 'creating':
@@ -20,7 +20,7 @@ export const getStatusIconType = (status: IInstance['status']): StatusIndicatorP
         case 'busy':
             return 'in-progress';
         case 'idle':
-            return 'success';
+            return drain ? 'stopped' : 'success';
         default:
             console.error(new Error('Undefined fleet status'));
     }

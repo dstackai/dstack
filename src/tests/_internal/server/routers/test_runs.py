@@ -2326,6 +2326,137 @@ class TestGetRunPlan:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @pytest.mark.parametrize(
+        "placement",
+        [
+            pytest.param({}, id="no-fleets"),
+            pytest.param({"fleets": ["exporter/fleet"]}, id="fleet"),
+            pytest.param(
+                {"instances": [{"fleet": "exporter/fleet", "instance": 1}]}, id="instance"
+            ),
+        ],
+    )
+    async def test_task_gets_offers_of_fleet_imported_with_marketplace_policy_only_to_list_them(
+        self, test_db, session: AsyncSession, client: AsyncClient, placement: dict
+    ) -> None:
+        user = await create_user(session, global_role=GlobalRole.USER)
+        exporter = await create_project(session, name="exporter", owner=user)
+        importer = await create_project(session, name="importer", owner=user)
+        await add_project_member(
+            session=session, project=importer, user=user, project_role=ProjectRole.USER
+        )
+        fleet = await create_fleet(
+            session=session,
+            project=exporter,
+            name="fleet",
+            spec=get_fleet_spec(get_ssh_fleet_configuration()),
+        )
+        await create_instance(
+            session=session,
+            project=exporter,
+            fleet=fleet,
+            instance_num=1,
+            backend=BackendType.REMOTE,
+            offer=get_instance_offer_with_availability(backend=BackendType.REMOTE),
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter,
+            importer_projects=[importer],
+            exported_fleets=[fleet],
+            marketplace=True,
+        )
+        for for_offers_only, expected_offers_num in [(True, 1), (False, 0)]:
+            response = await client.post(
+                "/api/project/importer/runs/get_plan",
+                headers=get_auth_headers(user.token),
+                json={
+                    "run_spec": {
+                        "configuration": {"type": "task", "commands": [":"], **placement}
+                    },
+                    "for_offers_only": for_offers_only,
+                },
+            )
+            assert response.status_code == 200, response.json()
+            assert len(response.json()["job_plans"][0]["offers"]) == expected_offers_num
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @pytest.mark.parametrize(
+        ("has_gateway", "spot", "spot_policy", "expected_spot"),
+        [
+            pytest.param(True, False, None, [False], id="gateway"),
+            pytest.param(False, False, None, [], id="no-gateway"),
+            pytest.param(True, True, None, [], id="spot-default"),
+            pytest.param(True, True, "auto", [True], id="spot-auto"),
+        ],
+    )
+    async def test_model_gets_offers_of_fleet_imported_with_marketplace_policy(
+        self,
+        test_db,
+        session: AsyncSession,
+        client: AsyncClient,
+        has_gateway: bool,
+        spot: bool,
+        spot_policy: Optional[str],
+        expected_spot: list[bool],
+    ) -> None:
+        user = await create_user(session, global_role=GlobalRole.USER)
+        exporter = await create_project(session, name="exporter", owner=user)
+        importer = await create_project(session, name="importer", owner=user)
+        await add_project_member(
+            session=session, project=importer, user=user, project_role=ProjectRole.USER
+        )
+        if has_gateway:
+            backend = await create_backend(session=session, project_id=importer.id)
+            gateway = await create_gateway(
+                session=session, project_id=importer.id, backend_id=backend.id
+            )
+            importer.default_gateway_id = gateway.id
+        fleet = await create_fleet(
+            session=session,
+            project=exporter,
+            spec=get_fleet_spec(get_ssh_fleet_configuration()),
+        )
+        await create_instance(
+            session=session,
+            project=exporter,
+            fleet=fleet,
+            backend=BackendType.REMOTE,
+            offer=get_instance_offer_with_availability(backend=BackendType.REMOTE),
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter,
+            importer_projects=[importer],
+            exported_fleets=[fleet],
+            marketplace=True,
+            spot=spot,
+        )
+
+        response = await client.post(
+            "/api/project/importer/runs/get_plan",
+            headers=get_auth_headers(user.token),
+            json={
+                "run_spec": {
+                    "configuration": {
+                        "type": "service",
+                        "image": "debian",
+                        "commands": [":"],
+                        "port": 80,
+                        "model": "my-model",
+                        "spot_policy": spot_policy,
+                    }
+                }
+            },
+        )
+
+        assert response.status_code == 200, response.json()
+        offers = response.json()["job_plans"][0]["offers"]
+        assert [o["instance"]["resources"]["spot"] for o in offers] == expected_spot
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     async def test_returns_no_offers_if_imported_ssh_fleet_is_empty(
         self,
         test_db,

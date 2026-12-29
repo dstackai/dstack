@@ -197,6 +197,7 @@ async def _get_gpu_offers(
             project=project,
             run_spec=run_spec,
             job=job,
+            include_marketplace_fleets=True,
         )
         backend_offers = []
     elif profile.fleets is not None:

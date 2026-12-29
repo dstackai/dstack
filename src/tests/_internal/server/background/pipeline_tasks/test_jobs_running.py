@@ -3120,6 +3120,39 @@ class TestJobRunningWorker:
             " (The instance is no longer imported into the job's project)"
         )
 
+    @pytest.mark.parametrize(
+        "job_status", [JobStatus.PROVISIONING, JobStatus.PULLING, JobStatus.RUNNING]
+    )
+    async def test_interrupts_job_when_instance_drained(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+        job_status: JobStatus,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        instance = await create_instance(
+            session=session, project=project, status=InstanceStatus.BUSY, drain=True
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        job = await create_job(
+            session=session,
+            run=run,
+            status=job_status,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+        )
+
+        await _process_job(session, worker, job)
+
+        await session.refresh(job)
+        assert job.status == JobStatus.TERMINATING
+        assert job.termination_reason == JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY
+        assert job.termination_reason_message == "The instance was drained"
+
     @pytest.mark.parametrize("job_status", [JobStatus.RUNNING, JobStatus.PULLING])
     async def test_does_not_terminate_job_when_instance_access_is_valid(
         self,

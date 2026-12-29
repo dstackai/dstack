@@ -51,7 +51,29 @@ export const instanceApi = createApi({
 
             invalidatesTags: ['Instances'],
         }),
+
+        setInstancesDrain: builder.mutation<
+            void,
+            { projectName: IProject['project_name']; fleetName: string; instancesNums: number[]; drain: boolean }
+        >({
+            query: ({ projectName, fleetName, instancesNums, drain }) => {
+                return {
+                    url: drain
+                        ? API.PROJECTS.FLEET_INSTANCES_DRAIN(projectName)
+                        : API.PROJECTS.FLEET_INSTANCES_RESUME(projectName),
+                    method: 'POST',
+                    body: { name: fleetName, instance_nums: instancesNums },
+                };
+            },
+
+            invalidatesTags: ['Instance', 'Instances'],
+        }),
     }),
 });
 
-export const { useLazyGetInstancesQuery, useGetInstanceDetailsQuery, useDeleteInstancesMutation } = instanceApi;
+export const {
+    useLazyGetInstancesQuery,
+    useGetInstanceDetailsQuery,
+    useDeleteInstancesMutation,
+    useSetInstancesDrainMutation,
+} = instanceApi;

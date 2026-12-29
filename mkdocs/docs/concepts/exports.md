@@ -30,6 +30,8 @@ Currently, [fleets](fleets.md), [gateways](gateways.md), and [models](services.m
     The user creating or updating an export must have the project admin role on both the exporter project and
     any importer project they add. Alternatively, a global admin can add any project as an importer.
 
+    If an export has only [fleets with a policy](#export-fleets-with-a-policy), the project admin role on the exporter project is enough to add the projects that allow marketplace fleet imports.
+
 ## Manage exports
 
 ### Create exports
@@ -61,6 +63,8 @@ $ dstack export create shared-gpus --fleet gpu-fleet-1 --fleet gpu-fleet-2 --imp
 ```
 
 </div>
+
+If a run of an importer project uses an instance of your fleet, `dstack fleet` shows its user in the `USER` column, for example `team-b/bob`.
 
 ### List exports
 
@@ -179,6 +183,40 @@ $ dstack export update public-models --set-global
 
 </div>
 
+### Export fleets with a policy
+
+To be paid for the tokens of the models that other projects run on your [SSH fleet](fleets.md#ssh-fleets), set a `marketplace` policy for the fleet before adding importers:
+
+<div class="termy">
+
+```shell
+$ dstack export create my-gpus --fleet my-fleet
+ NAME     FLEETS    GATEWAYS  MODELS  IMPORTERS
+ my-gpus  my-fleet  -         -       -
+
+$ dstack export policy set my-gpus --fleet my-fleet --marketplace
+ EXPORT   FLEET     MARKETPLACE
+ my-gpus  my-fleet  ✓
+
+$ dstack export update my-gpus --add-importer team-b
+ NAME     FLEETS                  GATEWAYS  MODELS  IMPORTERS
+ my-gpus  my-fleet (marketplace)  -         -       team-b
+
+```
+
+</div>
+
+With this policy, importer projects have to pay the exporter project for the tokens. `dstack` meters the tokens but doesn't charge importer projects for them. Admins of both projects see the tokens on the Usage tab of the fleet's page in the UI.
+
+You can add any project whose admin has allowed marketplace fleet imports in the project settings. After you add a project where you're not an admin, you can't add other fleets, gateways, or models to the export. Create another export for them. An export that has a fleet with this policy can't be [global](#global-exports).
+
+If you may need the instances back at any time, pass `--spot` together with `--marketplace`. The instances are then spot for importer projects, so only their runs with [`spot_policy`](../reference/dstack.yml/service.md#spot_policy) set to `spot` or `auto` use them. To take an instance back, [drain](fleets.md#drain-instances) it.
+
+Imported fleets with this policy are used only for [services with a model](services.md#model) in the `openai` format that run on a [gateway](gateways.md), where `dstack` meters the tokens. Other runs of the importer project skip them, including the tasks that create [presets](presets.md).
+
+!!! info "Trust"
+    The exporter project has access to the hosts, and so to the code, secrets, and prompts of the services on them. Importer projects run the model servers that report the tokens, and may have [access to the hosts](../guides/tenant-isolation.md).
+
 ## Access imported resources
 
 From the importer project's perspective, use `dstack import list` (or simply `dstack import`) to list all imports in the project — i.e., all exports from other projects that this project has been granted access to:
@@ -214,7 +252,7 @@ $ dstack gateway list
 
 </div>
 
-Imported resources can be used for runs just like the project's own resources.
+Imported resources can be used for runs just like the project's own resources, except for [fleets with a policy](#export-fleets-with-a-policy).
 
 <div editor-title=".dstack.yml">
     

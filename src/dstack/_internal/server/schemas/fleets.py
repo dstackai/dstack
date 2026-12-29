@@ -58,3 +58,13 @@ class DeleteFleetsRequest(CoreModel):
 class DeleteFleetInstancesRequest(CoreModel):
     name: str
     instance_nums: List[int]
+
+
+class DrainFleetInstancesRequest(CoreModel):
+    name: str
+    instance_nums: List[int]
+
+
+class ResumeFleetInstancesRequest(CoreModel):
+    name: str
+    instance_nums: List[int]

@@ -23,6 +23,27 @@ export const CLI_INFO = {
     ),
 };
 
+export const MARKETPLACE_FLEET_IMPORTS_INFO = {
+    header: <h2>Marketplace fleet imports</h2>,
+    body: (
+        <>
+            <p>
+                A marketplace fleet is an SSH fleet of another project, exported with a <code>marketplace</code> policy. Allow
+                admins of other projects to export such fleets to this project. This project&apos;s services with a model and a
+                gateway can then run on their hosts, and this project has to pay the exporter for the metered tokens.
+            </p>
+            <p>If you no longer allow marketplace fleet imports, existing imports stay until you delete them.</p>
+            <p>
+                To learn more, see the{' '}
+                <Link href="https://dstack.ai/docs/concepts/exports/#export-fleets-with-a-policy" external>
+                    documentation
+                </Link>
+                .
+            </p>
+        </>
+    ),
+};
+
 export const TEMPLATES_REPO_INFO = {
     header: <h2>Templates</h2>,
     body: (

@@ -739,7 +739,15 @@ async def _process_terminating_job(
         # is asked to stop the job; `remove_at` decides when the container is killed regardless.
         # The two are independent: a job that has already finished on its own is not asked to
         # stop, but its logs are still drained below.
-        if job_model.graceful_termination_attempts == 0:
+        if _is_interrupted_by_drain(job_model, instance_model):
+            # As for an aborted job, collect what the runner has buffered, but do not wait for more.
+            if _has_logs_to_drain(job_model):
+                await _drain_job_logs(
+                    job_model=job_model,
+                    instance_model=instance_model,
+                    job_update_map=result.job_update_map,
+                )
+        elif job_model.graceful_termination_attempts == 0:
             stop_duration = get_job_stop_duration(get_run_spec(job_model.run))
             await stop_runner(
                 job_model=job_model, instance_model=instance_model, stop_duration=stop_duration
@@ -755,14 +763,18 @@ async def _process_terminating_job(
                     + JOB_STOP_LOGS_TIMEOUT
                 )
             return result
-        if _has_logs_to_drain(job_model):
+        elif _has_logs_to_drain(job_model):
             result.job_update_map["remove_at"] = get_current_datetime() + JOB_LOGS_TIMEOUT
             return result
         # Nothing to wait for, stop the container right away
-    elif not _is_past_remove_at(job_model) and not await _drain_job_logs(
-        job_model=job_model,
-        instance_model=instance_model,
-        job_update_map=result.job_update_map,
+    elif (
+        not _is_past_remove_at(job_model)
+        and not await _drain_job_logs(
+            job_model=job_model,
+            instance_model=instance_model,
+            job_update_map=result.job_update_map,
+        )
+        and not _is_interrupted_by_drain(job_model, instance_model)
     ):
         # The runner still has logs to hand over and there is time left to collect them. They
         # must be collected before the container is stopped, since that destroys the runner
@@ -868,6 +880,17 @@ def _is_aborted(job_model: JobModel) -> bool:
     return (
         job_model.termination_reason == JobTerminationReason.ABORTED_BY_USER
         or job_model.run.termination_reason == RunTerminationReason.ABORTED_BY_USER
+    )
+
+
+def _is_interrupted_by_drain(job_model: JobModel, instance_model: InstanceModel) -> bool:
+    """
+    Whether the instance was drained while the job was running or being stopped. Such a job is not
+    given `stop_duration`, since it could then hold the instance for as long as it wants.
+    """
+    return instance_model.drain and (
+        job_model.termination_reason == JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY
+        or job_model.graceful_termination_attempts is not None
     )
 
 

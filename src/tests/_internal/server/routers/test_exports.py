@@ -1,7 +1,7 @@
 from typing import Optional
 
 import pytest
-from httpx2 import AsyncClient
+from httpx2 import AsyncClient, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1284,6 +1284,38 @@ class TestUpdateExport:
         assert len(export_response["imports"]) == 1
         assert export_response["imports"][0]["project_name"] == importer.name
 
+    async def test_cannot_set_global_on_export_with_marketplace_policy(
+        self, session: AsyncSession, client: AsyncClient
+    ):
+        admin = await create_user(session=session, global_role=GlobalRole.ADMIN)
+        project = await create_project(session=session, name="Exporter", owner=admin)
+        await create_project(session=session, name="Importer", owner=admin)
+        fleet = await create_fleet(
+            session=session,
+            project=project,
+            spec=get_fleet_spec(get_ssh_fleet_configuration()),
+        )
+        export = await create_export(
+            session=session,
+            exporter_project=project,
+            importer_projects=[],
+            exported_fleets=[fleet],
+            marketplace=True,
+            name="my-export",
+        )
+
+        response = await client.post(
+            f"/api/project/{project.name}/exports/update",
+            headers=get_auth_headers(admin.token),
+            json={"name": "my-export", "set_global": True},
+        )
+
+        assert response.status_code == 400, response.json()
+        assert "cannot be global" in response.json()["detail"][0]["msg"]
+        await session.refresh(export, ["is_global", "imports"])
+        assert not export.is_global
+        assert not export.imports
+
     async def test_set_global_already_global_returns_400(
         self, session: AsyncSession, client: AsyncClient
     ):
@@ -1566,6 +1598,168 @@ class TestUpdateExport:
         assert export_response["imports"] == []
         assert export_response["exported_fleets"] == []
         assert export_response["exported_gateways"] == []
+
+    @pytest.mark.parametrize(
+        ("marketplace", "exported_models", "added_fleets", "allowed", "error"),
+        [
+            pytest.param(True, [], [], True, None, id="allowed"),
+            pytest.param(
+                True,
+                [],
+                [],
+                False,
+                "do not allow marketplace fleet imports",
+                id="not-allowed",
+            ),
+            pytest.param(
+                True,
+                ["my-model"],
+                [],
+                True,
+                "Only project admins can add",
+                id="export-with-model",
+            ),
+            pytest.param(
+                False, [], [], True, "Only project admins can add", id="fleet-without-policy"
+            ),
+            pytest.param(
+                True,
+                [],
+                ["normal-fleet"],
+                True,
+                "Only project admins can add",
+                id="fleet-without-policy-in-same-request",
+            ),
+        ],
+    )
+    async def test_adds_importer_that_allows_marketplace_fleet_imports_without_its_admin(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        marketplace: bool,
+        exported_models: list[str],
+        added_fleets: list[str],
+        allowed: bool,
+        error: Optional[str],
+    ):
+        user = await create_user(session=session, global_role=GlobalRole.USER)
+        project = await create_project(session=session, name="Exporter", owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.ADMIN
+        )
+        importer = await create_project(session=session, name="Importer", owner=user)
+        importer.allow_marketplace_fleet_imports = allowed
+        fleet = await create_fleet(
+            session=session,
+            project=project,
+            spec=get_fleet_spec(get_ssh_fleet_configuration()),
+        )
+        await create_fleet(session=session, project=project, name="normal-fleet")
+        await create_export(
+            session=session,
+            exporter_project=project,
+            importer_projects=[],
+            exported_fleets=[fleet],
+            exported_models=exported_models,
+            marketplace=marketplace,
+            name="test-export",
+        )
+
+        response = await client.post(
+            f"/api/project/{project.name}/exports/update",
+            headers=get_auth_headers(user.token),
+            json={
+                "name": "test-export",
+                "add_importer_projects": ["Importer"],
+                "add_exported_fleets": added_fleets,
+            },
+        )
+
+        if error is None:
+            assert response.status_code == 200, response.json()
+            assert response.json()["imports"] == [{"project_name": "Importer"}]
+            assert response.json()["exported_fleets"][0]["policy"] == {
+                "marketplace": True,
+                "spot": False,
+            }
+        else:
+            assert response.status_code == 400
+            assert error in response.json()["detail"][0]["msg"]
+
+    @pytest.mark.parametrize(
+        ("is_importer_admin", "added_resources", "status_code"),
+        [
+            pytest.param(False, {"add_exported_fleets": ["normal-fleet"]}, 400, id="fleet"),
+            pytest.param(False, {"add_exported_gateways": ["gateway"]}, 400, id="gateway"),
+            pytest.param(False, {"add_exported_models": ["my-model"]}, 400, id="model"),
+            pytest.param(
+                False,
+                {
+                    "add_exported_fleets": ["normal-fleet"],
+                    "remove_exported_fleets": ["marketplace-fleet"],
+                },
+                400,
+                id="fleet-instead-of-marketplace-fleet",
+            ),
+            pytest.param(
+                True, {"add_exported_fleets": ["normal-fleet"]}, 200, id="importer-added-by-admin"
+            ),
+        ],
+    )
+    async def test_adds_only_marketplace_fleets_for_importer_that_allows_only_them(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        is_importer_admin: bool,
+        added_resources: dict,
+        status_code: int,
+    ):
+        user = await create_user(session=session, global_role=GlobalRole.USER)
+        project = await create_project(session=session, name="Exporter", owner=user)
+        importer = await create_project(session=session, name="Importer", owner=user)
+        importer.allow_marketplace_fleet_imports = True
+        for p in [project, importer] if is_importer_admin else [project]:
+            await add_project_member(
+                session=session, project=p, user=user, project_role=ProjectRole.ADMIN
+            )
+        fleet = await create_fleet(
+            session=session,
+            project=project,
+            name="marketplace-fleet",
+            spec=get_fleet_spec(get_ssh_fleet_configuration()),
+        )
+        await create_fleet(session=session, project=project, name="normal-fleet")
+        backend = await create_backend(session=session, project_id=project.id)
+        await create_gateway(
+            session=session, project_id=project.id, backend_id=backend.id, name="gateway"
+        )
+        await create_export(
+            session=session,
+            exporter_project=project,
+            importer_projects=[],
+            exported_fleets=[fleet],
+            marketplace=True,
+            name="test-export",
+        )
+
+        async def update_export(**changes) -> Response:
+            return await client.post(
+                f"/api/project/{project.name}/exports/update",
+                headers=get_auth_headers(user.token),
+                json={"name": "test-export", **changes},
+            )
+
+        response = await update_export(add_importer_projects=["Importer"])
+        assert response.status_code == 200, response.json()
+        # Not even once the project does not allow the imports anymore
+        importer.allow_marketplace_fleet_imports = False
+        await session.commit()
+
+        response = await update_export(**added_resources)
+
+        assert response.status_code == status_code, response.json()
+        if status_code == 400:
+            assert "only allow marketplace fleet imports" in response.json()["detail"][0]["msg"]
 
 
 class TestDeleteExport:

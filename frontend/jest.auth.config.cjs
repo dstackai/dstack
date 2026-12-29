@@ -9,6 +9,7 @@ module.exports = {
         '<rootDir>/src/services/preset.test.tsx',
         '<rootDir>/src/services/run.test.ts',
         '<rootDir>/src/libs/run.test.ts',
+        '<rootDir>/src/pages/Fleets/**/*.test.{ts,tsx}',
         '<rootDir>/src/pages/Models/**/*.test.{ts,tsx}',
     ],
     transform: {

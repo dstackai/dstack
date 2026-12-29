@@ -16,6 +16,7 @@ const makeExport = (name: string, projectNames: string[], modelNames: string[], 
     name,
     is_global: isGlobal,
     imports: projectNames.map((project_name) => ({ project_name })),
+    exported_fleets: [],
     exported_models: modelNames.map((modelName) => ({ name: modelName })),
 });
 

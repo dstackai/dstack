@@ -2,7 +2,7 @@ import heapq
 import itertools
 import math
 import uuid
-from collections.abc import Hashable, Mapping
+from collections.abc import Container, Hashable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
@@ -13,6 +13,7 @@ from sqlalchemy.orm import contains_eager, raiseload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from dstack._internal.core.models.common import EntityReference
+from dstack._internal.core.models.configurations import ServiceConfiguration
 from dstack._internal.core.models.fleets import FleetSpec, InstanceGroupPlacement
 from dstack._internal.core.models.instances import (
     InstanceAvailability,
@@ -44,12 +45,14 @@ from dstack._internal.server.services.fleets import (
     get_fleet_spec,
     new_instances_in_fleet_require_create_instance_support,
 )
+from dstack._internal.server.services.gateways import get_project_default_gateway_model
 from dstack._internal.server.services.instances import (
     InstanceDataCache,
     filter_instances,
-    get_instance_effective_offer,
+    get_effective_offer_for_project,
     get_pool_instances,
     get_shared_instances_with_offers,
+    get_spot_fleet_ids,
     is_placeholder_instance,
     select_instances_by_selectors,
 )
@@ -123,15 +126,21 @@ async def get_job_plans(
         job_num=0,
     )
 
+    include_marketplace_fleets = for_offers_only or await _can_planned_run_use_marketplace_fleets(
+        session=session, project=project, run_spec=run_spec
+    )
     if not for_offers_only and run_spec.merged_profile.instances is None:
         candidate_fleet_models = await _select_candidate_fleet_models(
             session=session,
             project=project,
             run_model=None,
             run_spec=run_spec,
+            include_marketplace_fleets=include_marketplace_fleets,
         )
+        spot_fleet_ids = await get_spot_fleet_ids(session, [project.id])
     else:
         candidate_fleet_models = None
+        spot_fleet_ids = set()
 
     skip_backend_offers = (
         run_spec.merged_profile.creation_policy == CreationPolicy.REUSE
@@ -159,6 +168,7 @@ async def get_job_plans(
                 skip_backend_offers=skip_backend_offers,
                 full_offers=full_offers,
                 unallocated_resources=unallocated_resources,
+                spot_fleet_ids=spot_fleet_ids,
             )
         elif run_spec.merged_profile.instances is not None:
             # Regular job planning or offer collection
@@ -168,6 +178,7 @@ async def get_job_plans(
                 run_spec=run_spec,
                 job=plan_job,
                 volumes=volumes,
+                include_marketplace_fleets=include_marketplace_fleets,
             )
             backend_offers = []
         elif run_spec.merged_profile.fleets is not None:
@@ -252,6 +263,7 @@ async def get_run_candidate_fleet_models_filters(
     project: ProjectModel,
     run_model: Optional[RunModel],
     run_spec: RunSpec,
+    include_marketplace_fleets: bool = False,
 ) -> tuple[list, list]:
     """
     Returns ORM fleet and instance filters for selecting run candidate fleet models with instances.
@@ -263,6 +275,7 @@ async def get_run_candidate_fleet_models_filters(
         project=project,
         run_model=run_model,
         run_spec=run_spec,
+        include_marketplace_fleets=include_marketplace_fleets,
     )
     instance_filters = [
         InstanceModel.deleted == False,
@@ -275,6 +288,7 @@ def get_run_candidate_fleet_filters(
     project: ProjectModel,
     run_model: Optional[RunModel],
     run_spec: RunSpec,
+    include_marketplace_fleets: bool = False,
 ) -> list:
     """
     Returns ORM fleet filters for selecting run candidate fleet models.
@@ -284,6 +298,10 @@ def get_run_candidate_fleet_filters(
         ImportModel.export_id == ExportedFleetModel.export_id,
         ExportedFleetModel.fleet_id == FleetModel.id,
     )
+    if not include_marketplace_fleets:
+        is_fleet_imported_subquery = is_fleet_imported_subquery.where(
+            ExportedFleetModel.marketplace == False
+        )
     fleet_filters = [
         or_(
             FleetModel.project_id == project.id,
@@ -312,6 +330,36 @@ def get_run_candidate_fleet_filters(
                 )
         fleet_filters.append(or_(*fleet_conditions))
     return fleet_filters
+
+
+def can_run_use_marketplace_fleets(run_model: RunModel, run_spec: RunSpec) -> bool:
+    """
+    Returns `True` if the submitted run can use fleets imported with a `marketplace` policy.
+    Importers pay for the tokens metered on these fleets, and dstack meters
+    only the tokens of models in the `openai` format that run on a gateway.
+    """
+    configuration = run_spec.configuration
+    return (
+        configuration.type == "service"
+        and _has_openai_model(configuration)
+        and run_model.gateway_id is not None
+    )
+
+
+async def _can_planned_run_use_marketplace_fleets(
+    session: AsyncSession, project: ProjectModel, run_spec: RunSpec
+) -> bool:
+    """Same as `can_run_use_marketplace_fleets()`, with the gateway that the run would get."""
+    configuration = run_spec.configuration
+    if configuration.type != "service" or not _has_openai_model(configuration):
+        return False
+    if configuration.gateway is None or configuration.gateway is True:
+        return await get_project_default_gateway_model(session, project) is not None
+    return configuration.gateway is not False
+
+
+def _has_openai_model(configuration: ServiceConfiguration) -> bool:
+    return configuration.model is not None and configuration.model.format == "openai"
 
 
 async def select_run_candidate_fleet_models_with_filters(
@@ -392,6 +440,7 @@ async def find_optimal_fleet_with_offers(
     run_model: Optional[RunModel],
     run_spec: RunSpec,
     job: Job,
+    spot_fleet_ids: Container[uuid.UUID],
     master_job_provisioning_data: Optional[JobProvisioningData],
     volumes: Optional[list[list[Volume]]],
     exclude_not_available: bool,
@@ -414,6 +463,7 @@ async def find_optimal_fleet_with_offers(
     either available or all offers depending on `exclude_not_available`.
     Pool offers that need `kept_blocks`, the idle blocks kept for runs with
     a higher priority by instance ID, are not available.
+    `spot_fleet_ids` are the fleets whose instances are spot for the project.
     """
     if run_model is not None and run_model.fleet is not None:
         # Using the fleet that was already chosen by the master job
@@ -427,6 +477,7 @@ async def find_optimal_fleet_with_offers(
             volumes=volumes,
             exclude_not_available=exclude_not_available,
             kept_blocks=kept_blocks,
+            spot_fleet_ids=spot_fleet_ids,
         )
         return run_model.fleet, instance_offers, []
 
@@ -467,6 +518,7 @@ async def find_optimal_fleet_with_offers(
             volumes=volumes,
             exclude_not_available=False,
             kept_blocks=kept_blocks,
+            spot_fleet_ids=spot_fleet_ids,
         )
         available_instance_offers = _exclude_non_available_instance_offers(all_instance_offers)
         candidates.append(
@@ -573,12 +625,14 @@ async def _select_candidate_fleet_models(
     project: ProjectModel,
     run_model: Optional[RunModel],
     run_spec: RunSpec,
+    include_marketplace_fleets: bool = False,
 ) -> list[FleetModel]:
     fleet_filters, instance_filters = await get_run_candidate_fleet_models_filters(
         session=session,
         project=project,
         run_model=run_model,
         run_spec=run_spec,
+        include_marketplace_fleets=include_marketplace_fleets,
     )
     (
         fleet_models_with_instances,
@@ -596,6 +650,7 @@ def get_instance_offers_in_fleet(
     fleet_model: FleetModel,
     run_spec: RunSpec,
     job: Job,
+    spot_fleet_ids: Container[uuid.UUID],
     master_job_provisioning_data: Optional[JobProvisioningData] = None,
     volumes: Optional[list[list[Volume]]] = None,
     exclude_not_available: bool = False,
@@ -609,6 +664,7 @@ def get_instance_offers_in_fleet(
         volumes=volumes,
         exclude_not_available=exclude_not_available,
         kept_blocks=kept_blocks,
+        spot_fleet_ids=spot_fleet_ids,
     )
 
 
@@ -616,6 +672,7 @@ def get_instance_offers_from_instances(
     instances: list[InstanceModel],
     run_spec: RunSpec,
     job: Job,
+    spot_fleet_ids: Container[uuid.UUID],
     master_job_provisioning_data: Optional[JobProvisioningData] = None,
     volumes: Optional[list[list[Volume]]] = None,
     exclude_not_available: bool = False,
@@ -633,8 +690,11 @@ def get_instance_offers_from_instances(
         volumes=volumes,
         shared=False,
         instance_data_cache=instance_data_cache,
+        spot_fleet_ids=spot_fleet_ids,
     )
-    instances_with_offers = _get_offers_from_instances(nonshared_instances, instance_data_cache)
+    instances_with_offers = _get_offers_from_instances(
+        nonshared_instances, instance_data_cache, spot_fleet_ids
+    )
     shared_instances_with_offers = get_shared_instances_with_offers(
         instances=instances,
         profile=profile,
@@ -642,6 +702,7 @@ def get_instance_offers_from_instances(
         multinode=multinode,
         volumes=volumes,
         instance_data_cache=instance_data_cache,
+        spot_fleet_ids=spot_fleet_ids,
     )
     instances_with_offers.extend(shared_instances_with_offers)
     instances_with_offers.sort(key=lambda o: o[1].price)
@@ -681,6 +742,7 @@ async def get_targeted_instance_offers(
     instance_ids: Optional[list[uuid.UUID]] = None,
     lock_instances: bool = False,
     kept_blocks: Optional[Mapping[uuid.UUID, int]] = None,
+    include_marketplace_fleets: bool = False,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     selectors = common_utils.get_or_error(run_spec.merged_profile.instances)
     detaching_instance_ids = await get_instances_ids_with_detaching_volumes(session)
@@ -693,6 +755,7 @@ async def get_targeted_instance_offers(
         fleet_id=fleet_id,
         instance_ids=instance_ids,
         lock_instances=lock_instances,
+        include_marketplace_fleets=include_marketplace_fleets,
     )
     if volumes:
         instances = [i for i in instances if i.project_id == project.id]
@@ -704,6 +767,7 @@ async def get_targeted_instance_offers(
         volumes=volumes,
         exclude_not_available=exclude_not_available,
         kept_blocks=kept_blocks,
+        spot_fleet_ids=await get_spot_fleet_ids(session, [project.id]),
     )
 
 
@@ -711,6 +775,7 @@ def select_targeted_instance_offers(
     instances: list[InstanceModel],
     run_spec: RunSpec,
     job: Job,
+    spot_fleet_ids: Container[uuid.UUID],
     master_job_provisioning_data: Optional[JobProvisioningData] = None,
     volumes: Optional[list[list[Volume]]] = None,
     exclude_not_available: bool = False,
@@ -733,6 +798,7 @@ def select_targeted_instance_offers(
             volumes=volumes,
             exclude_not_available=False,
             kept_blocks=kept_blocks,
+            spot_fleet_ids=spot_fleet_ids,
         )
         if len(all_offers) < _get_required_instance_offers(run_spec, job):
             continue
@@ -804,7 +870,11 @@ def _run_can_fit_into_fleet(
         # TODO: Take resources / eligible offers into account.
         total_idle_blocks = 0
         for instance in fleet_model.instances:
-            if instance.status.is_available() and instance.total_blocks is not None:
+            if (
+                instance.status.is_available()
+                and not instance.drain
+                and instance.total_blocks is not None
+            ):
                 total_idle_blocks += instance.total_blocks - instance.busy_blocks
                 if kept_blocks is not None:
                     total_idle_blocks -= kept_blocks.get(instance.id, 0)
@@ -896,12 +966,14 @@ async def _get_pool_offers(
     pool_instances = await get_pool_instances(session, project)
     pool_instances = [i for i in pool_instances if i.id not in detaching_instances_ids]
     multinode = is_multinode_job(job)
+    spot_fleet_ids = await get_spot_fleet_ids(session, [project.id])
     shared_instances_with_offers = get_shared_instances_with_offers(
         instances=pool_instances,
         profile=run_spec.merged_profile,
         requirements=job.job_spec.requirements,
         volumes=volumes,
         multinode=multinode,
+        spot_fleet_ids=spot_fleet_ids,
     )
     for offer in shared_instances_with_offers:
         pool_offers.append(offer)
@@ -913,8 +985,11 @@ async def _get_pool_offers(
         multinode=multinode,
         volumes=volumes,
         shared=False,
+        spot_fleet_ids=spot_fleet_ids,
     )
-    nonshared_instances_with_offers = _get_offers_from_instances(nonshared_instances)
+    nonshared_instances_with_offers = _get_offers_from_instances(
+        nonshared_instances, spot_fleet_ids=spot_fleet_ids
+    )
     pool_offers.extend(nonshared_instances_with_offers)
     pool_offers.sort(key=lambda o: o[1].price)
     return pool_offers
@@ -1039,7 +1114,9 @@ async def get_offers_in_run_candidate_fleets(
         project=project,
         run_model=None,
         run_spec=run_spec,
+        include_marketplace_fleets=True,
     )
+    spot_fleet_ids = await get_spot_fleet_ids(session, [project.id])
     instance_offers: list[tuple[InstanceModel, InstanceOfferWithAvailability]] = []
     for candidate_fleet_model in candidate_fleet_models:
         instance_offers.extend(
@@ -1049,6 +1126,7 @@ async def get_offers_in_run_candidate_fleets(
                 job=job,
                 volumes=volumes,
                 exclude_not_available=False,
+                spot_fleet_ids=spot_fleet_ids,
             )
         )
     instance_offers.sort(key=lambda offer: offer[1].price or 0)
@@ -1137,16 +1215,14 @@ def _get_job_plan(
 def _get_offers_from_instances(
     instances: list[InstanceModel],
     instance_data_cache: Optional[InstanceDataCache] = None,
+    spot_fleet_ids: Container[uuid.UUID] = (),
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     instances_with_offers = []
     for instance in instances:
-        if instance_data_cache is None:
-            offer = common_utils.get_or_error(get_instance_effective_offer(instance))
-        else:
-            # The cached offer is shared, and the availability is set on this one.
-            offer = common_utils.get_or_error(
-                instance_data_cache.get_effective_offer(instance)
-            ).model_copy()
+        # The cached offer is shared, and the availability is set on this one.
+        offer = common_utils.get_or_error(
+            get_effective_offer_for_project(instance, instance_data_cache, spot_fleet_ids)
+        ).model_copy()
         offer.availability = InstanceAvailability.BUSY
         if instance.status == InstanceStatus.IDLE:
             offer.availability = InstanceAvailability.IDLE

@@ -1,4 +1,4 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager, nullcontext
 from typing import Optional
 
@@ -15,6 +15,7 @@ from dstack._internal.core.errors import (
 from dstack._internal.core.models.exports import (
     Export,
     ExportedFleet,
+    ExportedFleetPolicy,
     ExportedGateway,
     ExportedModel,
     ExportImport,
@@ -37,7 +38,7 @@ from dstack._internal.server.models import (
     UserModel,
 )
 from dstack._internal.server.services.exported_models import check_can_export_models
-from dstack._internal.server.services.fleets import list_project_fleet_models
+from dstack._internal.server.services.fleets import get_fleet_spec, list_project_fleet_models
 from dstack._internal.server.services.gateways import list_project_gateway_models
 from dstack._internal.server.services.locking import get_locker, string_to_lock_id
 from dstack._internal.server.services.projects import (
@@ -112,7 +113,7 @@ async def get_export_model_by_name_for_update(
                         )
                     )
                     .joinedload(ExportedFleetModel.fleet)
-                    .load_only(FleetModel.name),
+                    .load_only(FleetModel.name, FleetModel.spec),
                     selectinload(ExportModel.exported_gateways)
                     .joinedload(ExportedGatewayModel.gateway)
                     .load_only(GatewayModel.name),
@@ -312,7 +313,6 @@ async def update_export(
                 " Cannot add and remove at the same time"
             )
 
-        await add_importer_projects(session, user, export, add_importer_project_names)
         await add_exported_fleets(session, export, add_exported_fleet_names)
         await add_exported_gateways(session, export, add_exported_gateway_names)
         await add_exported_models(session, export, add_exported_model_names)
@@ -320,6 +320,9 @@ async def update_export(
         await remove_exported_fleets(export, remove_exported_fleet_names)
         await remove_exported_gateways(export, remove_exported_gateway_names)
         await remove_exported_models(export, remove_exported_model_names)
+        # After the resources are changed: which projects can be added depends on them.
+        await add_importer_projects(session, user, export, add_importer_project_names)
+        _check_importers_allow_resources(export)
         if unset_global:
             # After the models are removed: an export with models cannot unset global.
             await unset_as_global(export)
@@ -327,6 +330,48 @@ async def update_export(
             await set_as_global(session, export, user)
         await session.commit()
     return export_model_to_export(export)
+
+
+async def set_exported_fleet_policy(
+    session: AsyncSession,
+    project: ProjectModel,
+    export_name: str,
+    fleet_name: str,
+    policy: ExportedFleetPolicy,
+) -> ExportedFleetPolicy:
+    """
+    dstack does not call this function. dstack Factory uses it in its API,
+    since only dstack Factory meters the tokens.
+    """
+    async with get_export_model_by_name_for_update(session, project, export_name) as export:
+        if export is None:
+            raise ResourceNotExistsError(
+                f"Export {export_name!r} not found in project {project.name!r}"
+            )
+        exported_fleet = next(
+            (ef for ef in export.exported_fleets if ef.fleet.name == fleet_name), None
+        )
+        if exported_fleet is None:
+            raise ResourceNotExistsError(
+                f"Fleet {fleet_name!r} is not exported by export {export.name!r}"
+            )
+        if policy == (
+            get_exported_fleet_policy(exported_fleet) or ExportedFleetPolicy(marketplace=False)
+        ):
+            return policy
+        if policy.spot and not policy.marketplace:
+            raise ServerClientError("'spot' can only be set with 'marketplace'")
+        if (
+            policy.marketplace
+            and get_fleet_spec(exported_fleet.fleet).configuration.ssh_config is None
+        ):
+            raise ServerClientError("Only SSH fleets can be exported with a 'marketplace' policy")
+        if export.is_global or export.imports:
+            raise ServerClientError("Set the policy before adding importers")
+        exported_fleet.marketplace = policy.marketplace
+        exported_fleet.spot = policy.spot
+        await session.commit()
+    return policy
 
 
 async def set_as_global(session: AsyncSession, export: ExportModel, user: UserModel) -> None:
@@ -339,6 +384,11 @@ async def set_as_global(session: AsyncSession, export: ExportModel, user: UserMo
         raise ServerClientError("The export is already global")
     if user.global_role != GlobalRole.ADMIN:
         raise ForbiddenError("Only global admins can make the export global")
+    if any(ef.marketplace for ef in export.exported_fleets):
+        # Every project would have to pay for the tokens without having allowed the import.
+        raise ServerClientError(
+            "An export that has a fleet with a 'marketplace' policy cannot be global"
+        )
     all_projects = await list_project_models(
         session, load_only_attrs=[ProjectModel.id, ProjectModel.name]
     )
@@ -385,13 +435,32 @@ async def add_importer_projects(
     projects = [p for p in projects if p.name.lower() in names]
     if user.global_role != GlobalRole.ADMIN:
         projects = [p for p in projects if get_user_project_role(user, p) == ProjectRole.ADMIN]
-    if missing := set(names) - {p.name.lower() for p in projects}:
+    missing = set(names) - {p.name.lower() for p in projects}
+    marketplace_projects: Sequence[ProjectModel] = []
+    if missing and export.exported_fleets and _exports_only_marketplace_fleets(export):
+        res = await session.execute(
+            select(ProjectModel).where(
+                ProjectModel.deleted == False,
+                ProjectModel.allow_marketplace_fleet_imports == True,
+                func.lower(ProjectModel.name).in_(missing),
+            )
+        )
+        marketplace_projects = res.scalars().unique().all()
+        missing -= {p.name.lower() for p in marketplace_projects}
+        if missing:
+            raise ServerClientError(
+                f"Projects {missing} not found or do not allow marketplace fleet imports."
+                " Project admins can allow them in the project settings"
+            )
+    if missing:
         raise ServerClientError(
             f"Projects {missing} not found or you are not allowed to add them as importers."
             " Only project admins can add a project as importer"
         )
     for project in projects:
         export.imports.append(ImportModel(project=project))
+    for project in marketplace_projects:
+        export.imports.append(ImportModel(project=project, marketplace_fleets_only=True))
 
 
 async def add_exported_fleets(
@@ -554,6 +623,14 @@ async def list_exports(session: AsyncSession, project: ProjectModel) -> ListExpo
     )
 
 
+def get_exported_fleet_policy(
+    exported_fleet_model: ExportedFleetModel,
+) -> Optional[ExportedFleetPolicy]:
+    if not exported_fleet_model.marketplace:
+        return None
+    return ExportedFleetPolicy(marketplace=True, spot=exported_fleet_model.spot)
+
+
 def export_model_to_export(export_model: ExportModel) -> Export:
     return Export(
         id=export_model.id,
@@ -569,6 +646,7 @@ def export_model_to_export(export_model: ExportModel) -> Export:
             ExportedFleet(
                 id=exported_fleet_model.fleet.id,
                 name=exported_fleet_model.fleet.name,
+                policy=get_exported_fleet_policy(exported_fleet_model),
             )
             for exported_fleet_model in export_model.exported_fleets
         ],
@@ -584,3 +662,22 @@ def export_model_to_export(export_model: ExportModel) -> Export:
             for exported_model_model in export_model.exported_models
         ],
     )
+
+
+def _exports_only_marketplace_fleets(export: ExportModel) -> bool:
+    return (
+        all(ef.marketplace for ef in export.exported_fleets)
+        and not export.exported_gateways
+        and not export.exported_models
+    )
+
+
+def _check_importers_allow_resources(export: ExportModel) -> None:
+    marketplace_importers = {
+        imp.project.name for imp in export.imports if imp.marketplace_fleets_only
+    }
+    if marketplace_importers and not _exports_only_marketplace_fleets(export):
+        raise ServerClientError(
+            f"Projects {marketplace_importers} only allow marketplace fleet imports."
+            " Create another export for other fleets, gateways, and models"
+        )

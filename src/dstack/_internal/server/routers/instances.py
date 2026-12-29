@@ -99,7 +99,7 @@ async def get_instance(
         session=session, user=user, instance_project=project, instance_id=body.id
     )
     instance = await instances_services.get_instance(
-        session=session, project=project, instance_id=body.id
+        session=session, user=user, project=project, instance_id=body.id
     )
     if instance is None:
         raise ResourceNotExistsError()

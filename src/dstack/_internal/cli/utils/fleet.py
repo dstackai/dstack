@@ -1,4 +1,4 @@
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Union
 
 from rich.table import Table
 
@@ -9,8 +9,10 @@ from dstack._internal.cli.utils.common import (
     format_entity_reference,
 )
 from dstack._internal.core.models.backends.base import BackendType
+from dstack._internal.core.models.exports import ExportedFleet
 from dstack._internal.core.models.fleets import Fleet, FleetNodesSpec, FleetStatus
 from dstack._internal.core.models.health import HealthStatus
+from dstack._internal.core.models.imports import ImportExportedFleet
 from dstack._internal.core.models.instances import Instance, InstanceStatus
 from dstack._internal.core.models.resources import GPUSpec, ResourcesSpec
 from dstack._internal.utils.common import DateFormatter, pretty_date
@@ -66,6 +68,9 @@ def get_fleets_table(
     table.add_column("BACKEND")
     table.add_column("PRICE")
     table.add_column("STATUS", no_wrap=True)
+    if any(u.project_name != f.project_name for f in fleets for i in f.instances for u in i.users):
+        # Only if a run from another project uses a listed instance
+        table.add_column("USER")
     table.add_column("CREATED", style="grey58", no_wrap=True)
     if verbose:
         table.add_column("ERROR")
@@ -136,9 +141,12 @@ def get_fleets_table(
             else:
                 backend_with_region = _format_instance_backend(instance.backend, instance.region)
 
-            # Get spot info from instance resources (not applicable to SSH)
+            # Get spot info from instance resources. SSH instances are spot only for the projects
+            # that import them with a `spot` policy.
             if is_ssh_instance:
                 instance_spot = ""
+                if instance.instance_type is not None and instance.instance_type.resources.spot:
+                    instance_spot = "spot"
                 instance_price = ""
             else:
                 instance_spot = ""
@@ -161,6 +169,10 @@ def get_fleets_table(
                 "PRICE": instance_price,
                 "SPOT": instance_spot,
                 "STATUS": _format_instance_status(instance),
+                "USER": ", ".join(
+                    format_entity_reference(u.user, u.project_name, fleet.project_name)
+                    for u in instance.users
+                ),
                 "CREATED": format_date(instance.created),
             }
 
@@ -254,13 +266,17 @@ def _format_instance_status(instance: Instance) -> str:
     style = _INSTANCE_STATUS_STYLES.get(status, "white")
 
     total_blocks = instance.total_blocks
-    if status.is_available() and total_blocks is not None and total_blocks > 1:
+    if instance.drain and status == InstanceStatus.IDLE:
+        status_text = "[grey58]drained[/]"
+    elif status.is_available() and total_blocks is not None and total_blocks > 1:
         # Reads as "<busy_blocks> of <total_blocks> busy": the fraction is a quantity, so it's
         # dimmed, while the word keeps the color of the status (no busy blocks is still idle).
         status_text = (
             f"[secondary]{instance.busy_blocks}/{total_blocks}[/]"
-            f" [{style}]{InstanceStatus.BUSY.value}[/]"
+            f" [{style}]{'draining' if instance.drain else InstanceStatus.BUSY.value}[/]"
         )
+    elif instance.drain and status == InstanceStatus.BUSY:
+        status_text = f"[{style}]draining[/]"
     else:
         status_text = f"[{style}]{status.value}[/]"
 
@@ -306,3 +322,15 @@ def _format_instance_resources(instance: Instance) -> str:
     ]:
         return ""
     return instance.instance_type.resources.pretty_format(include_spot=False)
+
+
+def format_exported_fleet(fleet: Union[ExportedFleet, ImportExportedFleet]) -> str:
+    """
+    Formats the fleet as `my-fleet`, or with its policy,
+    e.g. `my-fleet (marketplace)` or `my-fleet (marketplace, spot)`.
+    """
+    if fleet.policy is None or not fleet.policy.marketplace:
+        return fleet.name
+    if fleet.policy.spot:
+        return f"{fleet.name} (marketplace, spot)"
+    return f"{fleet.name} (marketplace)"

@@ -1,5 +1,5 @@
 from dstack._internal.core.models.common import CoreModel
-from dstack._internal.core.models.exports import ExportedModelPolicy
+from dstack._internal.core.models.exports import ExportedFleetPolicy, ExportedModelPolicy
 
 
 class CreateExportRequest(CoreModel):
@@ -27,6 +27,12 @@ class UpdateExportRequest(CoreModel):
 
 class DeleteExportRequest(CoreModel):
     name: str
+
+
+class SetExportedFleetPolicyRequest(CoreModel):
+    export_name: str
+    fleet_name: str
+    policy: ExportedFleetPolicy
 
 
 class SetExportedModelPolicyRequest(CoreModel):

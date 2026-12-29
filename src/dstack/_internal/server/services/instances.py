@@ -24,6 +24,7 @@ from dstack._internal.core.models.instances import (
     InstanceStatus,
     InstanceTerminationReason,
     InstanceType,
+    InstanceUser,
     RemoteConnectionInfo,
     Resources,
     SSHConnectionParams,
@@ -39,6 +40,7 @@ from dstack._internal.core.models.profiles import (
     TerminationPolicy,
 )
 from dstack._internal.core.models.runs import JobProvisioningData, Requirements
+from dstack._internal.core.models.users import GlobalRole
 from dstack._internal.core.models.volumes import Volume, VolumeConfigurationWithRegion
 from dstack._internal.core.services.profiles import get_termination
 from dstack._internal.server import settings as server_settings
@@ -48,7 +50,10 @@ from dstack._internal.server.models import (
     ImportModel,
     InstanceHealthCheckModel,
     InstanceModel,
+    JobModel,
+    MemberModel,
     ProjectModel,
+    RunModel,
     UserModel,
 )
 from dstack._internal.server.schemas.health.dcgm import DCGMHealthResponse
@@ -205,6 +210,7 @@ async def get_instance_health_checks(
 
 async def get_instance(
     session: AsyncSession,
+    user: UserModel,
     project: ProjectModel,
     instance_id: uuid.UUID,
 ) -> Optional[Instance]:
@@ -222,7 +228,67 @@ async def get_instance(
     instance_model = res.scalar_one_or_none()
     if instance_model is None:
         return None
-    return instance_model_to_instance(instance_model)
+    instance = instance_model_to_instance(instance_model)
+    await set_instances_users(session=session, user=user, instances=[instance])
+    projects = await list_user_project_models(session=session, user=user, only_names=True)
+    await set_instances_spot(session=session, projects=projects, instances=[instance])
+    return instance
+
+
+async def set_instances_users(
+    session: AsyncSession,
+    user: UserModel,
+    instances: Iterable[Instance],
+) -> None:
+    """
+    Sets `Instance.users`. Members of the instance's project see all the users. Members of
+    a project that imports the fleet see only the users whose runs belong to their projects.
+    """
+    instances_by_id = {i.id: i for i in instances}
+    if not instances_by_id:
+        return
+    stmt = (
+        select(InstanceModel.id, ProjectModel.name, UserModel.name)
+        .select_from(JobModel)
+        .join(JobModel.instance)
+        .join(JobModel.run)
+        .join(RunModel.project)
+        .join(RunModel.user)
+        .where(JobModel.instance_id.in_(instances_by_id))
+        .distinct()
+        .order_by(ProjectModel.name, UserModel.name)
+    )
+    if user.global_role != GlobalRole.ADMIN:
+        stmt = stmt.where(
+            exists().where(
+                MemberModel.user_id == user.id,
+                MemberModel.project_id.in_([InstanceModel.project_id, RunModel.project_id]),
+            )
+        )
+    res = await session.execute(stmt)
+    for instance_id, project_name, username in res.all():
+        instances_by_id[instance_id].users.append(
+            InstanceUser(project_name=project_name, user=username)
+        )
+
+
+async def set_instances_spot(
+    session: AsyncSession,
+    projects: Iterable[ProjectModel],
+    instances: Iterable[Instance],
+) -> None:
+    """
+    Sets `spot` of the instances that the projects import with a `spot` policy.
+    The projects' own instances don't change, even if another of the projects imports them.
+    """
+    project_ids_by_name = {p.name: p.id for p in projects}
+    imported_instances = [i for i in instances if i.project_name not in project_ids_by_name]
+    if not imported_instances:
+        return
+    spot_fleet_ids = await get_spot_fleet_ids(session, project_ids_by_name.values())
+    for instance in imported_instances:
+        if instance.fleet_id in spot_fleet_ids and instance.instance_type is not None:
+            instance.instance_type.resources.spot = True
 
 
 def instance_model_to_instance(instance_model: InstanceModel) -> Instance:
@@ -235,6 +301,7 @@ def instance_model_to_instance(instance_model: InstanceModel) -> Instance:
         instance_num=instance_model.instance_num,
         status=instance_model.status,
         unreachable=instance_model.unreachable,
+        drain=instance_model.drain,
         health_status=instance_model.health,
         termination_reason=(
             instance_model.termination_reason.value if instance_model.termination_reason else None
@@ -379,6 +446,43 @@ class InstanceDataCache:
         return self._effective_offers[instance_model.id]
 
 
+def get_effective_offer_for_project(
+    instance_model: InstanceModel,
+    instance_data_cache: Optional[InstanceDataCache],
+    spot_fleet_ids: Container[uuid.UUID],
+) -> Optional[InstanceOfferWithAvailability]:
+    """
+    Returns the effective offer as the project of `spot_fleet_ids` sees it: the instances
+    of these fleets are spot. See `get_spot_fleet_ids()`.
+    """
+    if instance_data_cache is None:
+        offer = get_instance_effective_offer(instance_model)
+    else:
+        offer = instance_data_cache.get_effective_offer(instance_model)
+    fleet_id = instance_model.fleet_id
+    if offer is None or fleet_id is None or fleet_id not in spot_fleet_ids:
+        return offer
+    # The cached offer is shared, so the copy is changed.
+    resources = offer.instance.resources.model_copy(update={"spot": True})
+    instance_type = offer.instance.model_copy(update={"resources": resources})
+    return offer.model_copy(update={"instance": instance_type})
+
+
+async def get_spot_fleet_ids(
+    session: AsyncSession, project_ids: Iterable[uuid.UUID]
+) -> set[uuid.UUID]:
+    """
+    Returns the fleets that the projects import with a `spot` policy. Their instances are
+    spot for these projects only, so this is not stored in the instances.
+    """
+    res = await session.execute(
+        select(ExportedFleetModel.fleet_id)
+        .join(ImportModel, ImportModel.export_id == ExportedFleetModel.export_id)
+        .where(ImportModel.project_id.in_(project_ids), ExportedFleetModel.spot == True)
+    )
+    return set(res.scalars().all())
+
+
 def get_instance_configuration(instance_model: InstanceModel) -> InstanceConfiguration:
     return validate_json_extra_ignore(
         InstanceConfiguration, get_or_error(instance_model.instance_configuration)
@@ -454,6 +558,7 @@ async def select_instances_by_selectors(
     fleet_id: Optional[uuid.UUID] = None,
     instance_ids: Optional[Sequence[uuid.UUID]] = None,
     lock_instances: bool = False,
+    include_marketplace_fleets: bool = False,
 ) -> list[InstanceModel]:
     if instance_ids is not None and len(instance_ids) == 0:
         return []
@@ -462,6 +567,10 @@ async def select_instances_by_selectors(
         ImportModel.export_id == ExportedFleetModel.export_id,
         ExportedFleetModel.fleet_id == InstanceModel.fleet_id,
     )
+    if not include_marketplace_fleets:
+        is_instance_imported_subquery = is_instance_imported_subquery.where(
+            ExportedFleetModel.marketplace == False
+        )
     filters = [
         or_(
             InstanceModel.project_id == project.id,
@@ -629,11 +738,12 @@ def instance_matches_constraints(
     max_price: Optional[float] = None,
     offer_matcher: Optional[OfferMatcher] = None,
     instance_data_cache: Optional[InstanceDataCache] = None,
+    spot_fleet_ids: Container[uuid.UUID] = (),
 ) -> bool:
     """
     Checks if the instance matches the given constraints as provisioned: the constraints are
     checked against the instance's provisioning data, and `offer_matcher` is matched against
-    the effective offer (see `get_instance_effective_offer()`). To check the offer the instance
+    the effective offer (see `get_effective_offer_for_project()`). To check the offer the instance
     was provisioned from, match it with `get_instance_offer()` instead of passing `offer_matcher`.
 
     `max_price` is checked against the instance's price limit (`JobProvisioningData.max_price`),
@@ -660,7 +770,7 @@ def instance_matches_constraints(
             return False
 
     if offer_matcher is not None:
-        offer = _get_effective_offer(instance, instance_data_cache)
+        offer = get_effective_offer_for_project(instance, instance_data_cache, spot_fleet_ids)
         if offer is None:
             return False
         if not offer_matcher.matches(offer):
@@ -680,6 +790,7 @@ def filter_instances(
     volumes: Optional[List[List[Volume]]] = None,
     shared: bool = False,
     instance_data_cache: Optional[InstanceDataCache] = None,
+    spot_fleet_ids: Container[uuid.UUID] = (),
 ) -> List[InstanceModel]:
     backend_types: Optional[list[BackendType]] = profile.backends
     regions: Optional[list[str]] = profile.regions
@@ -728,6 +839,8 @@ def filter_instances(
     for instance in instances:
         if instance.unreachable:
             continue
+        if instance.drain:
+            continue
         if instance.health.is_failure():
             continue
         if status is not None and instance.status != status:
@@ -746,6 +859,7 @@ def filter_instances(
             max_price=profile.max_price,
             offer_matcher=offer_matcher,
             instance_data_cache=instance_data_cache,
+            spot_fleet_ids=spot_fleet_ids,
         ):
             continue
         if volumes_locations is not None:
@@ -777,6 +891,7 @@ def get_shared_instances_with_offers(
     multinode: bool = False,
     volumes: Optional[List[List[Volume]]] = None,
     instance_data_cache: Optional[InstanceDataCache] = None,
+    spot_fleet_ids: Container[uuid.UUID] = (),
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     instances_with_offers: list[tuple[InstanceModel, InstanceOfferWithAvailability]] = []
     offer_matcher = OfferMatcher(requirements)
@@ -793,7 +908,7 @@ def get_shared_instances_with_offers(
             continue
         if multinode and instance.busy_blocks > 0:
             continue
-        offer = _get_effective_offer(instance, instance_data_cache)
+        offer = get_effective_offer_for_project(instance, instance_data_cache, spot_fleet_ids)
         if offer is None:
             continue
         total_blocks = common_utils.get_or_error(instance.total_blocks)
@@ -819,15 +934,6 @@ def _get_provisioning_data(
     if instance_data_cache is None:
         return get_instance_provisioning_data(instance_model)
     return instance_data_cache.get_provisioning_data(instance_model)
-
-
-def _get_effective_offer(
-    instance_model: InstanceModel,
-    instance_data_cache: Optional[InstanceDataCache],
-) -> Optional[InstanceOfferWithAvailability]:
-    if instance_data_cache is None:
-        return get_instance_effective_offer(instance_model)
-    return instance_data_cache.get_effective_offer(instance_model)
 
 
 async def get_pool_instances(
@@ -969,6 +1075,8 @@ async def list_user_instances(
     instances = []
     for instance in instance_models:
         instances.append(instance_model_to_instance(instance))
+    await set_instances_users(session=session, user=user, instances=instances)
+    await set_instances_spot(session=session, projects=projects, instances=instances)
     return instances
 
 

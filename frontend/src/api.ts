@@ -108,6 +108,10 @@ export const API = {
         FLEETS_DELETE: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/fleets/delete`,
         FLEET_INSTANCES_DELETE: (projectName: IProject['project_name']) =>
             `${API.BASE()}/project/${projectName}/fleets/delete_instances`,
+        FLEET_INSTANCES_DRAIN: (projectName: IProject['project_name']) =>
+            `${API.BASE()}/project/${projectName}/fleets/drain_instances`,
+        FLEET_INSTANCES_RESUME: (projectName: IProject['project_name']) =>
+            `${API.BASE()}/project/${projectName}/fleets/resume_instances`,
 
         // Fleets
         VOLUMES_DELETE: (projectName: IProject['project_name']) => `${API.BASE()}/project/${projectName}/volumes/delete`,
@@ -212,6 +216,7 @@ export const API = {
     METERING: {
         BASE: () => `${API.BASE()}/metering`,
         LIST: () => `${API.METERING.BASE()}/list`,
+        FLEETS_LIST: () => `${API.METERING.BASE()}/fleets/list`,
     },
 
     USER_PUBLIC_KEYS: {
