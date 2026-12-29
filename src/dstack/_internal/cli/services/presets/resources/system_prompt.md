@@ -239,9 +239,10 @@ led to the benchmark results — the commands that are supposed to replicate
 the benchmark results exactly when `trials/<n>/task.dstack.yml` is applied
 (not `sleep infinity`).
 
-Do not write anything in the `commands` of `trials/<n>/task.dstack.yml`
-that holds only for the current number of nodes. This is because the final
-service must keep working when its `replicas` count is changed.
+Do not write anything in `commands`, or anywhere else in
+`trials/<n>/task.dstack.yml`, that holds only for the current number of
+nodes. This is because the final service must keep working when its
+`replicas` count is changed.
 
 If the trial required patching the serving framework source code,
 generating custom kernels, or patching drivers, make sure to include the required exact patches into
