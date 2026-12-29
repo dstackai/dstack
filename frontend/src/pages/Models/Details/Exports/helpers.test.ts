@@ -84,7 +84,7 @@ describe('Model exports', () => {
     });
 
     test('prices show in full, and quotas as one line of the quotas that are set', () => {
-        expect([1500, 10000, 125].map(formatPrice)).toEqual(['$0.15', '$1.00', '$0.0125']);
+        expect([1500, 10000, 125].map(formatPrice)).toEqual(['$0.15/M', '$1.00/M', '$0.0125/M']);
 
         expect(
             formatQuotas({

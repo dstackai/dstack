@@ -44,9 +44,9 @@ export const PRICES = ['input', 'cached_input', 'output'] as const;
 const PRICE_SCALE = 10000;
 
 /**
- * A price in USD per 1M tokens, in full, with two decimals or more: $0.15, $1.00, $0.0125.
+ * A price in USD per 1M tokens, in full, with two decimals or more: $0.15/M, $1.00/M, $0.0125/M.
  */
-export const formatPrice = (price: number): string => `$${(price / PRICE_SCALE).toFixed(4).replace(/0{1,2}$/, '')}`;
+export const formatPrice = (price: number): string => `$${(price / PRICE_SCALE).toFixed(4).replace(/0{1,2}$/, '')}/M`;
 
 // Shortens a count without rounding it: 600, 2.5K, 50M
 const formatCount = (count: number): string => {
