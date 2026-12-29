@@ -821,6 +821,35 @@ $ curl https://qwen4.example.com/v1/chat/completions \
 
 ## Configuration options
 
+### Commands
+
+`commands` can be a list or a single string. List items run one after another, and if one fails, the rest don't run.
+
+Within a multi-line string, a failing line doesn't stop the lines after it. To stop at the first failure, start the string with `set -e`:
+
+<div editor-title=".dstack.yml">
+
+```yaml
+type: service
+name: my-service
+
+python: 3.12
+
+commands: |
+  set -e
+  uv pip install -r requirements.txt
+  python app.py
+
+port: 8000
+```
+
+</div>
+
+The same applies to multi-line list items.
+
+??? info "Entrypoint"
+    If `entrypoint` is set, `commands` are passed to it as arguments, one per list item. A single string is passed as one argument and is not split on spaces.
+
 ### Environment variables
 
 <div editor-title=".dstack.yml">

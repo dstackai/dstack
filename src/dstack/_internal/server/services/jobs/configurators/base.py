@@ -621,12 +621,26 @@ def _openai_model_probe_spec(model_name: str, prefix: str) -> ProbeSpec:
 
 
 def _join_shell_commands(commands: List[str]) -> str:
+    """
+    Join commands so that each one runs only if the previous one succeeds.
+    """
+    script = ""
     for i, cmd in enumerate(commands):
         cmd = cmd.strip()
+        if i > 0:
+            # `a && b\nc` runs `c` even if `a` fails, so exit explicitly before a multi-line script.
+            # Not `a && { b\nc\n}`, since shells ignore `set -e` inside a group followed by `&&`.
+            script += " || exit\n" if _is_multiline_script(cmd) else " && "
         if cmd.endswith("&"):  # escape background command
             cmd = "{ %s }" % cmd
-        commands[i] = cmd
-    return " && ".join(commands)
+        script += cmd
+    return script
+
+
+def _is_multiline_script(cmd: str) -> bool:
+    # A single command split with backslashes is safe to join with `&&`. Keeping it that way also
+    # avoids changing job specs, which would cause redeployment of running services.
+    return "\n" in cmd.replace("\\\n", "")
 
 
 @cached(

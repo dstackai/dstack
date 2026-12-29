@@ -1,3 +1,4 @@
+import subprocess
 from typing import Type
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from dstack._internal.core.errors import (
 from dstack._internal.core.models.volumes import InstanceMountPoint, MountPoint, VolumeMountPoint
 from dstack._internal.server.services.jobs.configurators.base import (
     _get_image_config_and_cpu_architectures,
+    _join_shell_commands,
     interpolate_job_volumes,
 )
 
@@ -110,3 +112,37 @@ class TestInterpolateJobVolumes:
     ):
         with pytest.raises(ServerClientError):
             assert interpolate_job_volumes(run_volumes, job_num)
+
+
+class TestJoinShellCommands:
+    @pytest.mark.parametrize(
+        ["commands", "expected"],
+        [
+            pytest.param(["a", "b"], "a && b", id="single-line"),
+            pytest.param(["a &", "b"], "{ a & } && b", id="background"),
+            pytest.param(
+                ["a", "b \\\n  --c", "d"], "a && b \\\n  --c && d", id="line-continuation"
+            ),
+            pytest.param(["a\nb\n", "c"], "a\nb && c", id="multi-line-first"),
+            pytest.param(["a", "b\nc\n", "d"], "a || exit\nb\nc && d", id="multi-line"),
+        ],
+    )
+    def test_joins(self, commands: list[str], expected: str):
+        assert _join_shell_commands(commands) == expected
+
+    # Runs a real shell (a few ms), since `set -e` semantics cannot be checked by comparing strings.
+    @pytest.mark.parametrize(
+        ["commands", "expected_output", "expected_code"],
+        [
+            pytest.param(["(exit 3)", "set -e\necho 1"], "", 3, id="previous-failed"),
+            pytest.param(["true", "set -e\nfalse\necho 1", "echo 2"], "", 1, id="line-failed"),
+            pytest.param(["true", "set -e\necho 1", "echo 2"], "1\n2\n", 0, id="succeeded"),
+        ],
+    )
+    def test_multiline_script_stops_on_failure(
+        self, commands: list[str], expected_output: str, expected_code: int
+    ):
+        result = subprocess.run(
+            ["/bin/sh", "-c", _join_shell_commands(commands)], capture_output=True, text=True
+        )
+        assert (result.stdout, result.returncode) == (expected_output, expected_code)

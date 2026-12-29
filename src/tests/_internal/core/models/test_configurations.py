@@ -159,6 +159,29 @@ class TestParseConfiguration:
             parse_run_configuration(conf)
 
 
+class TestCommandsList:
+    def test_string_is_wrapped_into_list(self):
+        conf = _parse_run_configuration_as(
+            {"type": "task", "commands": "set -e\necho 1\n"}, TaskConfiguration
+        )
+        assert conf.commands == ["set -e\necho 1\n"]
+        assert conf.model_dump()["commands"] == ["set -e\necho 1\n"]
+
+    @pytest.mark.parametrize("commands", [1, None, {"a": "b"}, [["echo"]]])
+    def test_invalid_type_rejected(self, commands: Any):
+        with pytest.raises(ConfigurationError):
+            parse_run_configuration({"type": "task", "image": "debian", "commands": commands})
+
+    def test_json_schema_accepts_string_on_input_only(self):
+        array = {"type": "array", "items": {"type": "string"}}
+        input_schema = TaskConfiguration.model_json_schema(mode="validation")
+        output_schema = TaskConfiguration.model_json_schema(mode="serialization")
+        assert input_schema["properties"]["commands"]["anyOf"] == [array, {"type": "string"}]
+        output_commands = output_schema["properties"]["commands"]
+        assert "anyOf" not in output_commands
+        assert output_commands["type"] == "array"
+
+
 class TestReplicaGroupContainerFields:
     """Per-replica-group image-source fields: `image`, `docker`, `python`,
     `nvcc`, `privileged`. Covers field-level mutex validators, the
