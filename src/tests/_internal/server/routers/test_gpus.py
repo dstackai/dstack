@@ -540,6 +540,26 @@ class TestListGpus:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_cached_offers_on_repeated_request(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user, project, _, run_spec = await gpu_test_setup(session)
+        offers = [create_gpu_offer(BackendType.AWS, "A10", 24576, 2)]
+        lease = mock_lease(create_mock_backends_with_offers({BackendType.AWS: offers}))
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backends", lease
+        ):
+            first = await call_gpus_api(client, project.name, user.token, run_spec)
+            second = await call_gpus_api(client, project.name, user.token, run_spec)
+
+        assert first.status_code == 200, first.json()
+        assert second.status_code == 200, second.json()
+        assert [gpu["name"] for gpu in second.json()["gpus"]] == ["A10"]
+        assert second.json() == first.json()
+        assert lease.call_count == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
     @pytest.mark.parametrize("reverse", [False, True])
     @pytest.mark.parametrize(
         ("group_by", "prices"),

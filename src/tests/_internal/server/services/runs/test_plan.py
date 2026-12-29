@@ -149,6 +149,7 @@ class TestGetJobPlansBackendOffers:
         await_args = find_optimal_fleet_with_offers_mock.await_args
         assert await_args is not None
         assert await_args.kwargs["skip_backend_offers"] is expected_skip_backend_offers
+        assert await_args.kwargs["plan"] is True
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
@@ -1008,6 +1009,71 @@ class TestGetBackendOffersInFleet:
         assert call_kwargs["backends"] == [vm_backend, container_backend]
         # Container-based backends are not used for importers' runs
         assert call_kwargs["create_instance_support"] is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    @pytest.mark.parametrize("plan", [True, False])
+    async def test_uses_plan_offers_only_for_plans(
+        self, test_db, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, plan: bool
+    ) -> None:
+        user = await create_user(session=session)
+        exporter_project = await create_project(
+            session=session, owner=user, name="exporter-project"
+        )
+        importer_project = await create_project(
+            session=session, owner=user, name="importer-project"
+        )
+        repo = await create_repo(session=session, project_id=importer_project.id)
+        fleet_spec = get_fleet_spec()
+        fleet_spec.configuration.nodes = FleetNodesSpec(min=0, target=0, max=2)
+        fleet = await create_fleet(session=session, project=exporter_project, spec=fleet_spec)
+        await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[fleet],
+        )
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            configuration=TaskConfiguration(image="debian", commands=["echo"]),
+        )
+        jobs = await get_jobs_from_run_spec(run_spec=run_spec, secrets={}, replica_num=0)
+        offer = get_instance_offer_with_availability()
+        backend = AsyncMock()
+        backend.TYPE = BackendType.AWS
+        get_offers_by_requirements_mock = AsyncMock(return_value=[(backend, offer)])
+        monkeypatch.setattr(
+            "dstack._internal.server.services.runs.plan.get_offers_by_requirements",
+            get_offers_by_requirements_mock,
+        )
+        get_plan_offers_by_requirements_mock = AsyncMock(return_value=[offer])
+        monkeypatch.setattr(
+            "dstack._internal.server.services.runs.plan.get_plan_offers_by_requirements",
+            get_plan_offers_by_requirements_mock,
+        )
+        monkeypatch.setattr(
+            "dstack._internal.server.services.backends.cache.lease_project_backends",
+            mock_lease([backend]),
+        )
+
+        offers = await _get_backend_offers_in_fleet(
+            project=importer_project,
+            fleet_model=fleet,
+            run_spec=run_spec,
+            job=jobs[0],
+            volumes=None,
+            plan=plan,
+        )
+
+        assert offers == [offer]
+        if plan:
+            get_offers_by_requirements_mock.assert_not_awaited()
+            call_kwargs = get_plan_offers_by_requirements_mock.call_args.kwargs
+            assert call_kwargs["project"].id == exporter_project.id
+            assert call_kwargs["create_instance_support"] is True
+        else:
+            get_plan_offers_by_requirements_mock.assert_not_awaited()
+            get_offers_by_requirements_mock.assert_awaited_once()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
