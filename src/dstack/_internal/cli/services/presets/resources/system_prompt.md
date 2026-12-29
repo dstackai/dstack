@@ -237,9 +237,14 @@ create this file until the trial is completed). Its `name` is the run name
 of the trial's task, and its `commands` are the exact final commands that
 led to the benchmark results — the commands that are supposed to replicate
 the benchmark results exactly when `trials/<n>/task.dstack.yml` is applied
-(not `sleep infinity`). If the trial required patching the serving
-framework source code, generating custom kernels, or patching drivers,
-make sure to include the required exact patches into
+(not `sleep infinity`).
+
+Do not write anything in the `commands` of `trials/<n>/task.dstack.yml`
+that holds only for the current number of nodes. This is because the final
+service must keep working when its `replicas` count is changed.
+
+If the trial required patching the serving framework source code,
+generating custom kernels, or patching drivers, make sure to include the required exact patches into
 `trials/<n>/task.dstack.yml` via `files` (see `## Patching Framework`).
 <!--!TODO: require `.dstack.yml` to use specific versions/snapshots of
 Docker images and other dependencies.-->
