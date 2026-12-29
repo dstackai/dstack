@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import gpuhunt
 import pytest
 
+from dstack._internal.core.errors import BackendError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.instances import (
     Disk,
@@ -17,6 +18,7 @@ from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import Requirements
 from dstack._internal.core.models.volumes import DaytonaVolumeConfiguration
 from dstack._internal.server.services.offers import (
+    _get_offers_by_requirements,
     get_offers_by_requirements,
     get_shared_instance_type,
     pop_next_offer,
@@ -274,6 +276,39 @@ def _pop(offers: deque, deferred_offers: list, new_offers_allowed: bool = True):
     if backend_with_offer is None:
         return None
     return backend_with_offer[0], backend_with_offer[1].price
+
+
+class TestGetOffersByRequirementsCompleteness:
+    @pytest.mark.asyncio
+    async def test_complete_if_all_backends_return_offers(self):
+        aws_backend_mock = Mock()
+        aws_backend_mock.TYPE = BackendType.AWS
+        aws_backend_mock.compute.return_value.get_offers.return_value = []
+        res = await _get_offers_by_requirements(
+            backends=[aws_backend_mock],
+            profile=Profile(name="test"),
+            requirements=Requirements(resources=ResourcesSpec()),
+        )
+        assert res.offers == []
+        assert res.complete
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("error", [BackendError("rate limited"), RuntimeError("bug")])
+    async def test_incomplete_if_backend_fails(self, error: Exception):
+        aws_backend_mock = Mock()
+        aws_backend_mock.TYPE = BackendType.AWS
+        aws_offer = get_instance_offer_with_availability(backend=BackendType.AWS)
+        aws_backend_mock.compute.return_value.get_offers.return_value = [aws_offer]
+        runpod_backend_mock = Mock()
+        runpod_backend_mock.TYPE = BackendType.RUNPOD
+        runpod_backend_mock.compute.return_value.get_offers.side_effect = error
+        res = await _get_offers_by_requirements(
+            backends=[aws_backend_mock, runpod_backend_mock],
+            profile=Profile(name="test"),
+            requirements=Requirements(resources=ResourcesSpec()),
+        )
+        assert res.offers == [(aws_backend_mock, aws_offer)]
+        assert not res.complete
 
 
 class TestPopNextOffer:

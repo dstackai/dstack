@@ -59,6 +59,50 @@ async def get_offers_by_requirements(
     (see `services.backends.cache.lease_project_backends()`) and must not use the returned backends
     after the lease is released.
     """
+    result = await _get_offers_by_requirements(
+        backends=backends,
+        profile=profile,
+        requirements=requirements,
+        exclude_not_available=exclude_not_available,
+        multinode=multinode,
+        master_job_provisioning_data=master_job_provisioning_data,
+        volumes=volumes,
+        privileged=privileged,
+        instance_mounts=instance_mounts,
+        create_instance_support=create_instance_support,
+        placement_group=placement_group,
+        blocks=blocks,
+        max_offers=max_offers,
+        full_offers=full_offers,
+        unallocated_resources=unallocated_resources,
+    )
+    return result.offers
+
+
+@dataclass
+class _OffersResult:
+    offers: List[Tuple[Backend, InstanceOfferWithAvailability]]
+    complete: bool
+    """`False` if some backends failed to return offers and their offers are missing."""
+
+
+async def _get_offers_by_requirements(
+    backends: List[Backend],
+    profile: Profile,
+    requirements: Requirements,
+    exclude_not_available=False,
+    multinode: bool = False,
+    master_job_provisioning_data: Optional[JobProvisioningData] = None,
+    volumes: Optional[List[List[Volume]]] = None,
+    privileged: bool = False,
+    instance_mounts: bool = False,
+    create_instance_support: bool = False,
+    placement_group: Optional[PlacementGroup] = None,
+    blocks: Union[int, Literal["auto"]] = 1,
+    max_offers: Optional[int] = None,
+    full_offers: bool = False,
+    unallocated_resources: bool = False,
+) -> _OffersResult:
     filters = _get_offer_filters(
         profile=profile,
         requirements=requirements,
@@ -74,7 +118,7 @@ async def get_offers_by_requirements(
             b for b in backends if b.TYPE in filters.backend_types or b.TYPE == BackendType.DSTACK
         ]
 
-    offers = await get_backend_offers(
+    offers, complete = await get_backend_offers(
         backends=backends,
         requirements=requirements,
         full_offers=full_offers,
@@ -101,7 +145,8 @@ async def get_offers_by_requirements(
 
     # Sorting consumes the lazy offers chain, which is CPU-bound,
     # so it must not run on the event loop.
-    return await run_async(_sort_offers_by_availability, offers)
+    sorted_offers = await run_async(_sort_offers_by_availability, offers)
+    return _OffersResult(offers=sorted_offers, complete=complete)
 
 
 def _sort_offers_by_availability(
@@ -403,9 +448,10 @@ async def get_backend_offers(
     full_offers: bool,
     unallocated_resources: bool,
     exclude_not_available: bool = False,
-) -> Iterable[Tuple[Backend, InstanceOfferWithAvailability]]:
+) -> Tuple[Iterable[Tuple[Backend, InstanceOfferWithAvailability]], bool]:
     """
-    Returns a lazy iterable of backend offers satisfying `requirements` sorted by price.
+    Returns a lazy iterable of backend offers satisfying `requirements` sorted by price,
+    and `False` if some backends failed to return offers (they are logged and skipped).
     """
 
     def get_filtered_offers_with_backends(
@@ -422,6 +468,7 @@ async def get_backend_offers(
         for backend in backends
     ]
     offers_by_backend: list[Iterable[tuple[Backend, InstanceOfferWithAvailability]]] = []
+    complete = True
     for backend, result in zip(backends, await asyncio.gather(*tasks, return_exceptions=True)):
         if isinstance(result, BackendError):
             logger.warning(
@@ -429,6 +476,7 @@ async def get_backend_offers(
                 backend.TYPE,
                 repr(result),
             )
+            complete = False
             continue
         elif isinstance(result, BaseException):
             logger.error(
@@ -436,9 +484,10 @@ async def get_backend_offers(
                 backend.TYPE,
                 exc_info=result,
             )
+            complete = False
             continue
         offers_by_backend.append(get_filtered_offers_with_backends(backend, result))
-    return merge_offer_iterables(*offers_by_backend)
+    return merge_offer_iterables(*offers_by_backend), complete
 
 
 def get_offers_tracked(
