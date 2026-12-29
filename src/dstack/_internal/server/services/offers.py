@@ -37,7 +37,6 @@ from dstack._internal.core.models.volumes import Volume, VolumeConfigurationWith
 from dstack._internal.server import settings
 from dstack._internal.server.models import ProjectModel
 from dstack._internal.server.services.backends import cache as backends_cache
-from dstack._internal.server.utils.otel import record_plan_offers_cache_event
 from dstack._internal.utils.common import run_async
 from dstack._internal.utils.logging import get_logger
 
@@ -68,15 +67,18 @@ async def get_offers_by_requirements(
     """
     result = await _get_offers_by_requirements(
         backends=backends,
-        profile=profile,
+        filters=_get_offer_filters(
+            profile=profile,
+            requirements=requirements,
+            multinode=multinode,
+            master_job_provisioning_data=master_job_provisioning_data,
+            volumes=volumes,
+            privileged=privileged,
+            instance_mounts=instance_mounts,
+            create_instance_support=create_instance_support,
+        ),
         requirements=requirements,
         exclude_not_available=exclude_not_available,
-        multinode=multinode,
-        master_job_provisioning_data=master_job_provisioning_data,
-        volumes=volumes,
-        privileged=privileged,
-        instance_mounts=instance_mounts,
-        create_instance_support=create_instance_support,
         placement_group=placement_group,
         blocks=blocks,
         max_offers=max_offers,
@@ -95,31 +97,15 @@ class _OffersResult:
 
 async def _get_offers_by_requirements(
     backends: List[Backend],
-    profile: Profile,
+    filters: "_OfferFilters",
     requirements: Requirements,
-    exclude_not_available=False,
-    multinode: bool = False,
-    master_job_provisioning_data: Optional[JobProvisioningData] = None,
-    volumes: Optional[List[List[Volume]]] = None,
-    privileged: bool = False,
-    instance_mounts: bool = False,
-    create_instance_support: bool = False,
+    exclude_not_available: bool = False,
     placement_group: Optional[PlacementGroup] = None,
     blocks: Union[int, Literal["auto"]] = 1,
     max_offers: Optional[int] = None,
     full_offers: bool = False,
     unallocated_resources: bool = False,
 ) -> _OffersResult:
-    filters = _get_offer_filters(
-        profile=profile,
-        requirements=requirements,
-        multinode=multinode,
-        master_job_provisioning_data=master_job_provisioning_data,
-        volumes=volumes,
-        privileged=privileged,
-        instance_mounts=instance_mounts,
-        create_instance_support=create_instance_support,
-    )
     if filters.backend_types is not None:
         backends = [
             b for b in backends if b.TYPE in filters.backend_types or b.TYPE == BackendType.DSTACK
@@ -184,21 +170,22 @@ async def get_plan_offers_by_requirements(
     `project` must be the project that owns the backends, e.g. the fleet's project for
     imported fleets.
     """
+    filters = _get_offer_filters(
+        profile=profile,
+        requirements=requirements,
+        multinode=multinode,
+        master_job_provisioning_data=master_job_provisioning_data,
+        volumes=volumes,
+        privileged=privileged,
+        instance_mounts=instance_mounts,
+        create_instance_support=create_instance_support,
+    )
     cache = _plan_offers_cache
     key: Optional[Hashable] = None
     if cache is not None:
         key = _get_plan_offers_cache_key(
             project=project,
-            filters=_get_offer_filters(
-                profile=profile,
-                requirements=requirements,
-                multinode=multinode,
-                master_job_provisioning_data=master_job_provisioning_data,
-                volumes=volumes,
-                privileged=privileged,
-                instance_mounts=instance_mounts,
-                create_instance_support=create_instance_support,
-            ),
+            filters=filters,
             requirements=requirements,
             blocks=blocks,
             max_offers=max_offers,
@@ -207,21 +194,13 @@ async def get_plan_offers_by_requirements(
         )
         entry = cache.get(key)
         if entry is not None:
-            record_plan_offers_cache_event("hit")
             return entry.offers
-        record_plan_offers_cache_event("miss")
 
     async with backends_cache.lease_project_backends(project) as backends:
         result = await _get_offers_by_requirements(
             backends=backends,
-            profile=profile,
+            filters=filters,
             requirements=requirements,
-            multinode=multinode,
-            master_job_provisioning_data=master_job_provisioning_data,
-            volumes=volumes,
-            privileged=privileged,
-            instance_mounts=instance_mounts,
-            create_instance_support=create_instance_support,
             blocks=blocks,
             max_offers=max_offers,
             full_offers=full_offers,
@@ -230,26 +209,11 @@ async def get_plan_offers_by_requirements(
     offers = [offer for _, offer in result.offers]
 
     if cache is not None:
-        _put_plan_offers(
-            cache, key, _PlanOffersCacheEntry(offers=offers, complete=result.complete)
-        )
+        entry = _PlanOffersCacheEntry(offers=offers, complete=result.complete)
+        # The cache raises on entries larger than its limit.
+        if _get_plan_offers_cache_entry_size(entry) <= cache.maxsize:
+            cache[key] = entry
     return offers
-
-
-def _put_plan_offers(
-    cache: "_PlanOffersCache", key: Hashable, entry: "_PlanOffersCacheEntry"
-) -> None:
-    if _get_plan_offers_cache_entry_size(entry) > cache.maxsize:
-        record_plan_offers_cache_event("too_large")
-        return
-    if not entry.complete:
-        current_entry = cache.get(key)
-        if current_entry is not None and current_entry.complete:
-            # A concurrent request for the same key got all offers while some backends failed
-            # for this one, so keep its complete offers.
-            return
-    cache[key] = entry
-    record_plan_offers_cache_event("cached" if entry.complete else "cached_incomplete")
 
 
 _PLAN_OFFERS_TTL = 60
@@ -277,25 +241,16 @@ def _get_plan_offers_cache_entry_expiry(
     return now + (_PLAN_OFFERS_TTL if entry.complete else _PLAN_OFFERS_INCOMPLETE_TTL)
 
 
-class _PlanOffersCache(TLRUCache[Hashable, _PlanOffersCacheEntry]):
-    """
-    Plan offers by key, limited by the total number of offers. Not thread-safe:
-    accessed only from the event loop.
-    """
-
-    def popitem(self) -> tuple[Hashable, _PlanOffersCacheEntry]:
-        # Called only to make room for a new entry once expired entries are removed.
-        item = super().popitem()
-        record_plan_offers_cache_event("evicted")
-        return item
-
-
 def _create_plan_offers_cache(
     limit: int, timer: Callable[[], float] = time.monotonic
-) -> Optional[_PlanOffersCache]:
+) -> Optional[TLRUCache[Hashable, _PlanOffersCacheEntry]]:
+    """
+    Returns a cache of plan offers by key, limited by the total number of offers,
+    or `None` if `limit` disables it. Not thread-safe: use it only from the event loop.
+    """
     if limit <= 0:
         return None
-    return _PlanOffersCache(
+    return TLRUCache(
         maxsize=limit,
         ttu=_get_plan_offers_cache_entry_expiry,
         timer=timer,

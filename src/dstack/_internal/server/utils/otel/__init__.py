@@ -23,14 +23,8 @@ if otel_metrics is not None:
         unit="{run}",
         description="The number of background task runs",
     )
-    _plan_offers_cache_events_counter = otel_metrics.get_meter(_SCOPE_NAME).create_counter(
-        "dstack.server.plan_offers_cache.events",
-        unit="{event}",
-        description="Plan offers cache lookups, insertions, and evictions",
-    )
 else:
     _task_runs_counter = None
-    _plan_offers_cache_events_counter = None
 
 
 def configure(app: "FastAPI", engine: "AsyncEngine") -> None:
@@ -61,13 +55,6 @@ def record_task_run(name: str, *, error: bool) -> None:
     if _task_runs_counter is None:
         return
     _task_runs_counter.add(1, {"task": name, "status": "error" if error else "success"})
-
-
-def record_plan_offers_cache_event(event: str) -> None:
-    """No-op if OpenTelemetry is not installed or metrics are not configured."""
-    if _plan_offers_cache_events_counter is None:
-        return
-    _plan_offers_cache_events_counter.add(1, {"event": event})
 
 
 def set_current_span_attribute(key: str, value: "AttributeValue") -> None:

@@ -24,7 +24,7 @@ from dstack._internal.server.models import BackendModel, DecryptedString, Projec
 from dstack._internal.server.services import offers as offers_services
 from dstack._internal.server.services.offers import (
     _create_plan_offers_cache,
-    _get_offers_by_requirements,
+    get_backend_offers,
     get_offers_by_requirements,
     get_plan_offers_by_requirements,
     get_shared_instance_type,
@@ -285,19 +285,20 @@ def _pop(offers: deque, deferred_offers: list, new_offers_allowed: bool = True):
     return backend_with_offer[0], backend_with_offer[1].price
 
 
-class TestGetOffersByRequirementsCompleteness:
+class TestGetBackendOffersCompleteness:
     @pytest.mark.asyncio
     async def test_complete_if_all_backends_return_offers(self):
         aws_backend_mock = Mock()
         aws_backend_mock.TYPE = BackendType.AWS
         aws_backend_mock.compute.return_value.get_offers.return_value = []
-        res = await _get_offers_by_requirements(
+        offers, complete = await get_backend_offers(
             backends=[aws_backend_mock],
-            profile=Profile(name="test"),
             requirements=Requirements(resources=ResourcesSpec()),
+            full_offers=False,
+            unallocated_resources=False,
         )
-        assert res.offers == []
-        assert res.complete
+        assert list(offers) == []
+        assert complete
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("error", [BackendError("rate limited"), RuntimeError("bug")])
@@ -309,13 +310,14 @@ class TestGetOffersByRequirementsCompleteness:
         runpod_backend_mock = Mock()
         runpod_backend_mock.TYPE = BackendType.RUNPOD
         runpod_backend_mock.compute.return_value.get_offers.side_effect = error
-        res = await _get_offers_by_requirements(
+        offers, complete = await get_backend_offers(
             backends=[aws_backend_mock, runpod_backend_mock],
-            profile=Profile(name="test"),
             requirements=Requirements(resources=ResourcesSpec()),
+            full_offers=False,
+            unallocated_resources=False,
         )
-        assert res.offers == [(aws_backend_mock, aws_offer)]
-        assert not res.complete
+        assert list(offers) == [(aws_backend_mock, aws_offer)]
+        assert not complete
 
 
 def make_project() -> ProjectModel:
@@ -503,17 +505,6 @@ class TestGetPlanOffersByRequirements:
             project, Profile(name="p"), make_requirements()
         )
         assert len(offers) == 1
-
-    @pytest.mark.asyncio
-    @pytest.mark.usefixtures("timer")
-    async def test_keeps_complete_offers_over_incomplete(self):
-        cache = offers_services._plan_offers_cache
-        assert cache is not None
-        complete = offers_services._PlanOffersCacheEntry(offers=[], complete=True)
-        incomplete = offers_services._PlanOffersCacheEntry(offers=[], complete=False)
-        offers_services._put_plan_offers(cache, "key", complete)
-        offers_services._put_plan_offers(cache, "key", incomplete)
-        assert cache["key"] is complete
 
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("timer")
