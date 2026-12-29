@@ -390,7 +390,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `Qwen/Qwen
 
     To match router workers to replicas, `dstack` reads the worker ID from the metrics of the Dynamo system server, so it sets `DYN_SYSTEM_PORT` to the service `port` in worker groups. Dynamo rejects system ports above 32767, so the service `port` must be 32767 or lower.
 
-    If a new worker's model configuration differs from that of the current workers, for example, in `--max-model-len`, the router routes requests to it only once all current workers are gone. `dstack` considers such a worker ready right away, so that the rolling deployment can replace the current workers, and reports it with an event. Until the last current worker stops, only the current workers serve requests. Once it stops, requests fail until the router notices that it's gone and switches to the new workers, which can take about 30 seconds. Each worker group, such as prefill or decode workers, switches separately, so with several groups requests can fail for longer, until the last group switches.
+    If a new worker's model configuration differs from that of the current workers, for example, in `--max-model-len`, the router routes requests to it only once all current workers are gone. `dstack` considers such a worker ready right away, so that the rolling deployment can replace the current workers, and reports it with an event. Until the last current worker stops, only the current workers serve requests. Once it stops, requests fail until the router switches to the new workers. The router switches once the worker has shut down, which Dynamo delays by a grace period, 5 seconds by default. If the worker exits without shutting down, for example, because it is killed after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration), its model configuration stays registered until its lease expires, up to 30 seconds later. A vLLM worker can also exit that way during the grace period, because `SIGINT` stops its engine process too. To make the switch almost immediate, add `export DYN_GRACEFUL_SHUTDOWN_GRACE_PERIOD_SECS=0` to the `commands` of worker groups. Each worker group, such as prefill or decode workers, switches separately, so with several groups requests can fail for longer, until the last group switches.
 
     A rolling deployment can set `worker` on an existing group, but cannot unset it.
 
@@ -984,6 +984,8 @@ second). `target` is the RPS a single replica should handle, so with `target: 3`
 scales the service to 4 replicas.
 
 Setting the minimum number of replicas to `0` allows the service to scale down to zero when there are no requests.
+
+When scaling down, `dstack` stops replicas gracefully, the same way as in a [rolling deployment](#rolling-deployment).
 
 Each [replica group](#replica-groups) can set its own `replicas` range and `scaling` rules, so
 the router and worker groups scale independently.
@@ -1747,6 +1749,8 @@ Update the run? [y/n]:
 </div>
 
 If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. For a [worker](#router) behind an SMG or Dynamo router, `dstack` also waits until every router replica routes requests to the new replica. This process is repeated for each replica, one at a time.
+
+`dstack` stops the old replica gracefully, the same way [`dstack stop`](#manage-runs) stops a run: once the replica no longer gets new requests, its processes get `SIGINT`, and those still running after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration) get `SIGKILL`. To let requests in progress finish, set `stop_duration` to the time they may take.
 
 You can track the progress of rolling deployment in both `dstack apply` and `dstack ps`.
 Older replicas have lower `deployment` numbers; newer ones have higher.
