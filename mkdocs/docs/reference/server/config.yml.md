@@ -210,6 +210,23 @@ to configure [backends](../../concepts/backends.md) and other [server-level sett
         type:
             required: true
 
+##### `projects[n].backends[type=runcrate]` { #runcrate data-toc-label="runcrate" }
+
+#SCHEMA# dstack._internal.core.backends.runcrate.models.RuncrateBackendConfigWithCreds
+    overrides:
+        show_root_heading: false
+        type:
+            required: true
+        item_id_prefix: runcrate-
+
+###### `projects[n].backends[type=runcrate].creds` { #runcrate-creds data-toc-label="creds" }
+
+#SCHEMA# dstack._internal.core.backends.runcrate.models.RuncrateAPIKeyCreds
+    overrides:
+        show_root_heading: false
+        type:
+            required: true
+
 ##### `projects[n].backends[type=runpod]` { #runpod data-toc-label="runpod" }
 
 #SCHEMA# dstack._internal.core.backends.runpod.models.RunpodBackendConfigWithCreds

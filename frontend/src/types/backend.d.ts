@@ -15,6 +15,7 @@ declare type TBackendType =
     | 'nebius'
     | 'remote'
     | 'oci'
+    | 'runcrate'
     | 'runpod'
     | 'seeweb'
     | 'tensordock'
