@@ -20,7 +20,8 @@ from dstack._internal.core.models.instances import (
     Resources,
 )
 from dstack._internal.core.models.resources import ResourcesSpec
-from dstack._internal.core.models.runs import Requirements
+from dstack._internal.core.models.runs import JobProvisioningData, Requirements
+from dstack._internal.server.testing.common import get_job_provisioning_data
 
 
 def _config(community_cloud=None) -> VastAIConfig:
@@ -261,3 +262,34 @@ class TestVastAIComputeDeleteResourceGroup:
         compute.delete_resource_group(self._group(None))
 
         compute.api_client.destroy_instance.assert_not_called()
+
+
+class TestVastAIComputeUpdateProvisioningData:
+    def _update(self, instance: dict) -> JobProvisioningData:
+        compute = VastAICompute(_config())
+        compute.api_client = MagicMock()
+        compute.api_client.get_instance.return_value = instance
+        jpd = get_job_provisioning_data(backend=BackendType.VASTAI, hostname=None)
+        compute.update_provisioning_data(
+            provisioning_data=jpd,
+            project_ssh_public_key=PROJECT_SSH_PUBLIC_KEY,
+            project_ssh_private_key="private-key",
+        )
+        return jpd
+
+    def test_sets_hostname_and_ssh_port(self):
+        jpd = self._update(
+            {
+                "actual_status": "running",
+                "public_ipaddr": "203.0.113.10",
+                "ports": {"10022/tcp": [{"HostIp": "0.0.0.0", "HostPort": "40022"}]},
+            }
+        )
+
+        assert jpd.hostname == "203.0.113.10"
+        assert jpd.ssh_port == 40022
+
+    def test_waits_for_port_mappings(self):
+        jpd = self._update({"actual_status": "running", "public_ipaddr": "203.0.113.10"})
+
+        assert jpd.hostname is None
