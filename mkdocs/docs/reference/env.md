@@ -178,6 +178,8 @@ slows down processing and may cause CPU spikes due to frequent SSH-connection es
      * `DSTACK_SERVER_UVICORN_LOG_LEVEL` – Sets uvicorn logger log level. Defaults to `ERROR`.
      * `DSTACK_SERVER_MAX_OFFERS_TRIED` - Sets how many instance offers to try when starting a job.
        Setting a high value can degrade server performance.
+     * `DSTACK_SERVER_PLAN_OFFERS_CACHE_LIMIT` – Sets how many offers run and fleet plans may keep cached in total,
+       so that repeated plans with the same requirements are cheap. An offer takes ~4 KB. Defaults to `50000`. `0` disables the cache.
      * `DSTACK_RUNNER_VERSION` – Overrides the `dstack-runner` version the server installs on instances. Release builds of the server
       default to their own version; dev builds have no default version. Must be a valid [PyPA version](https://packaging.python.org/en/latest/specifications/version-specifiers/), for example, `0.20.1`.
      * `DSTACK_RUNNER_VERSION_URL` – URL to fetch the `dstack-runner` version from. The response body must be the version string,

@@ -2,7 +2,7 @@ import heapq
 import itertools
 import math
 import uuid
-from collections.abc import Container, Hashable, Mapping
+from collections.abc import Container, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
@@ -64,7 +64,10 @@ from dstack._internal.server.services.jobs import (
     is_multinode_job,
     remove_job_spec_sensitive_info,
 )
-from dstack._internal.server.services.offers import get_offers_by_requirements
+from dstack._internal.server.services.offers import (
+    get_offers_by_requirements,
+    get_plan_offers_by_requirements,
+)
 from dstack._internal.server.services.requirements.combine import (
     combine_fleet_and_run_profiles,
     combine_fleet_and_run_requirements,
@@ -169,6 +172,7 @@ async def get_job_plans(
                 full_offers=full_offers,
                 unallocated_resources=unallocated_resources,
                 spot_fleet_ids=spot_fleet_ids,
+                plan=True,
             )
         elif run_spec.merged_profile.instances is not None:
             # Regular job planning or offer collection
@@ -430,7 +434,7 @@ class _FleetCandidate:
 @dataclass
 class _FleetCandidateWithBackendOffers:
     candidate: _FleetCandidate
-    backend_offers: list[InstanceOfferWithAvailability]
+    backend_offers: Sequence[InstanceOfferWithAvailability]
     sort_key: tuple[bool, float, float]
 
 
@@ -449,10 +453,12 @@ async def find_optimal_fleet_with_offers(
     full_offers: bool = False,
     unallocated_resources: bool = False,
     kept_blocks: Optional[Mapping[uuid.UUID, int]] = None,
+    *,
+    plan: bool = False,
 ) -> tuple[
     Optional[FleetModel],
     list[tuple[InstanceModel, InstanceOfferWithAvailability]],
-    list[InstanceOfferWithAvailability],
+    Sequence[InstanceOfferWithAvailability],
 ]:
     """
     Finds the optimal fleet for the run among the given fleets and returns
@@ -464,6 +470,8 @@ async def find_optimal_fleet_with_offers(
     Pool offers that need `kept_blocks`, the idle blocks kept for runs with
     a higher priority by instance ID, are not available.
     `spot_fleet_ids` are the fleets whose instances are spot for the project.
+    Set `plan` only for run plans: backend offers then may come from the plan offers cache
+    (see `get_plan_offers_by_requirements()`) and must not be used for provisioning.
     """
     if run_model is not None and run_model.fleet is not None:
         # Using the fleet that was already chosen by the master job
@@ -549,7 +557,7 @@ async def find_optimal_fleet_with_offers(
     # Second step: gather backend offers unless skipped.
     candidates_with_backend_offers: list[_FleetCandidateWithBackendOffers] = []
     for candidate in candidates:
-        backend_offers: list[InstanceOfferWithAvailability]
+        backend_offers: Sequence[InstanceOfferWithAvailability]
         if _skip_backend_offers:
             backend_offers = []
         else:
@@ -563,6 +571,7 @@ async def find_optimal_fleet_with_offers(
                 max_offers=_PER_FLEET_MAX_OFFERS,
                 full_offers=full_offers,
                 unallocated_resources=unallocated_resources,
+                plan=plan,
             )
         available_backend_offers = _exclude_non_available_backend_offers(backend_offers)
         candidates_with_backend_offers.append(
@@ -597,6 +606,7 @@ async def find_optimal_fleet_with_offers(
             max_offers=None,
             full_offers=full_offers,
             unallocated_resources=unallocated_resources,
+            plan=plan,
         )
         if exclude_not_available:
             backend_offers = _exclude_non_available_backend_offers(backend_offers)
@@ -910,7 +920,12 @@ async def _get_backend_offers_in_fleet(
     max_offers: Optional[int] = None,
     full_offers: bool = False,
     unallocated_resources: bool = False,
-) -> list[InstanceOfferWithAvailability]:
+    *,
+    plan: bool = False,
+) -> Sequence[InstanceOfferWithAvailability]:
+    """
+    Set `plan` only for plans, see `get_plan_offers_by_requirements()`.
+    """
     if fleet_spec is None:
         fleet_spec = get_fleet_spec(fleet_model)
     try:
@@ -931,11 +946,14 @@ async def _get_backend_offers_in_fleet(
         # Handle multinode for old jobs that don't have requirements.multinode set.
         # TODO: Drop multinode param.
         multinode = requirements.multinode or is_multinode_job(job)
+        create_instance_support = new_instances_in_fleet_require_create_instance_support(
+            fleet_model, job_project_id=project.id
+        )
         # Offers come from the fleet's project backends, which differ from
         # the run's project backends if the fleet is imported.
-        async with backends_cache.lease_project_backends(fleet_model.project) as backends:
-            backends_with_offers = await get_offers_by_requirements(
-                backends=backends,
+        if plan:
+            backend_offers = await get_plan_offers_by_requirements(
+                project=fleet_model.project,
                 profile=profile,
                 requirements=requirements,
                 multinode=multinode,
@@ -943,14 +961,28 @@ async def _get_backend_offers_in_fleet(
                 volumes=volumes,
                 privileged=job.job_spec.privileged,
                 instance_mounts=check_run_spec_requires_instance_mounts(run_spec),
-                create_instance_support=new_instances_in_fleet_require_create_instance_support(
-                    fleet_model, job_project_id=project.id
-                ),
+                create_instance_support=create_instance_support,
                 max_offers=max_offers,
                 full_offers=full_offers,
                 unallocated_resources=unallocated_resources,
             )
-        backend_offers = [offer for _, offer in backends_with_offers]
+        else:
+            async with backends_cache.lease_project_backends(fleet_model.project) as backends:
+                backends_with_offers = await get_offers_by_requirements(
+                    backends=backends,
+                    profile=profile,
+                    requirements=requirements,
+                    multinode=multinode,
+                    master_job_provisioning_data=master_instance_provisioning_data,
+                    volumes=volumes,
+                    privileged=job.job_spec.privileged,
+                    instance_mounts=check_run_spec_requires_instance_mounts(run_spec),
+                    create_instance_support=create_instance_support,
+                    max_offers=max_offers,
+                    full_offers=full_offers,
+                    unallocated_resources=unallocated_resources,
+                )
+            backend_offers = [offer for _, offer in backends_with_offers]
     return backend_offers
 
 
@@ -1006,7 +1038,7 @@ async def get_non_fleet_offers(
     unallocated_resources: bool = False,
 ) -> tuple[
     list[tuple[InstanceModel, InstanceOfferWithAvailability]],
-    list[InstanceOfferWithAvailability],
+    Sequence[InstanceOfferWithAvailability],
 ]:
     """
     Returns instance and backend offers for job irrespective of fleets or instances,
@@ -1019,24 +1051,21 @@ async def get_non_fleet_offers(
         job=job,
         volumes=volumes,
     )
-    backend_offers: list[InstanceOfferWithAvailability]
+    backend_offers: Sequence[InstanceOfferWithAvailability]
     if skip_backend_offers:
         backend_offers = []
     else:
-        async with backends_cache.lease_project_backends(project) as backends:
-            backends_with_offers = await get_offers_by_requirements(
-                backends=backends,
-                profile=run_spec.merged_profile,
-                requirements=job.job_spec.requirements,
-                exclude_not_available=False,
-                multinode=is_multinode_job(job),
-                volumes=volumes,
-                privileged=job.job_spec.privileged,
-                instance_mounts=check_run_spec_requires_instance_mounts(run_spec),
-                full_offers=full_offers,
-                unallocated_resources=unallocated_resources,
-            )
-        backend_offers = [offer for _, offer in backends_with_offers]
+        backend_offers = await get_plan_offers_by_requirements(
+            project=project,
+            profile=run_spec.merged_profile,
+            requirements=job.job_spec.requirements,
+            multinode=is_multinode_job(job),
+            volumes=volumes,
+            privileged=job.job_spec.privileged,
+            instance_mounts=check_run_spec_requires_instance_mounts(run_spec),
+            full_offers=full_offers,
+            unallocated_resources=unallocated_resources,
+        )
     return instance_offers, backend_offers
 
 
@@ -1079,6 +1108,7 @@ async def get_backend_offers_in_run_candidate_fleets(
             max_offers=max_offers_per_fleet,
             full_offers=full_offers,
             unallocated_resources=unallocated_resources,
+            plan=True,
         ):
             offer_identity = _get_backend_offer_identity(offer)
             if offer_identity not in seen_offer_identities:
@@ -1191,7 +1221,7 @@ def _freeze_offer_identity_value(value: object) -> Hashable:
 
 def _get_job_plan(
     instance_offers: list[tuple[InstanceModel, InstanceOfferWithAvailability]],
-    backend_offers: list[InstanceOfferWithAvailability],
+    backend_offers: Sequence[InstanceOfferWithAvailability],
     job: Job,
     max_offers: Optional[int],
     reverse_offers: bool = False,
@@ -1239,7 +1269,7 @@ def _get_min_instance_offer_price(
     return min_offer_price
 
 
-def _get_min_backend_offer_price(backend_offers: list[InstanceOfferWithAvailability]) -> float:
+def _get_min_backend_offer_price(backend_offers: Sequence[InstanceOfferWithAvailability]) -> float:
     min_offer_price = math.inf
     if len(backend_offers) > 0:
         min_offer_price = backend_offers[0].price
@@ -1257,6 +1287,6 @@ def _exclude_non_available_instance_offers(
 
 
 def _exclude_non_available_backend_offers(
-    backend_offers: list[InstanceOfferWithAvailability],
+    backend_offers: Sequence[InstanceOfferWithAvailability],
 ) -> list[InstanceOfferWithAvailability]:
     return [offer for offer in backend_offers if offer.availability.is_available()]
