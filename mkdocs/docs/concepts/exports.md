@@ -25,19 +25,17 @@ Currently, [fleets](fleets.md), [gateways](gateways.md), and [models](services.m
     - Global status cannot be removed from a [global export](#global-exports) that has models.
     - Importer projects can access an exported model only if its service uses the `openai` model format (the default) and a [gateway](gateways.md) whose `domain` doesn't include `${{ run.project_name }}`.
     - If the importer project runs a model with the same name on the same gateway, the project's own model is used.
+    - Importer projects can use [marketplace](#marketplace) fleets only for services that have a [model](services.md#model) in the `openai` format and a [gateway](gateways.md).
 
 ??? info "Required role"
     The user creating or updating an export must have the project admin role on both the exporter project and
     any importer project they add. Alternatively, a global admin can add any project as an importer.
 
-    If an export has only [fleets with a policy](#export-fleets-with-a-policy), the project admin role on the exporter project is enough to add the projects that allow marketplace fleet imports.
+    Exception: if the export sets the [`--marketplace`](#marketplace) policy and the importer project has marketplace fleets allowed in its settings, the role on the importer project isn't required.
 
-## Manage exports
+## Create exports
 
-### Create exports
-
-Use the `dstack export create` command to create a new export. Specify the fleets to export
-with `--fleet`, the gateways to export with `--gateway`, the [models](#export-models) to export with `--model`,
+Use the `dstack export create` command to create a new export. Specify the resources to export,
 and the importer projects with `--importer`:
 
 <div class="termy">
@@ -51,7 +49,13 @@ $ dstack export create my-export --fleet my-fleet --gateway my-gateway --importe
 
 </div>
 
-`--fleet`, `--gateway`, `--model`, and `--importer` can be specified multiple times:
+`--fleet`, `--gateway`, `--model`, and `--importer` can be specified multiple times.
+
+### Export fleets
+
+Export a [fleet](fleets.md) to share its compute with other projects. Importer projects' runs can use the fleet's instances and, if it's a backend fleet, provision new ones through the exporter project's [backends](backends.md).
+
+To export fleets, pass their names with `--fleet`:
 
 <div class="termy">
 
@@ -64,7 +68,114 @@ $ dstack export create shared-gpus --fleet gpu-fleet-1 --fleet gpu-fleet-2 --imp
 
 </div>
 
-If a run of an importer project uses an instance of your fleet, `dstack fleet` shows its user in the `USER` column, for example `team-b/bob`.
+#### Marketplace
+
+Use the `--marketplace` policy to export an [SSH fleet](fleets.md#ssh-fleets) so its idle instances are used by the marketplace. If the marketplace uses the instances to serve tokens, `dstack` meters the tokens, and the exporter of the fleet is paid for the used compute per agreement with the importer project's owner.
+
+<!-- TODO: Expand on the token marketplace, including the `dstack` Sky token marketplace -->
+
+Set the policy before adding importers:
+
+<div class="termy">
+
+```shell
+$ dstack export create my-gpus --fleet my-fleet
+ NAME     FLEETS    GATEWAYS  MODELS  IMPORTERS
+ my-gpus  my-fleet  -         -       -
+
+$ dstack export policy set my-gpus --fleet my-fleet --marketplace
+ EXPORT   FLEET     MARKETPLACE
+ my-gpus  my-fleet  ✓
+
+$ dstack export update my-gpus --add-importer team-b
+ NAME     FLEETS                  GATEWAYS  MODELS  IMPORTERS
+ my-gpus  my-fleet (marketplace)  -         -       team-b
+
+```
+
+</div>
+
+Admins of both projects can view the tokens on the `Usage` tab of the fleet's page.
+
+To make the instances spot for importer projects, also pass `--spot`. Then only runs with [`spot_policy`](../reference/dstack.yml/service.md#spot_policy) set to `spot` or `auto` use them.
+
+### Export gateways
+
+Export a [gateway](gateways.md) to let other projects run services with it instead of creating their own. Importer projects set the [`gateway`](../reference/dstack.yml/service.md#gateway) property of a service to the imported gateway, and the service gets an endpoint on the gateway's domain.
+
+To export a gateway, pass its name with `--gateway`:
+
+<div class="termy">
+
+```shell
+$ dstack export create my-gateways --gateway my-gateway --importer team-b
+ NAME         FLEETS  GATEWAYS    MODELS  IMPORTERS
+ my-gateways  -       my-gateway  -       team-b
+
+```
+
+</div>
+
+### Export models
+
+Export a [model](services.md#model) to let other projects send requests to it without deploying it. The model's service runs in the exporter project, and importer projects access the model at their own [model endpoint](services.md#model).
+
+To export a model, pass the name set in the service's `model` property with `--model`:
+
+<div class="termy">
+
+```shell
+$ dstack export create my-models --model Qwen/Qwen3.8-27B-FP8 --importer team-b
+ NAME       FLEETS  GATEWAYS  MODELS                IMPORTERS
+ my-models  -       -         Qwen/Qwen3.8-27B-FP8  team-b
+
+```
+
+</div>
+
+Models are exported by name, so an export stays in place when the model's service is stopped, replaced, or not started yet.
+
+To bill importer projects per token and limit their requests and tokens, set the model's prices and quotas with `dstack export policy set`. Until then, the model is free and has no quotas, so to offer a model to all projects, set them before making the export [global](#global-exports):
+
+<div class="termy">
+
+```shell
+$ dstack export create public-models --model Qwen/Qwen3.8-27B-FP8
+ NAME           FLEETS  GATEWAYS  MODELS                IMPORTERS
+ public-models  -       -         Qwen/Qwen3.8-27B-FP8  -
+
+$ dstack export policy set public-models --model Qwen/Qwen3.8-27B-FP8 \
+    --price-input 0.15 --price-cached-input 0.03 --price-output 0.45 \
+    --requests-per-minute 600
+ EXPORT         MODEL                 PRICES            QUOTAS
+ public-models  Qwen/Qwen3.8-27B-FP8  0.15, 0.03, 0.45  600 req/min
+
+$ dstack export update public-models --set-global
+ NAME           FLEETS  GATEWAYS  MODELS                IMPORTERS
+ public-models  -       -         Qwen/Qwen3.8-27B-FP8  *
+
+```
+
+</div>
+
+### Global exports
+
+Users with the global admin role can mark any export as a global export. Global exports are automatically imported into all projects, and their imports cannot be deleted.
+
+<div class="termy">
+
+```shell
+$ dstack export create global-export --gateway shared-gateway --global
+ NAME           FLEETS  GATEWAYS        MODELS  IMPORTERS
+ global-export  -       shared-gateway  -       *
+
+```
+
+</div>
+
+Only promoting an export to global requires the global admin role. Regular project admins can add or remove resources, remove global status, or delete the export. Global status cannot be removed from an export while it exports models.
+
+## Manage exports
 
 ### List exports
 
@@ -126,97 +237,6 @@ Export my-export deleted
 
 Use `-y` to skip the confirmation prompt.
 
-### Global exports
-
-Users with the global admin role can mark any export as a global export. Global exports are automatically imported into all projects, and their imports cannot be deleted.
-
-<div class="termy">
-
-```shell
-$ dstack export create global-export --gateway shared-gateway --global
- NAME           FLEETS  GATEWAYS        MODELS  IMPORTERS
- global-export  -       shared-gateway  -       *
-
-```
-
-</div>
-
-Only promoting an export to global requires the global admin role. Regular project admins can add or remove resources, remove global status, or delete the export. Global status cannot be removed from an export while it exports models.
-
-### Export models
-
-To export a [model](services.md#model), pass the name set in the service's `model` property with `--model`:
-
-<div class="termy">
-
-```shell
-$ dstack export create my-models --model Qwen/Qwen3.8-27B-FP8 --importer team-b
- NAME       FLEETS  GATEWAYS  MODELS                IMPORTERS
- my-models  -       -         Qwen/Qwen3.8-27B-FP8  team-b
-
-```
-
-</div>
-
-Models are exported by name, so an export stays in place when the model's service is stopped, replaced, or not started yet.
-
-To bill importer projects per token and limit their requests and tokens, set the model's prices and quotas with `dstack export policy set`. Until then, the model is free and has no quotas, so to offer a model to all projects, set them before making the export [global](#global-exports):
-
-<div class="termy">
-
-```shell
-$ dstack export create public-models --model Qwen/Qwen3.8-27B-FP8
- NAME           FLEETS  GATEWAYS  MODELS                IMPORTERS
- public-models  -       -         Qwen/Qwen3.8-27B-FP8  -
-
-$ dstack export policy set public-models --model Qwen/Qwen3.8-27B-FP8 \
-    --price-input 0.15 --price-cached-input 0.03 --price-output 0.45 \
-    --requests-per-minute 600
- EXPORT         MODEL                 PRICES            QUOTAS
- public-models  Qwen/Qwen3.8-27B-FP8  0.15, 0.03, 0.45  600 req/min
-
-$ dstack export update public-models --set-global
- NAME           FLEETS  GATEWAYS  MODELS                IMPORTERS
- public-models  -       -         Qwen/Qwen3.8-27B-FP8  *
-
-```
-
-</div>
-
-### Export fleets with a policy
-
-To be paid for the tokens of the models that other projects run on your [SSH fleet](fleets.md#ssh-fleets), set a `marketplace` policy for the fleet before adding importers:
-
-<div class="termy">
-
-```shell
-$ dstack export create my-gpus --fleet my-fleet
- NAME     FLEETS    GATEWAYS  MODELS  IMPORTERS
- my-gpus  my-fleet  -         -       -
-
-$ dstack export policy set my-gpus --fleet my-fleet --marketplace
- EXPORT   FLEET     MARKETPLACE
- my-gpus  my-fleet  ✓
-
-$ dstack export update my-gpus --add-importer team-b
- NAME     FLEETS                  GATEWAYS  MODELS  IMPORTERS
- my-gpus  my-fleet (marketplace)  -         -       team-b
-
-```
-
-</div>
-
-With this policy, importer projects have to pay the exporter project for the tokens. `dstack` meters the tokens but doesn't charge importer projects for them. Admins of both projects see the tokens on the Usage tab of the fleet's page in the UI.
-
-You can add any project whose admin has allowed marketplace fleet imports in the project settings. After you add a project where you're not an admin, you can't add other fleets, gateways, or models to the export. Create another export for them. An export that has a fleet with this policy can't be [global](#global-exports).
-
-If you may need the instances back at any time, pass `--spot` together with `--marketplace`. The instances are then spot for importer projects, so only their runs with [`spot_policy`](../reference/dstack.yml/service.md#spot_policy) set to `spot` or `auto` use them. To take an instance back, [drain](fleets.md#drain-instances) it.
-
-Imported fleets with this policy are used only for [services with a model](services.md#model) in the `openai` format that run on a [gateway](gateways.md), where `dstack` meters the tokens. Other runs of the importer project skip them, including the tasks that create [presets](presets.md).
-
-!!! info "Trust"
-    The exporter project has access to the hosts, and so to the code, secrets, and prompts of the services on them. Importer projects run the model servers that report the tokens, and may have [access to the hosts](../guides/tenant-isolation.md).
-
 ## Access imported resources
 
 From the importer project's perspective, use `dstack import list` (or simply `dstack import`) to list all imports in the project — i.e., all exports from other projects that this project has been granted access to:
@@ -252,7 +272,7 @@ $ dstack gateway list
 
 </div>
 
-Imported resources can be used for runs just like the project's own resources, except for [fleets with a policy](#export-fleets-with-a-policy).
+Imported resources can be used for runs just like the project's own resources.
 
 <div editor-title=".dstack.yml">
     
@@ -290,6 +310,7 @@ A model has a URL only while its service is running.
 
 !!! info "Tenant isolation"
     Exported fleets share the same access model as regular fleets. See [Tenant isolation](../guides/tenant-isolation.md) for details.
+    The exporter project also has access to the hosts, including the code and secrets of importer projects' runs.
 
     Requests to imported models, including user tokens, go through the exporter project's gateway.
 

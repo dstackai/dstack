@@ -35,7 +35,7 @@ export const MARKETPLACE_FLEET_IMPORTS_INFO = {
             <p>If you no longer allow marketplace fleet imports, existing imports stay until you delete them.</p>
             <p>
                 To learn more, see the{' '}
-                <Link href="https://dstack.ai/docs/concepts/exports/#export-fleets-with-a-policy" external>
+                <Link href="https://dstack.ai/docs/concepts/exports/#marketplace" external>
                     documentation
                 </Link>
                 .
