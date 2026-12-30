@@ -101,8 +101,15 @@ def get_run_spec_excludes(run_spec: RunSpec) -> IncludeExcludeStrDictType:
     if isinstance(run_spec.configuration, TaskConfiguration):
         if run_spec.configuration.groups is None:
             configuration_excludes["groups"] = True
-        elif all(not g.stop_commands for g in run_spec.configuration.groups):
-            configuration_excludes["groups"] = {"__all__": {"stop_commands": True}}
+        else:
+            node_group_excludes: IncludeExcludeStrDictType = {}
+            if all(not g.stop_commands for g in run_spec.configuration.groups):
+                node_group_excludes["stop_commands"] = True
+            if all(g.stop_duration is None for g in run_spec.configuration.groups):
+                # Servers before 0.22.15 reject group `stop_duration` as an extra field.
+                node_group_excludes["stop_duration"] = True
+            if node_group_excludes:
+                configuration_excludes["groups"] = {"__all__": node_group_excludes}
         if run_spec.configuration.nodes is None:
             # Omit nodes when unset so old servers never see null (pre-hetero nodes was int=1).
             configuration_excludes["nodes"] = True
@@ -117,6 +124,8 @@ def get_run_spec_excludes(run_spec: RunSpec) -> IncludeExcludeStrDictType:
                 group_excludes["worker"] = True
             if all(not g.stop_commands for g in run_spec.configuration.groups):
                 group_excludes["stop_commands"] = True
+            if all(g.stop_duration is None for g in run_spec.configuration.groups):
+                group_excludes["stop_duration"] = True
             if group_excludes:
                 configuration_excludes["groups"] = {"__all__": group_excludes}
 

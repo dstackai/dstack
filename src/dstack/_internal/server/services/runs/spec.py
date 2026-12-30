@@ -6,6 +6,7 @@ from dstack._internal.core.errors import ServerClientError
 from dstack._internal.core.models.configurations import (
     RUN_PRIORITY_DEFAULT,
     SERVICE_HTTPS_DEFAULT,
+    NodeGroup,
     ReplicaGroup,
     ServiceConfiguration,
     TaskConfiguration,
@@ -557,6 +558,14 @@ def _check_can_update_configuration(
     ):
         # Allow switching between `https: <explicit-default>` and unset `https`. Has no effect.
         updatable_fields.append("https")
+    # Like the run's `stop_duration`, read from the current run spec when a job is stopped.
+    # Services can update `groups` anyway.
+    if (
+        isinstance(current, TaskConfiguration)
+        and isinstance(new, TaskConfiguration)
+        and _is_stop_duration_only_groups_update(current.groups, new.groups)
+    ):
+        updatable_fields.append("groups")
     # Services allow updating any field in ResourcesSpec via rolling deployment. For other
     # configuration types, only changes that an already provisioned job still satisfies
     # are allowed.
@@ -613,6 +622,20 @@ def _get_router_type(configuration: ServiceConfiguration) -> Optional[RouterType
         if group.router is not None:
             return group.router.type
     return None
+
+
+def _is_stop_duration_only_groups_update(
+    current: Optional[list[NodeGroup]], new: Optional[list[NodeGroup]]
+) -> bool:
+    """Check if the node groups differ in `stop_duration` only, if at all."""
+    if current is None or new is None:
+        return current == new
+    if len(current) != len(new):
+        return False
+    return all(
+        not diff_models(current_group, new_group, reset={"stop_duration"})
+        for current_group, new_group in zip(current, new)
+    )
 
 
 def _is_compatible_resources_update(current: ResourcesSpec, new: ResourcesSpec) -> bool:

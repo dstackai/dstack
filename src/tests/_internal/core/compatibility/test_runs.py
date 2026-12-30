@@ -185,6 +185,62 @@ class TestGetRunSpecExcludes:
         else:
             assert "stop_commands" not in group
 
+    @pytest.mark.parametrize("stop_duration", [None, "off"])
+    def test_omits_unset_replica_group_stop_duration(self, stop_duration: Optional[str]):
+        configuration = ServiceConfiguration.model_validate(
+            {
+                "port": 8000,
+                "groups": [
+                    {"name": "a", "replicas": 1, "commands": ["x"], "stop_commands": ["stop"]},
+                    {
+                        "name": "b",
+                        "replicas": 1,
+                        "commands": ["x"],
+                        "stop_duration": stop_duration,
+                    },
+                ],
+            }
+        )
+        run_spec = get_run_spec(repo_id="test-repo", configuration=configuration)
+
+        body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
+
+        group_a, group_b = body["configuration"]["groups"]
+        if stop_duration is None:
+            assert "stop_duration" not in group_a
+            assert "stop_duration" not in group_b
+        else:
+            assert group_a["stop_duration"] is None
+            assert group_b["stop_duration"] == stop_duration
+        # Excluding one new field leaves the other alone
+        assert group_a["stop_commands"] == ["stop"]
+
+    @pytest.mark.parametrize("stop_duration", [None, "off"])
+    def test_omits_unset_node_group_stop_duration(self, stop_duration: Optional[str]):
+        configuration = TaskConfiguration.model_validate(
+            {
+                "image": "debian",
+                "groups": [
+                    {
+                        "name": "head",
+                        "commands": ["x"],
+                        "stop_commands": ["stop"],
+                        "stop_duration": stop_duration,
+                    }
+                ],
+            }
+        )
+        run_spec = get_run_spec(repo_id="test-repo", configuration=configuration)
+
+        body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
+
+        (group,) = body["configuration"]["groups"]
+        if stop_duration is None:
+            assert "stop_duration" not in group
+        else:
+            assert group["stop_duration"] == stop_duration
+        assert group["stop_commands"] == ["stop"]
+
 
 class TestGetJobSpecExcludes:
     @pytest.mark.parametrize("min_inet_down", [None, 8000])

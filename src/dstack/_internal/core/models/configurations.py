@@ -29,7 +29,11 @@ from dstack._internal.core.models.common import (
     RegistryAuth,
     validate_extra_ignore,
 )
-from dstack._internal.core.models.duration import Duration, parse_off_duration
+from dstack._internal.core.models.duration import (
+    Duration,
+    OptionalOffableDuration,
+    parse_off_duration,
+)
 from dstack._internal.core.models.envs import Env
 from dstack._internal.core.models.files import FilePathMapping
 from dstack._internal.core.models.fleets import FleetConfiguration
@@ -861,6 +865,15 @@ class NodeGroup(CoreModel):
             )
         ),
     ] = []
+    stop_duration: Annotated[
+        OptionalOffableDuration,
+        Field(
+            description=(
+                "The maximum duration of a graceful stop for nodes in this group."
+                " Defaults to the task's `stop_duration`"
+            )
+        ),
+    ] = None
     ports: Annotated[
         List[PortMappingOrShorthand],
         Field(description="Port numbers/mapping to expose for nodes in this group"),
@@ -1079,6 +1092,15 @@ class ReplicaGroup(CoreModel):
             )
         ),
     ] = []
+    stop_duration: Annotated[
+        OptionalOffableDuration,
+        Field(
+            description=(
+                "The maximum duration of a graceful stop for replicas in this group."
+                " Defaults to the service's `stop_duration`"
+            )
+        ),
+    ] = None
     image: Annotated[
         Optional[str],
         Field(
