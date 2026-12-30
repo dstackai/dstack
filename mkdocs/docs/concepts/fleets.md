@@ -560,7 +560,7 @@ Instance 0 resumed
 
 Once `dstack fleet` shows the instance as `drained`, no jobs run on it. If the host can't be reached, its jobs may still run there until `(unreachable)` disappears. Without `-i`, the commands apply to all instances of the fleet.
 
-The jobs are interrupted at once, without `stop_duration`. With [`retry: true`](tasks.md#retry-policy), a run continues when another instance is free. Otherwise, it fails, including services that have other replicas.
+The jobs are interrupted at once, without `stop_commands` or `stop_duration`. With [`retry: true`](tasks.md#retry-policy), a run continues when another instance is free. Otherwise, it fails, including services that have other replicas.
 
 ### Delete fleets
 
