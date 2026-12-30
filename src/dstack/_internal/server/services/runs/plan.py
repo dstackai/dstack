@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
 
-from sqlalchemy import and_, exists, not_, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager, raiseload
 from sqlalchemy.orm.attributes import set_committed_value
@@ -326,7 +326,8 @@ async def select_run_candidate_fleet_models_with_filters(
 ) -> tuple[list[FleetModel], list[FleetModel]]:
     # Selecting fleets in two queries since Postgres does not allow
     # locking nullable side of an outer join. So, first lock instances with inner join.
-    # Then select left out fleets without instances.
+    # Then select all left out fleets. Do not check that they have no instances:
+    # a fleet that gets its first instance between the queries would be in neither result.
     stmt = (
         select(FleetModel)
         .join(FleetModel.project)  # can be referenced by fleet_filters
@@ -347,21 +348,12 @@ async def select_run_candidate_fleet_models_with_filters(
     res = await session.execute(stmt)
     fleet_models_with_instances = list(res.unique().scalars().all())
     fleet_models_with_instances_ids = [f.id for f in fleet_models_with_instances]
-    has_matching_instances = (
-        select(InstanceModel.id)
-        .where(
-            InstanceModel.fleet_id == FleetModel.id,
-            *instance_filters,
-        )
-        .exists()
-    )
     res = await session.execute(
         select(FleetModel)
         .join(FleetModel.project)  # can be referenced by fleet_filters
         .where(
             *fleet_filters,
             FleetModel.id.not_in(fleet_models_with_instances_ids),
-            not_(has_matching_instances),
         )
         .options(raiseload(FleetModel.instances))
         .options(contains_eager(FleetModel.project).selectinload(ProjectModel.backends))
@@ -369,7 +361,7 @@ async def select_run_candidate_fleet_models_with_filters(
     )
     fleet_models_without_instances = list(res.scalars().all())
     for fleet_model in fleet_models_without_instances:
-        # No instances match the filters, consistent with contains_eager() in the first query
+        # The first query found no instances, consistent with contains_eager() there
         set_committed_value(fleet_model, "instances", [])
     return fleet_models_with_instances, fleet_models_without_instances
 

@@ -1,5 +1,5 @@
 import copy
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -402,6 +402,37 @@ class TestSelectRunCandidateFleetModelsWithFilters:
         )
         for fleet in fleets_without_instances:
             assert fleet.instances == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_returns_fleet_if_instance_created_between_queries(
+        self, test_db, session: AsyncSession
+    ) -> None:
+        user = await create_user(session=session)
+        project = await create_project(session=session, owner=user)
+        fleet = await create_fleet(session=session, project=project)
+        await session.commit()
+        execute = session.execute
+
+        async def execute_then_create_instance(*args, **kwargs):
+            res = await execute(*args, **kwargs)
+            session.execute = execute
+            await create_instance(session=session, project=project, fleet=fleet)
+            return res
+
+        with patch.object(session, "execute", execute_then_create_instance):
+            (
+                fleets_with_instances,
+                fleets_without_instances,
+            ) = await select_run_candidate_fleet_models_with_filters(
+                session=session,
+                fleet_filters=[FleetModel.project_id == project.id],
+                instance_filters=[InstanceModel.deleted == False],
+                lock_instances=False,
+            )
+
+        assert fleets_with_instances == []
+        assert [f.id for f in fleets_without_instances] == [fleet.id]
 
 
 class TestGetInstanceOffersFromInstances:
