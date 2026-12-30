@@ -60,6 +60,11 @@ class DevEnvironmentJobConfigurator(JobConfigurator):
         commands += ["tail -f /dev/null"]  # idle
         return commands
 
+    def _stop_shell_commands(self, node_group: Optional[NodeGroup] = None) -> List[str]:
+        # Not supported: the commands end with an idle `tail`, which stop commands that succeed
+        # would leave running
+        return []
+
     def _default_single_branch(self) -> bool:
         return False
 

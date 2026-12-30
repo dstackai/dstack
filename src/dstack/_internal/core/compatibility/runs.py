@@ -91,10 +91,18 @@ def get_run_spec_excludes(run_spec: RunSpec) -> IncludeExcludeStrDictType:
     configuration_excludes: IncludeExcludeStrDictType = {}
     profile_excludes = get_profile_excludes(run_spec.profile)
     configuration_excludes.update(get_profile_excludes(run_spec.configuration))
+    if (
+        isinstance(run_spec.configuration, (TaskConfiguration, ServiceConfiguration))
+        and not run_spec.configuration.stop_commands
+    ):
+        # Servers before 0.22.15 reject `stop_commands` as an extra field.
+        configuration_excludes["stop_commands"] = True
 
     if isinstance(run_spec.configuration, TaskConfiguration):
         if run_spec.configuration.groups is None:
             configuration_excludes["groups"] = True
+        elif all(not g.stop_commands for g in run_spec.configuration.groups):
+            configuration_excludes["groups"] = {"__all__": {"stop_commands": True}}
         if run_spec.configuration.nodes is None:
             # Omit nodes when unset so old servers never see null (pre-hetero nodes was int=1).
             configuration_excludes["nodes"] = True
@@ -102,9 +110,15 @@ def get_run_spec_excludes(run_spec: RunSpec) -> IncludeExcludeStrDictType:
         if run_spec.configuration.groups is None:
             # Servers before 0.21.3 have no service `groups` and reject it as an extra field.
             configuration_excludes["groups"] = True
-        elif all(g.worker is None for g in run_spec.configuration.groups):
-            # Servers before 0.22.13 reject `worker` as an extra field.
-            configuration_excludes["groups"] = {"__all__": {"worker": True}}
+        else:
+            group_excludes: IncludeExcludeStrDictType = {}
+            if all(g.worker is None for g in run_spec.configuration.groups):
+                # Servers before 0.22.13 reject `worker` as an extra field.
+                group_excludes["worker"] = True
+            if all(not g.stop_commands for g in run_spec.configuration.groups):
+                group_excludes["stop_commands"] = True
+            if group_excludes:
+                configuration_excludes["groups"] = {"__all__": group_excludes}
 
     if configuration_excludes:
         spec_excludes["configuration"] = configuration_excludes
@@ -126,6 +140,8 @@ def get_job_spec_excludes(job_specs: list[JobSpec]) -> IncludeExcludeStrDictType
         spec_excludes["node_group_name"] = True
     if all(s.node_group_job_index == 0 for s in job_specs):
         spec_excludes["node_group_job_index"] = True
+    if all(s.stop_commands is None for s in job_specs):
+        spec_excludes["stop_commands"] = True
     backend_options_excludes = get_backend_options_excludes(
         [opt for s in job_specs for opt in s.requirements.backend_options or []]
     )

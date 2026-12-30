@@ -6,6 +6,7 @@ import pytest
 
 from dstack._internal import settings
 from dstack._internal.core.models.configurations import (
+    DEFAULT_REPLICA_GROUP_NAME,
     OPENAI_MODEL_PROBE_TIMEOUT,
     ProbeConfig,
     PythonVersion,
@@ -498,6 +499,56 @@ class TestPerGroupOverrides:
         )
         assert ServiceJobConfigurator(run_spec, replica_group_name="a")._reservation() == "res-a"
         assert ServiceJobConfigurator(run_spec, replica_group_name="b")._reservation() == "res-b"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("image_config_mock")
+class TestStopCommands:
+    async def test_uses_per_group_stop_commands_and_shell(self):
+        run_spec = _make_run_spec(
+            groups=[
+                ReplicaGroup(
+                    name="a",
+                    replicas=Range(min=1, max=1),
+                    image="alpine",
+                    commands=["x"],
+                    stop_commands=["stop a"],
+                ),
+                ReplicaGroup(
+                    name="b",
+                    replicas=Range(min=1, max=1),
+                    python=PythonVersion.PY312,
+                    commands=["x"],
+                    stop_commands=["stop b"],
+                ),
+                ReplicaGroup(name="c", replicas=Range(min=1, max=1), commands=["x"]),
+            ],
+        )
+
+        stop_commands = {}
+        for group in ["a", "b", "c"]:
+            configurator = ServiceJobConfigurator(run_spec, replica_group_name=group)
+            job_specs = await configurator.get_job_specs(replica_num=0)
+            stop_commands[group] = job_specs[0].stop_commands
+
+        assert stop_commands == {
+            "a": ["/bin/sh", "-i", "-c", "stop a"],
+            "b": ["/bin/bash", "-i", "-c", "stop b"],
+            "c": None,
+        }
+
+    async def test_uses_service_stop_commands_without_groups(self):
+        configuration = ServiceConfiguration(
+            port=80, image="debian", commands=["x"], stop_commands=["stop"]
+        )
+        run_spec = get_run_spec(run_name="run", repo_id="id", configuration=configuration)
+        configurator = ServiceJobConfigurator(
+            run_spec, replica_group_name=DEFAULT_REPLICA_GROUP_NAME
+        )
+
+        job_specs = await configurator.get_job_specs(replica_num=0)
+
+        assert job_specs[0].stop_commands == ["/bin/sh", "-i", "-c", "stop"]
 
 
 @pytest.mark.asyncio

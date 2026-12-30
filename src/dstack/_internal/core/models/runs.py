@@ -277,6 +277,11 @@ class JobSpec(CoreModel):
     user: Optional[UnixUser] = None
     """`user` uses a default value for backward compatibility."""
     commands: List[str]
+    stop_commands: Optional[List[str]] = None
+    """The command the runner runs to stop the job instead of interrupting it, built from the
+    configuration's `stop_commands` the way `commands` is. `None` if there are none, so that job
+    specs of runs without them stay unchanged, and so do jobs submitted before it was added.
+    """
     env: Dict[str, str]
     home_dir: Optional[str] = None
     image_name: str

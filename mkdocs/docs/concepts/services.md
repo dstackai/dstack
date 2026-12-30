@@ -850,6 +850,32 @@ The same applies to multi-line list items.
 ??? info "Entrypoint"
     If `entrypoint` is set, `commands` are passed to it as arguments, one per list item. A single string is passed as one argument and is not split on spaces.
 
+### Stop commands
+
+When a replica is stopped, its processes get `SIGINT`. To stop it another way, set `stop_commands`. They run instead of sending `SIGINT`, with the same shell, user, and environment variables as `commands`, plus `DSTACK_JOB_PID`, the PID of the process that runs `commands`.
+
+<div editor-title=".dstack.yml">
+
+```yaml
+type: service
+name: my-service
+
+python: 3.12
+
+commands:
+  - uv pip install -r requirements.txt
+  - exec python app.py
+stop_commands: kill -TERM $DSTACK_JOB_PID
+
+port: 8000
+```
+
+</div>
+
+`commands` run in a shell, so `DSTACK_JOB_PID` is the PID of that shell. `exec` replaces the shell with the last command, so that `DSTACK_JOB_PID` is the PID of the app.
+
+If `stop_commands` fail, the processes get `SIGINT` after all. Processes still running after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration) get `SIGKILL`, and so do `stop_commands` that are still running. Variables that `commands` set with `export` are not visible to `stop_commands`.
+
 ### Environment variables
 
 <div editor-title=".dstack.yml">
@@ -1779,7 +1805,7 @@ Update the run? [y/n]:
 
 If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. For a [worker](#router) behind an SMG or Dynamo router, `dstack` also waits until every router replica routes requests to the new replica. This process is repeated for each replica, one at a time.
 
-`dstack` stops the old replica gracefully, the same way [`dstack stop`](#manage-runs) stops a run: once the replica no longer gets new requests, its processes get `SIGINT`, and those still running after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration) get `SIGKILL`. To let requests in progress finish, set `stop_duration` to the time they may take.
+`dstack` stops the old replica gracefully, the same way [`dstack stop`](#manage-runs) stops a run: once the replica no longer gets new requests, its processes get `SIGINT`, or its [`stop_commands`](#stop-commands) run, and those still running after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration) get `SIGKILL`. To let requests in progress finish, set `stop_duration` to the time they may take.
 
 You can track the progress of rolling deployment in both `dstack apply` and `dstack ps`.
 Older replicas have lower `deployment` numbers; newer ones have higher.
@@ -1804,7 +1830,7 @@ The rolling deployment stops when all replicas are updated or when a new deploym
 ??? info "Supported properties"
     <!-- NOTE: should be in sync with constants in server/services/runs.py -->
 
-    Rolling deployment supports changes to the following properties: `port`, `probes`, `resources`, `volumes`, `docker`, `files`, `image`, `user`, `privileged`, `entrypoint`, `working_dir`, `python`, `nvcc`, `single_branch`, `env`, `shell`, `commands`, as well as changes to [repo](#repos) or [file](#files) contents.
+    Rolling deployment supports changes to the following properties: `port`, `probes`, `resources`, `volumes`, `docker`, `files`, `image`, `user`, `privileged`, `entrypoint`, `working_dir`, `python`, `nvcc`, `single_branch`, `env`, `shell`, `commands`, `stop_commands`, as well as changes to [repo](#repos) or [file](#files) contents.
 
     Changes to `priority`, `stop_duration`, `replicas`, `scaling`, and `gateway` can be applied without redeploying replicas.
 

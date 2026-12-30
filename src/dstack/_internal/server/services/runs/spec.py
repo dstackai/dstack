@@ -86,6 +86,7 @@ _TYPE_SPECIFIC_CONF_UPDATABLE_FIELDS = {
         "env",
         "shell",
         "commands",
+        "stop_commands",
     ],
 }
 
@@ -250,6 +251,9 @@ def _validate_groups_ip_refs(run_spec: RunSpec) -> None:
             raise ServerClientError(
                 "groups IP references are only supported in commands, not in `env`"
             )
+    for command in _iter_configuration_stop_commands(run_spec.configuration):
+        if contains_groups_ref(command):
+            raise ServerClientError("groups IP references are not supported in `stop_commands`")
     try:
         for command in _iter_configuration_commands(run_spec.configuration):
             validate_groups_refs(command)
@@ -281,6 +285,14 @@ def _iter_configuration_commands(configuration: AnyRunConfiguration):
     if isinstance(configuration, ServiceConfiguration):
         for group in configuration.replica_groups:
             yield from group.commands
+
+
+def _iter_configuration_stop_commands(configuration: AnyRunConfiguration):
+    if not isinstance(configuration, (TaskConfiguration, ServiceConfiguration)):
+        return
+    yield from configuration.stop_commands
+    for group in configuration.groups or []:
+        yield from group.stop_commands
 
 
 def run_spec_has_replica_ip_refs(run_spec: RunSpec) -> bool:

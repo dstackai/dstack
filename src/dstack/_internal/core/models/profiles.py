@@ -296,7 +296,8 @@ class ProfileParams(CoreModel):
         Field(
             description=(
                 "The maximum duration of a graceful stop: how long the run's jobs have to exit"
-                " after they get `SIGINT`, before they are killed with `SIGKILL`."
+                " after they are asked to stop with `SIGINT` or `stop_commands`, before they are"
+                " killed with `SIGKILL`."
                 " Use `0` to kill them right away, or `off` to wait until they exit."
                 " Defaults to `10s`"
             )

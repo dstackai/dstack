@@ -89,6 +89,9 @@ type JobSpec struct {
 	RepoData         *RepoData         `json:"repo_data"`
 	RepoExistsAction *RepoExistsAction `json:"repo_exists_action"`
 	FileArchives     []FileArchive     `json:"file_archives"`
+	// StopCommands, if set, is run to stop the job instead of interrupting it. See
+	// RunExecutor.terminateSession.
+	StopCommands []string `json:"stop_commands"`
 }
 
 type ClusterInfo struct {
