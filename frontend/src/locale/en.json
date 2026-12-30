@@ -385,7 +385,7 @@
                 "title": "Marketplace fleet imports",
                 "allowed": "Allowed",
                 "not_allowed": "Not allowed",
-                "allowed_description": "Admins of any project can export marketplace fleets to this project, which has to pay them for the metered tokens",
+                "allowed_description": "Admins of any project can export marketplace fleets to this project, and are paid for the used compute per agreement with its owner",
                 "not_allowed_description": "Only admins of this project can add it to exports of marketplace fleets",
                 "update_success": "Marketplace fleet imports updated successfully"
             }

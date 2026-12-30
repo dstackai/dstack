@@ -269,8 +269,8 @@ class ExportCommand(APIBaseCommand):
             "--marketplace",
             action="store_true",
             help=(
-                "Require importers to pay for the metered tokens"
-                " of the models they deploy on the fleet"
+                "Let the marketplace use the fleet's idle instances. The tokens are metered, and you"
+                " are paid for the used compute per agreement with the importer project's owner"
             ),
         )
         policy_fleet_group.add_argument(
