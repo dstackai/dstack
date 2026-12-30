@@ -1,7 +1,7 @@
 import asyncio
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from functools import wraps
@@ -72,7 +72,6 @@ from dstack._internal.server.models import (
 from dstack._internal.server.services import events
 from dstack._internal.server.services import instances as instances_services
 from dstack._internal.server.services import offers as offers_services
-from dstack._internal.server.services.backends import cache as backends_cache
 from dstack._internal.server.services.instances import (
     get_instance_remote_connection_info,
     is_placeholder_instance,
@@ -461,25 +460,25 @@ async def get_plan(
             current_fleet_id = current_fleet.id
     await _check_ssh_hosts_not_yet_added(session, effective_spec, current_fleet_id)
 
-    offers = []
+    offers: Sequence[InstanceOfferWithAvailability] = []
     if effective_spec.configuration.ssh_config is None:
         requirements = get_fleet_requirements(effective_spec)
         nodes = effective_spec.configuration.nodes
         include_only_create_instance_supported_backends = True
         if nodes is not None:
             include_only_create_instance_supported_backends = nodes.target != 0
-        async with backends_cache.lease_project_backends(project) as backends:
-            offers_with_backends = await get_fleet_offers(
-                backends=backends,
-                profile=effective_spec.merged_profile,
-                requirements=requirements,
-                fleet_spec=effective_spec,
-                blocks=effective_spec.configuration.blocks,
-                include_only_create_instance_supported_backends=(
-                    include_only_create_instance_supported_backends
-                ),
-            )
-        offers = [offer for _, offer in offers_with_backends]
+        # Same offers as `get_fleet_offers()` gives for a new fleet, but possibly cached.
+        offers = await offers_services.get_plan_offers_by_requirements(
+            project=project,
+            profile=effective_spec.merged_profile,
+            requirements=requirements,
+            multinode=effective_spec.configuration.placement == InstanceGroupPlacement.CLUSTER,
+            blocks=effective_spec.configuration.blocks,
+        )
+        if include_only_create_instance_supported_backends:
+            offers = [
+                offer for offer in offers if offer.backend in BACKENDS_WITH_CREATE_INSTANCE_SUPPORT
+            ]
 
     _remove_fleet_spec_sensitive_info(effective_spec)
     if current_fleet is not None:
@@ -490,7 +489,7 @@ async def get_plan(
         spec=spec,
         effective_spec=effective_spec,
         current_resource=current_fleet,
-        offers=offers[:50],
+        offers=list(offers[:50]),
         total_offers=len(offers),
         max_offer_price=max((offer.get_price_range()[1] for offer in offers), default=None),
         action=action,

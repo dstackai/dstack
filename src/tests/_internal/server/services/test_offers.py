@@ -1,9 +1,13 @@
+import uuid
 from collections import deque
+from contextlib import asynccontextmanager
+from typing import Optional
 from unittest.mock import Mock
 
 import gpuhunt
 import pytest
 
+from dstack._internal.core.errors import BackendError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.instances import (
     Disk,
@@ -16,8 +20,13 @@ from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import Requirements
 from dstack._internal.core.models.volumes import DaytonaVolumeConfiguration
+from dstack._internal.server.models import BackendModel, DecryptedString, ProjectModel
+from dstack._internal.server.services import offers as offers_services
 from dstack._internal.server.services.offers import (
+    _create_plan_offers_cache,
+    get_backend_offers,
     get_offers_by_requirements,
+    get_plan_offers_by_requirements,
     get_shared_instance_type,
     pop_next_offer,
 )
@@ -274,6 +283,275 @@ def _pop(offers: deque, deferred_offers: list, new_offers_allowed: bool = True):
     if backend_with_offer is None:
         return None
     return backend_with_offer[0], backend_with_offer[1].price
+
+
+class TestGetBackendOffersCompleteness:
+    @pytest.mark.asyncio
+    async def test_complete_if_all_backends_return_offers(self):
+        aws_backend_mock = Mock()
+        aws_backend_mock.TYPE = BackendType.AWS
+        aws_backend_mock.compute.return_value.get_offers.return_value = []
+        offers, complete = await get_backend_offers(
+            backends=[aws_backend_mock],
+            requirements=Requirements(resources=ResourcesSpec()),
+            full_offers=False,
+            unallocated_resources=False,
+        )
+        assert list(offers) == []
+        assert complete
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("error", [BackendError("rate limited"), RuntimeError("bug")])
+    async def test_incomplete_if_backend_fails(self, error: Exception):
+        aws_backend_mock = Mock()
+        aws_backend_mock.TYPE = BackendType.AWS
+        aws_offer = get_instance_offer_with_availability(backend=BackendType.AWS)
+        aws_backend_mock.compute.return_value.get_offers.return_value = [aws_offer]
+        runpod_backend_mock = Mock()
+        runpod_backend_mock.TYPE = BackendType.RUNPOD
+        runpod_backend_mock.compute.return_value.get_offers.side_effect = error
+        offers, complete = await get_backend_offers(
+            backends=[aws_backend_mock, runpod_backend_mock],
+            requirements=Requirements(resources=ResourcesSpec()),
+            full_offers=False,
+            unallocated_resources=False,
+        )
+        assert list(offers) == [(aws_backend_mock, aws_offer)]
+        assert not complete
+
+
+def make_project() -> ProjectModel:
+    return ProjectModel(
+        id=uuid.uuid4(),
+        name="test",
+        backends=[
+            BackendModel(
+                id=uuid.uuid4(),
+                type=BackendType.AWS,
+                config="{}",
+                auth=DecryptedString(plaintext="{}"),
+            )
+        ],
+    )
+
+
+def iter_raising(error: Exception):
+    """Returns an iterator that raises `error` when consumed, like lazy backend offers."""
+    raise error
+    yield
+
+
+def make_requirements(gpu: Optional[int] = None) -> Requirements:
+    return Requirements(
+        resources=ResourcesSpec.model_validate({} if gpu is None else {"gpu": gpu})
+    )
+
+
+class FakeTimer:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class TestGetPlanOffersByRequirements:
+    @pytest.fixture
+    def timer(self, monkeypatch: pytest.MonkeyPatch) -> FakeTimer:
+        timer = FakeTimer()
+        monkeypatch.setattr(
+            offers_services, "_plan_offers_cache", _create_plan_offers_cache(100, timer=timer)
+        )
+        return timer
+
+    @pytest.fixture
+    def aws_backend(self) -> Mock:
+        backend = Mock()
+        backend.TYPE = BackendType.AWS
+        backend.compute.return_value.get_offers.side_effect = lambda *args: [
+            get_instance_offer_with_availability(backend=BackendType.AWS)
+        ]
+        return backend
+
+    @pytest.fixture
+    def lease(self, monkeypatch: pytest.MonkeyPatch, aws_backend: Mock) -> Mock:
+        @asynccontextmanager
+        async def lease_project_backends(project):
+            yield [aws_backend]
+
+        lease = Mock(side_effect=lease_project_backends)
+        monkeypatch.setattr(
+            "dstack._internal.server.services.backends.cache.lease_project_backends", lease
+        )
+        return lease
+
+    @pytest.mark.asyncio
+    async def test_caches_offers_for_ttl(self, timer: FakeTimer, lease: Mock):
+        project = make_project()
+        offers = await get_plan_offers_by_requirements(
+            project, Profile(name="p"), make_requirements()
+        )
+        timer.now += offers_services._PLAN_OFFERS_TTL - 1
+        cached_offers = await get_plan_offers_by_requirements(
+            project, Profile(name="p"), make_requirements()
+        )
+        assert len(offers) == 1
+        assert cached_offers is offers
+        assert lease.call_count == 1
+        timer.now += 1
+        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        assert lease.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_caches_incomplete_offers_briefly(
+        self, timer: FakeTimer, lease: Mock, aws_backend: Mock
+    ):
+        failing_backend = Mock()
+        failing_backend.TYPE = BackendType.GCP
+        failing_backend.compute.return_value.get_offers.side_effect = BackendError("rate limited")
+
+        @asynccontextmanager
+        async def lease_project_backends(project):
+            yield [aws_backend, failing_backend]
+
+        lease.side_effect = lease_project_backends
+        project = make_project()
+        offers = await get_plan_offers_by_requirements(
+            project, Profile(name="p"), make_requirements()
+        )
+        assert len(offers) == 1
+        timer.now += offers_services._PLAN_OFFERS_INCOMPLETE_TTL - 1
+        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        assert lease.call_count == 1
+        timer.now += 1
+        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        assert lease.call_count == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("timer")
+    @pytest.mark.parametrize(
+        ("profile", "requirements", "kwargs"),
+        [
+            pytest.param(Profile(name="p"), make_requirements(gpu=1), {}, id="requirements"),
+            pytest.param(
+                Profile(name="p", regions=["us-east-1"]), make_requirements(), {}, id="regions"
+            ),
+            pytest.param(
+                Profile(name="p"), make_requirements(), {"max_offers": 10}, id="max_offers"
+            ),
+            pytest.param(Profile(name="p"), make_requirements(), {"blocks": 2}, id="blocks"),
+            pytest.param(
+                Profile(name="p"), make_requirements(), {"multinode": True}, id="multinode"
+            ),
+            pytest.param(
+                Profile(name="p"), make_requirements(), {"full_offers": True}, id="full_offers"
+            ),
+            pytest.param(
+                Profile(name="p"),
+                make_requirements(),
+                {"unallocated_resources": True},
+                id="unallocated_resources",
+            ),
+            pytest.param(
+                Profile(name="p", regions=[]), make_requirements(), {}, id="empty_vs_no_regions"
+            ),
+        ],
+    )
+    async def test_recomputes_for_different_inputs(
+        self, lease: Mock, profile: Profile, requirements: Requirements, kwargs: dict
+    ):
+        project = make_project()
+        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        await get_plan_offers_by_requirements(project, profile, requirements, **kwargs)
+        assert lease.call_count == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("timer")
+    async def test_ignores_profile_differences_not_affecting_offers(self, lease: Mock):
+        project = make_project()
+        await get_plan_offers_by_requirements(
+            project, Profile(name="p", regions=["us-east-1", "eu-west-1"]), make_requirements()
+        )
+        await get_plan_offers_by_requirements(
+            project,
+            Profile(name="other", idle_duration=600, regions=["eu-west-1", "us-east-1"]),
+            make_requirements(),
+        )
+        assert lease.call_count == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("timer")
+    async def test_caches_empty_offers(self, lease: Mock, aws_backend: Mock):
+        aws_backend.compute.return_value.get_offers.side_effect = lambda *args: []
+        project = make_project()
+        assert (
+            await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+            == []
+        )
+        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        assert lease.call_count == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("timer")
+    async def test_does_not_cache_errors(self, lease: Mock, aws_backend: Mock):
+        aws_backend.compute.return_value.get_offers.side_effect = [
+            iter_raising(RuntimeError("bug")),
+            [get_instance_offer_with_availability(backend=BackendType.AWS)],
+        ]
+        project = make_project()
+        with pytest.raises(RuntimeError):
+            await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        offers = await get_plan_offers_by_requirements(
+            project, Profile(name="p"), make_requirements()
+        )
+        assert len(offers) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("timer")
+    @pytest.mark.parametrize(
+        ("config", "auth"),
+        [
+            pytest.param('{"regions": ["us-west-2"]}', "{}", id="config"),
+            pytest.param("{}", '{"key": "rotated"}', id="auth"),
+        ],
+    )
+    async def test_recomputes_if_backend_changes(self, lease: Mock, config: str, auth: str):
+        project = make_project()
+        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        project.backends[0].config = config
+        project.backends[0].auth = DecryptedString(plaintext=auth)
+        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        assert lease.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_does_not_cache_results_over_limit(
+        self, lease: Mock, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(offers_services, "_plan_offers_cache", _create_plan_offers_cache(1))
+        project = make_project()
+        requirements = make_requirements()
+        lease_backends = [Mock(TYPE=BackendType.AWS), Mock(TYPE=BackendType.GCP)]
+        for backend in lease_backends:
+            backend.compute.return_value.get_offers.return_value = [
+                get_instance_offer_with_availability(backend=backend.TYPE)
+            ]
+
+        @asynccontextmanager
+        async def lease_project_backends(project):
+            yield lease_backends
+
+        lease.side_effect = lease_project_backends
+        await get_plan_offers_by_requirements(project, Profile(name="p"), requirements)
+        await get_plan_offers_by_requirements(project, Profile(name="p"), requirements)
+        assert lease.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_does_not_cache_if_disabled(self, lease: Mock, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(offers_services, "_plan_offers_cache", _create_plan_offers_cache(0))
+        project = make_project()
+        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        await get_plan_offers_by_requirements(project, Profile(name="p"), make_requirements())
+        assert lease.call_count == 2
 
 
 class TestPopNextOffer:

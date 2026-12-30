@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Dict, Iterable, List, Literal, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -190,7 +191,7 @@ async def _get_gpu_offers(
     skip_backend_offers = profile.creation_policy == CreationPolicy.REUSE
 
     instance_offers: list[tuple[InstanceModel, InstanceOfferWithAvailability]]
-    backend_offers: list[InstanceOfferWithAvailability]
+    backend_offers: Sequence[InstanceOfferWithAvailability]
     if profile.instances is not None:
         instance_offers = await get_targeted_instance_offers(
             session=session,
@@ -219,7 +220,7 @@ async def _get_gpu_offers(
             full_offers=full_offers,
             unallocated_resources=unallocated_resources,
         )
-    return [offer for _, offer in instance_offers] + backend_offers
+    return [*(offer for _, offer in instance_offers), *backend_offers]
 
 
 def _process_offers_into_backend_gpus(
