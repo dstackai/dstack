@@ -1,14 +1,25 @@
 import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Union, cast
+from typing import Any, Optional, Union, cast
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+import boto3
 import pytest
+from botocore.exceptions import ClientError
+from botocore.stub import Stubber
+from google.api_core.exceptions import ServiceUnavailable
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import compute_v1
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from dstack._internal.core.backends.aws.compute import AWSCompute
+from dstack._internal.core.backends.aws.models import AWSAccessKeyCreds, AWSConfig
+from dstack._internal.core.backends.gcp.compute import GCPCompute
+from dstack._internal.core.backends.gcp.models import GCPConfig, GCPDefaultCreds
+from dstack._internal.core.errors import ComputeError
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.configurations import (
     ServiceConfiguration,
@@ -24,8 +35,9 @@ from dstack._internal.core.models.runs import (
     RunStatus,
     RunTerminationReason,
 )
-from dstack._internal.core.models.volumes import VolumeStatus
+from dstack._internal.core.models.volumes import VolumeAttachmentData, VolumeStatus
 from dstack._internal.core.services.ssh.tunnel import SSHTunnel
+from dstack._internal.server.background.pipeline_tasks.instances import InstanceFetcher
 from dstack._internal.server.background.pipeline_tasks.jobs_terminating import (
     JOB_STOP_LOGS_TIMEOUT,
     JobTerminatingFetcher,
@@ -40,6 +52,7 @@ from dstack._internal.server.models import (
     JobModel,
     ServiceReplicaRegistrationModel,
     VolumeAttachmentModel,
+    VolumeModel,
 )
 from dstack._internal.server.schemas.runner import LogEvent, PullResponse
 from dstack._internal.server.services.runner.client import (
@@ -429,6 +442,134 @@ class TestJobTerminatingFetcher:
         assert oldest.lock_owner == JobTerminatingPipeline.__name__
         assert middle.lock_owner == JobTerminatingPipeline.__name__
         assert newest.lock_owner is None
+
+
+async def _create_terminating_job_with_volumes(
+    session: AsyncSession,
+    volume_names: list[str],
+    termination_reason: JobTerminationReason = JobTerminationReason.TERMINATED_BY_USER,
+    backend: BackendType = BackendType.AWS,
+) -> tuple[JobModel, InstanceModel]:
+    project = await create_project(session=session)
+    user = await create_user(session=session)
+    repo = await create_repo(session=session, project_id=project.id)
+    volumes = [
+        await create_volume(
+            session=session,
+            project=project,
+            user=user,
+            status=VolumeStatus.ACTIVE,
+            backend=backend,
+            configuration=get_volume_configuration(
+                name=name, backend=backend, region="us-central1"
+            ),
+            volume_provisioning_data=get_volume_provisioning_data(
+                volume_id=name, availability_zone="us-central1-a"
+            ),
+        )
+        for name in volume_names
+    ]
+    instance = await create_instance(
+        session=session,
+        project=project,
+        status=InstanceStatus.BUSY,
+        busy_blocks=1,
+        volumes=volumes,
+    )
+    for attachment in (await session.execute(select(VolumeAttachmentModel))).scalars():
+        attachment.attachment_data = VolumeAttachmentData(device_name="/dev/sdf").model_dump_json()
+    run = await create_run(session=session, project=project, repo=repo, user=user)
+    job = await create_job(
+        session=session,
+        run=run,
+        instance=instance,
+        # No hostname, so that the container is not stopped over SSH
+        job_provisioning_data=get_job_provisioning_data(
+            dockerized=True, backend=backend, hostname=None
+        ),
+        job_runtime_data=get_job_runtime_data(volume_names=volume_names),
+        status=JobStatus.TERMINATING,
+        termination_reason=termination_reason,
+    )
+    return job, instance
+
+
+async def _process_job_with_compute(
+    session: AsyncSession,
+    worker: JobTerminatingWorker,
+    job: JobModel,
+    compute: Any,
+    now: Optional[datetime] = None,
+):
+    _lock_job(job)
+    await session.commit()
+    backend_mock = Mock()
+    backend_mock.compute.return_value = compute
+    with (
+        patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backend_by_type",
+            mock_lease(backend_mock),
+        ),
+        patch(
+            "dstack._internal.server.background.pipeline_tasks.jobs_terminating.get_current_datetime",
+            get_current_datetime if now is None else lambda: now,
+        ),
+    ):
+        await worker.process(_job_to_pipeline_item(job))
+    await session.refresh(job)
+
+
+def _create_aws_compute(ec2_client: Any) -> AWSCompute:
+    compute = AWSCompute(
+        AWSConfig(creds=AWSAccessKeyCreds(access_key="a", secret_key="s"), regions=[])
+    )
+    compute.session = Mock()
+    compute.session.client.return_value = ec2_client
+    return compute
+
+
+class _FakeEC2Client:
+    def __init__(self, states: dict[str, str]):
+        self.states = states
+        self.rejected: set[str] = set()
+        self.requests: list[tuple[str, bool]] = []
+
+    def describe_volumes(self, VolumeIds: list[str]) -> dict:
+        return {
+            "Volumes": [
+                {"Attachments": [{"InstanceId": "instance_id", "State": self.states[v]}]}
+                for v in VolumeIds
+            ]
+        }
+
+    def detach_volume(self, VolumeId: str, InstanceId: str, Device: str, Force: bool):
+        self.requests.append((VolumeId, Force))
+        if VolumeId in self.rejected:
+            raise ClientError({"Error": {"Code": "RequestLimitExceeded"}}, "DetachVolume")
+
+    def pop_requests(self) -> list[tuple[str, bool]]:
+        requests, self.requests = sorted(self.requests), []
+        return requests
+
+
+async def _get_attached_volume_names(session: AsyncSession) -> list[str]:
+    res = await session.execute(
+        select(VolumeAttachmentModel).options(joinedload(VolumeAttachmentModel.volume))
+    )
+    return [va.volume.name for va in res.unique().scalars().all()]
+
+
+async def _get_volumes_last_job_processed_at(
+    session: AsyncSession,
+) -> dict[str, Optional[datetime]]:
+    res = await session.execute(select(VolumeModel).execution_options(populate_existing=True))
+    return {v.name: v.last_job_processed_at for v in res.scalars().all()}
+
+
+async def _count_volume_detached_events(session: AsyncSession) -> int:
+    return len(
+        [e for e in await list_events(session) if e.message == "Volume detached from instance"]
+    )
 
 
 @pytest.mark.asyncio
@@ -1797,6 +1938,356 @@ class TestJobTerminatingWorker:
         assert (EventTargetType.VOLUME, volume_1.id) in {
             (t.entity_type, t.entity_id) for t in detach_events[0].targets
         }
+
+    @pytest.mark.parametrize("error", [ComputeError("throttled"), RuntimeError("timeout")])
+    async def test_retries_failed_volume_detach_request(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker, error: Exception
+    ):
+        job, instance = await _create_terminating_job_with_volumes(session, ["vol-1"])
+        compute_mock = Mock(spec=ComputeMockSpec)
+        compute_mock.is_volume_detached.return_value = False
+        compute_mock.detach_volume.side_effect = error
+
+        for attempt in range(1, 4):
+            await _process_job_with_compute(session, worker, job, compute_mock)
+            assert job.status == JobStatus.TERMINATING
+            assert await _get_attached_volume_names(session) == ["vol-1"]
+            assert await _count_volume_detached_events(session) == 0
+            assert compute_mock.detach_volume.call_count == attempt
+        assert all(not c.kwargs["force"] for c in compute_mock.detach_volume.call_args_list)
+        await session.refresh(instance)
+        assert instance.status == InstanceStatus.IDLE
+        assert instance.busy_blocks == 0
+
+        compute_mock.is_volume_detached.return_value = True
+        await _process_job_with_compute(session, worker, job, compute_mock)
+        assert job.status == JobStatus.TERMINATED
+        assert compute_mock.detach_volume.call_count == 3
+        assert await _get_attached_volume_names(session) == []
+        assert await _count_volume_detached_events(session) == 1
+
+    @pytest.mark.parametrize("error", [ComputeError("throttled"), RuntimeError("timeout")])
+    async def test_does_not_detach_volume_if_status_check_fails(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker, error: Exception
+    ):
+        job, _ = await _create_terminating_job_with_volumes(
+            session, ["vol-1"], termination_reason=JobTerminationReason.ABORTED_BY_USER
+        )
+        # Long enough ago to force detach the volume if it is known to be attached
+        job.volumes_detached_at = get_current_datetime() - timedelta(minutes=2)
+        compute_mock = Mock(spec=ComputeMockSpec)
+        compute_mock.is_volume_detached.side_effect = error
+
+        await _process_job_with_compute(session, worker, job, compute_mock)
+
+        compute_mock.is_volume_detached.assert_called_once()
+        compute_mock.detach_volume.assert_not_called()
+        assert job.status == JobStatus.TERMINATING
+        assert await _get_attached_volume_names(session) == ["vol-1"]
+        assert await _count_volume_detached_events(session) == 0
+
+    async def test_retries_only_volumes_that_are_still_attached(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        job, _ = await _create_terminating_job_with_volumes(session, ["vol-1", "vol-2"])
+        attached = {"vol-1", "vol-2"}
+        requested = []
+
+        def detach_volume(volume, provisioning_data, force):
+            requested.append(volume.name)
+            if volume.name == "vol-2":
+                raise ComputeError("throttled")
+
+        compute_mock = Mock(spec=ComputeMockSpec)
+        compute_mock.detach_volume.side_effect = detach_volume
+        compute_mock.is_volume_detached.side_effect = lambda volume, provisioning_data: (
+            volume.name not in attached
+        )
+
+        # vol-1 is detaching, the request for vol-2 is rejected
+        await _process_job_with_compute(session, worker, job, compute_mock)
+        assert sorted(requested) == ["vol-1", "vol-2"]
+        assert sorted(await _get_attached_volume_names(session)) == ["vol-1", "vol-2"]
+
+        attached.remove("vol-1")
+        requested.clear()
+        await _process_job_with_compute(session, worker, job, compute_mock)
+        assert job.status == JobStatus.TERMINATING
+        assert requested == ["vol-2"]
+        assert await _get_attached_volume_names(session) == ["vol-2"]
+        last_used = await _get_volumes_last_job_processed_at(session)
+
+        requested.clear()
+        await _process_job_with_compute(session, worker, job, compute_mock)
+        assert job.status == JobStatus.TERMINATING
+        assert requested == ["vol-2"]
+        # Only the attached volume is still in use. The other one can be idle.
+        new_last_used = await _get_volumes_last_job_processed_at(session)
+        assert new_last_used["vol-1"] == last_used["vol-1"]
+        assert new_last_used["vol-2"] != last_used["vol-2"]
+
+        attached.clear()
+        await _process_job_with_compute(session, worker, job, compute_mock)
+        assert job.status == JobStatus.TERMINATED
+        assert await _get_attached_volume_names(session) == []
+        assert await _count_volume_detached_events(session) == 2
+
+    async def test_ignores_volume_that_replaced_detached_volume(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        job, _ = await _create_terminating_job_with_volumes(session, ["vol-1", "vol-2"])
+        attached = {"vol-2"}
+        compute_mock = Mock(spec=ComputeMockSpec)
+        compute_mock.is_volume_detached.side_effect = lambda volume, provisioning_data: (
+            volume.name not in attached
+        )
+        await _process_job_with_compute(session, worker, job, compute_mock)
+        assert await _get_attached_volume_names(session) == ["vol-2"]
+
+        res = await session.execute(
+            select(VolumeModel)
+            .where(VolumeModel.name == "vol-1")
+            .options(joinedload(VolumeModel.project), joinedload(VolumeModel.user))
+        )
+        old_volume = res.unique().scalar_one()
+        old_volume.deleted = True
+        new_volume = await create_volume(
+            session=session,
+            project=old_volume.project,
+            user=old_volume.user,
+            status=VolumeStatus.ACTIVE,
+            backend=BackendType.GCP,
+            configuration=get_volume_configuration(name="vol-1", backend=BackendType.GCP),
+            volume_provisioning_data=get_volume_provisioning_data(volume_id="new-vol-1"),
+        )
+
+        attached = {"vol-1"}
+        compute_mock.reset_mock()
+        await _process_job_with_compute(session, worker, job, compute_mock)
+        assert job.status == JobStatus.TERMINATED
+        checked = [c.kwargs["volume"].id for c in compute_mock.is_volume_detached.call_args_list]
+        assert new_volume.id not in checked
+        assert await _get_attached_volume_names(session) == []
+
+    async def test_instance_can_be_processed_while_volume_is_not_detached(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        job, instance = await _create_terminating_job_with_volumes(session, ["vol-1"])
+        compute_mock = Mock(spec=ComputeMockSpec)
+        compute_mock.is_volume_detached.return_value = False
+        await _process_job_with_compute(session, worker, job, compute_mock)
+        await session.refresh(instance)
+        assert instance.status == InstanceStatus.IDLE
+        instance.last_processed_at = get_current_datetime() - timedelta(minutes=1)
+        await session.commit()
+
+        await _process_job_with_compute(session, worker, job, compute_mock)
+        assert job.status == JobStatus.TERMINATING
+
+        instance_fetcher = InstanceFetcher(
+            queue=asyncio.Queue(),
+            queue_desired_minsize=1,
+            min_processing_interval=timedelta(seconds=7),
+            lock_timeout=timedelta(seconds=30),
+            heartbeater=Mock(),
+        )
+        assert [item.id for item in await instance_fetcher.fetch(limit=10)] == [instance.id]
+
+    async def test_retries_failed_aws_volume_detach(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        job, _ = await _create_terminating_job_with_volumes(session, ["vol-1"])
+        ec2_client = boto3.client(
+            "ec2", region_name="us-east-1", aws_access_key_id="a", aws_secret_access_key="s"
+        )
+        compute = _create_aws_compute(ec2_client)
+        soft_detach = {
+            "VolumeId": "vol-1",
+            "InstanceId": "instance_id",
+            "Device": "/dev/sdf",
+            "Force": False,
+        }
+
+        def volume_response(*attachment_states: str) -> dict:
+            attachments = [{"InstanceId": "instance_id", "State": s} for s in attachment_states]
+            return {"Volumes": [{"Attachments": attachments}]}
+
+        with Stubber(ec2_client) as stubber:
+            stubber.add_client_error(
+                "detach_volume", "RequestLimitExceeded", expected_params=soft_detach
+            )
+            await _process_job_with_compute(session, worker, job, compute)
+            assert job.status == JobStatus.TERMINATING
+
+            stubber.add_response("describe_volumes", volume_response("attached"))
+            stubber.add_response("detach_volume", {}, soft_detach)
+            await _process_job_with_compute(session, worker, job, compute)
+            assert job.status == JobStatus.TERMINATING
+
+            stubber.add_response("describe_volumes", volume_response("detaching"))
+            stubber.add_client_error("detach_volume", "IncorrectState")
+            await _process_job_with_compute(session, worker, job, compute)
+            assert job.status == JobStatus.TERMINATING
+            assert await _get_attached_volume_names(session) == ["vol-1"]
+
+            stubber.add_response("describe_volumes", volume_response())
+            await _process_job_with_compute(session, worker, job, compute)
+            stubber.assert_no_pending_responses()
+        assert job.status == JobStatus.TERMINATED
+        assert await _get_attached_volume_names(session) == []
+
+    @pytest.mark.parametrize("state", ["detaching", "busy"])
+    async def test_force_detaches_aws_volume_only_after_soft_detach_is_accepted(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker, state: str
+    ):
+        job, _ = await _create_terminating_job_with_volumes(session, ["vol-1"])
+        ec2_client = _FakeEC2Client({"vol-1": "attached"})
+        compute = _create_aws_compute(ec2_client)
+        ec2_client.rejected = {"vol-1"}
+        await _process_job_with_compute(session, worker, job, compute)
+        assert ec2_client.pop_requests() == [("vol-1", False)]
+
+        # AWS is available again after the force detach deadline
+        ec2_client.rejected = set()
+        now = get_current_datetime() + timedelta(minutes=10)
+        await _process_job_with_compute(session, worker, job, compute, now=now)
+        assert ec2_client.pop_requests() == [("vol-1", False)]
+
+        ec2_client.states["vol-1"] = state
+        await _process_job_with_compute(session, worker, job, compute, now=now)
+        assert ec2_client.pop_requests() == [("vol-1", True)]
+        assert job.status == JobStatus.TERMINATING
+
+    async def test_does_not_force_detach_aws_volume_if_attachment_is_not_seen(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        job, _ = await _create_terminating_job_with_volumes(session, ["vol-1"])
+        ec2_client = _FakeEC2Client({"vol-1": "attached"})
+        compute = _create_aws_compute(ec2_client)
+        ec2_client.rejected = {"vol-1"}
+        await _process_job_with_compute(session, worker, job, compute)
+        assert ec2_client.pop_requests() == [("vol-1", False)]
+
+        # The worker still sees the attachment, but the next read does not return it
+        ec2_client.rejected = set()
+        seen = ec2_client.describe_volumes(["vol-1"])
+        describe_volumes = Mock(side_effect=[seen, {"Volumes": [{"Attachments": []}]}])
+        now = get_current_datetime() + timedelta(minutes=10)
+        with patch.object(ec2_client, "describe_volumes", describe_volumes):
+            await _process_job_with_compute(session, worker, job, compute, now=now)
+        assert describe_volumes.call_count == 2
+        assert ec2_client.pop_requests() == [("vol-1", False)]
+        assert job.status == JobStatus.TERMINATING
+
+    async def test_force_detaches_aws_volume_stuck_in_attaching(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        job, _ = await _create_terminating_job_with_volumes(session, ["vol-1"])
+        ec2_client = _FakeEC2Client({"vol-1": "attaching"})
+        compute = _create_aws_compute(ec2_client)
+        await _process_job_with_compute(session, worker, job, compute)
+        assert ec2_client.pop_requests() == [("vol-1", False)]
+        assert job.status == JobStatus.TERMINATING
+
+        now = get_current_datetime() + timedelta(minutes=10)
+        await _process_job_with_compute(session, worker, job, compute, now=now)
+        assert ec2_client.pop_requests() == [("vol-1", True)]
+        assert job.status == JobStatus.TERMINATING
+        assert await _get_attached_volume_names(session) == ["vol-1"]
+
+        ec2_client.states["vol-1"] = "detached"
+        await _process_job_with_compute(session, worker, job, compute, now=now)
+        assert job.status == JobStatus.TERMINATED
+        assert await _get_attached_volume_names(session) == []
+
+    async def test_force_detaches_aws_volume_while_other_volume_fails(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        job, _ = await _create_terminating_job_with_volumes(session, ["vol-1", "vol-2"])
+        ec2_client = _FakeEC2Client({"vol-1": "detaching", "vol-2": "attached"})
+        compute = _create_aws_compute(ec2_client)
+        ec2_client.rejected = {"vol-2"}
+        await _process_job_with_compute(session, worker, job, compute)
+        first_attempt_at = job.volumes_detached_at
+
+        now = get_current_datetime()
+        for minutes, force in [(1, False), (4, False), (10, True)]:
+            ec2_client.requests.clear()
+            await _process_job_with_compute(
+                session, worker, job, compute, now=now + timedelta(minutes=minutes)
+            )
+            assert ec2_client.pop_requests() == [("vol-1", force), ("vol-2", False)]
+        assert job.volumes_detached_at == first_attempt_at
+        assert job.status == JobStatus.TERMINATING
+
+    async def test_retries_failed_aws_volume_force_detach(
+        self, test_db, session: AsyncSession, worker: JobTerminatingWorker
+    ):
+        job, _ = await _create_terminating_job_with_volumes(session, ["vol-1"])
+        ec2_client = _FakeEC2Client({"vol-1": "detaching"})
+        compute = _create_aws_compute(ec2_client)
+        await _process_job_with_compute(session, worker, job, compute)
+        assert ec2_client.pop_requests() == [("vol-1", False)]
+
+        now = get_current_datetime() + timedelta(minutes=10)
+        ec2_client.rejected = {"vol-1"}
+        await _process_job_with_compute(session, worker, job, compute, now=now)
+        assert ec2_client.pop_requests() == [("vol-1", True)]
+
+        ec2_client.rejected = set()
+        await _process_job_with_compute(
+            session, worker, job, compute, now=now + timedelta(seconds=4)
+        )
+        assert ec2_client.pop_requests() == [("vol-1", True)]
+
+    @pytest.mark.parametrize(
+        ("error", "still_attached", "requests"),
+        [
+            pytest.param(ServiceUnavailable("unavailable"), True, 2, id="request-rejected"),
+            pytest.param(TimeoutError(), False, 1, id="detached-after-timeout"),
+        ],
+    )
+    async def test_retries_failed_gcp_volume_detach(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobTerminatingWorker,
+        monkeypatch: pytest.MonkeyPatch,
+        error: Exception,
+        still_attached: bool,
+        requests: int,
+    ):
+        job, _ = await _create_terminating_job_with_volumes(
+            session, ["vol-1"], backend=BackendType.GCP
+        )
+        monkeypatch.setattr(
+            "dstack._internal.core.backends.gcp.auth.authenticate",
+            Mock(return_value=(AnonymousCredentials(), None)),
+        )
+        compute = GCPCompute(GCPConfig(project_id="p", regions=[], creds=GCPDefaultCreds()))
+        compute.instances_client = Mock()
+        disk = compute_v1.AttachedDisk(
+            source="https://www.googleapis.com/compute/v1/projects/p/zones/us-central1-a/disks/vol-1"
+        )
+        compute.instances_client.get.return_value = compute_v1.Instance(disks=[disk])
+
+        compute.instances_client.detach_disk.side_effect = error
+        await _process_job_with_compute(session, worker, job, compute)
+        assert job.status == JobStatus.TERMINATING
+        assert await _get_attached_volume_names(session) == ["vol-1"]
+
+        compute.instances_client.detach_disk.side_effect = None
+        compute.instances_client.detach_disk.return_value.error_code = None
+        if still_attached:
+            await _process_job_with_compute(session, worker, job, compute)
+            assert job.status == JobStatus.TERMINATING
+            assert await _get_attached_volume_names(session) == ["vol-1"]
+
+        compute.instances_client.get.return_value = compute_v1.Instance(disks=[])
+        await _process_job_with_compute(session, worker, job, compute)
+        assert job.status == JobStatus.TERMINATED
+        assert await _get_attached_volume_names(session) == []
+        assert compute.instances_client.detach_disk.call_count == requests
 
     async def test_resets_job_for_retry_if_related_instance_is_locked(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker

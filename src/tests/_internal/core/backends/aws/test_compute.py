@@ -22,10 +22,18 @@ from dstack._internal.core.models.backends.spot_prices import (
 from dstack._internal.core.models.instances import InstanceOffer
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import JobProvisioningData, Requirements
+from dstack._internal.core.models.volumes import (
+    Volume,
+    VolumeAttachment,
+    VolumeAttachmentData,
+    VolumeInstance,
+)
 from dstack._internal.server.testing.common import (
     get_instance_configuration,
     get_instance_offer_with_availability,
     get_job_provisioning_data,
+    get_volume,
+    get_volume_configuration,
 )
 
 REGION = "us-east-1"
@@ -685,3 +693,73 @@ class TestGetSpotPriceHistory:
         assert compute.get_spot_price_history([period]) == [
             SpotPriceHistory(instance_id="i-1", prices=[SpotPrice(timestamp=_dt(12), price=1.24)])
         ]
+
+
+class TestIsVolumeDetached:
+    def test_true_if_volume_does_not_exist(self, compute: AWSCompute, ec2_client: Stubber):
+        ec2_client.add_client_error("describe_volumes", "InvalidVolume.NotFound")
+        assert compute.is_volume_detached(
+            volume=get_volume(
+                volume_id="vol-1", configuration=get_volume_configuration(region=REGION)
+            ),
+            provisioning_data=get_job_provisioning_data(),
+        )
+
+
+class TestDetachVolume:
+    @pytest.fixture
+    def volume(self) -> Volume:
+        return get_volume(
+            volume_id="vol-1",
+            configuration=get_volume_configuration(region=REGION),
+            attachments=[
+                VolumeAttachment(
+                    instance=VolumeInstance(
+                        name="instance", instance_num=0, instance_id="instance_id"
+                    ),
+                    attachment_data=VolumeAttachmentData(device_name="/dev/sdf"),
+                )
+            ],
+        )
+
+    @pytest.mark.parametrize(
+        ("state", "expected_force"),
+        [
+            ("attached", False),
+            ("detached", False),
+            (None, False),
+            ("attaching", True),
+            ("detaching", True),
+            ("busy", True),
+        ],
+    )
+    def test_forces_only_if_volume_is_stuck(
+        self,
+        compute: AWSCompute,
+        ec2_client: Stubber,
+        volume: Volume,
+        state: Optional[str],
+        expected_force: bool,
+    ):
+        attachments = [{"InstanceId": "other_instance_id", "State": "attached"}]
+        if state is not None:
+            attachments.append({"InstanceId": "instance_id", "State": state})
+        ec2_client.add_response("describe_volumes", {"Volumes": [{"Attachments": attachments}]})
+        ec2_client.add_response(
+            "detach_volume",
+            {},
+            {
+                "VolumeId": "vol-1",
+                "InstanceId": "instance_id",
+                "Device": "/dev/sdf",
+                "Force": expected_force,
+            },
+        )
+        compute.detach_volume(volume, get_job_provisioning_data(), force=True)
+
+    def test_sends_nothing_if_state_is_unknown(
+        self, compute: AWSCompute, ec2_client: Stubber, volume: Volume
+    ):
+        ec2_client.add_client_error("describe_volumes", "RequestLimitExceeded")
+        with pytest.raises(botocore.exceptions.ClientError, match="DescribeVolumes"):
+            compute.detach_volume(volume, get_job_provisioning_data(), force=True)

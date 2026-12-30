@@ -25,6 +25,9 @@ from dstack._internal.server.testing.common import (
     get_instance_configuration,
     get_instance_offer_with_availability,
     get_job_provisioning_data,
+    get_volume,
+    get_volume_configuration,
+    get_volume_provisioning_data,
 )
 
 PROJECT_ID = "test-project"
@@ -506,3 +509,76 @@ class TestDeleteResourceGroup:
         )
         with pytest.raises(ComputeError):
             compute.delete_resource_group(_get_resource_group())
+
+
+@pytest.mark.parametrize("is_tpu", [False, True], ids=["vm", "tpu"])
+class TestIsVolumeDetached:
+    def _is_volume_detached(self, compute: GCPCompute, is_tpu: bool) -> bool:
+        provisioning_data = get_job_provisioning_data(backend=BackendType.GCP)
+        provisioning_data.backend_data = json.dumps({"is_tpu": is_tpu})
+        return compute.is_volume_detached(
+            volume=get_volume(
+                volume_id="disk-1",
+                configuration=get_volume_configuration(
+                    backend=BackendType.GCP, region="us-central1"
+                ),
+                provisioning_data=get_volume_provisioning_data(
+                    volume_id="disk-1", availability_zone="us-central1-a"
+                ),
+            ),
+            provisioning_data=provisioning_data,
+        )
+
+    def _mock_get_instance(self, mocker, compute: GCPCompute, is_tpu: bool) -> Mock:
+        if is_tpu:
+            return mocker.patch.object(compute.tpu_client, "get_node")
+        return mocker.patch.object(compute.instances_client, "get")
+
+    def _assert_instance_requested(self, get_instance_mock: Mock, is_tpu: bool):
+        if is_tpu:
+            name = f"projects/{PROJECT_ID}/locations/us-central1-a/nodes/instance_id"
+            get_instance_mock.assert_called_once_with(tpu_v2.GetNodeRequest(name=name))
+        else:
+            get_instance_mock.assert_called_once_with(
+                project=PROJECT_ID, zone="us-central1-a", instance="instance_id"
+            )
+
+    @pytest.mark.parametrize(
+        ("disks", "expected"),
+        [
+            ([], True),
+            (["disk-10", "my-disk-1"], True),
+            (["boot", "disk-1"], False),
+        ],
+    )
+    def test_checks_instance_disks(self, mocker, is_tpu: bool, disks: list[str], expected: bool):
+        compute = _get_compute(mocker, regions=["us-central1"], tpu=is_tpu)
+        disk_paths = [f"projects/{PROJECT_ID}/zones/us-central1-a/disks/{d}" for d in disks]
+        if is_tpu:
+            instance = _get_tpu_node("instance_id")
+            instance.data_disks = [tpu_v2.AttachedDisk(source_disk=p) for p in disk_paths]
+        else:
+            instance = _get_vm("instance_id")
+            instance.disks = [
+                compute_v1.AttachedDisk(source=f"https://www.googleapis.com/compute/v1/{p}")
+                for p in disk_paths
+            ]
+        get_instance_mock = self._mock_get_instance(mocker, compute, is_tpu)
+        get_instance_mock.return_value = instance
+        assert self._is_volume_detached(compute, is_tpu) is expected
+        self._assert_instance_requested(get_instance_mock, is_tpu)
+
+    def test_true_if_instance_does_not_exist(self, mocker, is_tpu: bool):
+        compute = _get_compute(mocker, regions=["us-central1"], tpu=is_tpu)
+        get_instance_mock = self._mock_get_instance(mocker, compute, is_tpu)
+        get_instance_mock.side_effect = google.api_core.exceptions.NotFound("not found")
+        assert self._is_volume_detached(compute, is_tpu)
+        self._assert_instance_requested(get_instance_mock, is_tpu)
+
+    def test_raises_on_other_errors(self, mocker, is_tpu: bool):
+        compute = _get_compute(mocker, regions=["us-central1"], tpu=is_tpu)
+        self._mock_get_instance(
+            mocker, compute, is_tpu
+        ).side_effect = google.api_core.exceptions.ServiceUnavailable("unavailable")
+        with pytest.raises(google.api_core.exceptions.ServiceUnavailable):
+            self._is_volume_detached(compute, is_tpu)

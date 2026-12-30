@@ -516,7 +516,10 @@ async def _apply_process_result(
     ):
         result.instance_update_map = _InstanceUpdateMap()
     if result.instance_update_map is not None:
-        set_processed_update_map_fields(result.instance_update_map)
+        if job_model.instance_id is not None:
+            # Once the job is unassigned, only its volumes are left to detach. Retrying that must
+            # not count as processing the instance, or `InstancePipeline` may never pick it up.
+            set_processed_update_map_fields(result.instance_update_map)
         set_unlock_update_map_fields(result.instance_update_map)
 
     async with get_session_ctx() as session:
@@ -608,8 +611,7 @@ async def _apply_process_result(
             deleted_attachment_volume_ids = set(res.scalars().all())
             for volume_model in result.detached_volumes:
                 if volume_model.id not in deleted_attachment_volume_ids:
-                    # Only emit events for attachments deleted now. Volumes detached on earlier
-                    # passes are reported as detached again while other volumes are still detaching.
+                    # Only emit events for attachments deleted now.
                     continue
                 events.emit(
                     session,
@@ -1075,9 +1077,9 @@ async def _process_job_volumes_detaching(
     instance_model: InstanceModel,
 ) -> _ProcessResult:
     """
-    Called after job's volumes have been soft detached to check if they are detached.
+    Called after the first attempt to soft detach job's volumes to check if they are detached.
     Terminates the job when all the volumes are detached.
-    If the volumes fail to detach, force detaches them.
+    If the volumes are still attached, soft detaches them again and eventually force detaches them.
     """
     result = _ProcessResult(instance_update_map=_InstanceUpdateMap())
     jpd = get_or_error(get_job_provisioning_data(job_model))
@@ -1103,6 +1105,11 @@ async def _detach_job_volumes(
     volume_models = await _load_job_volume_models(
         job_model=job_model, instance_model=instance_model
     )
+    if job_model.volumes_detached_at is not None:
+        # Volumes detached on earlier passes are no longer used by the job. They may even be
+        # deleted and replaced by other volumes with the same names.
+        attached_volume_ids = {va.volume_id for va in instance_model.volume_attachments}
+        volume_models = [v for v in volume_models if v.id in attached_volume_ids]
     volume_update_rows = _get_volume_update_rows(volume_models)
     if len(volume_models) == 0:
         return volume_update_rows, _VolumeDetachResult(all_detached=True)
@@ -1248,10 +1255,11 @@ async def _detach_volume_from_job_instance(
     volume_model: VolumeModel,
     run_termination_reason: Optional[RunTerminationReason],
 ) -> bool:
-    detached = True
     volume = volume_model_to_volume(volume_model)
     if volume.provisioning_data is None or not volume.provisioning_data.detachable:
-        return detached
+        return True
+    # The volume is detached only if the backend says so. If any call below fails, retry later.
+    detached = False
     compute = backend.compute()
     assert isinstance(compute, ComputeWithVolumeSupport)
     try:
@@ -1273,21 +1281,24 @@ async def _detach_volume_from_job_instance(
                 volume=volume,
                 provisioning_data=jpd,
             )
-            if not detached and _should_force_detach_volume(
-                job_model=job_model,
-                run_termination_reason=run_termination_reason,
-                volume_detach_duration=job_spec.volume_detach_duration,
-            ):
-                logger.info(
-                    "Force detaching volume %s from %s",
-                    volume_model.name,
-                    instance_model.name,
+            if not detached:
+                force = _should_force_detach_volume(
+                    job_model=job_model,
+                    run_termination_reason=run_termination_reason,
+                    volume_detach_duration=job_spec.volume_detach_duration,
                 )
+                if force:
+                    logger.info(
+                        "Force detaching volume %s from %s",
+                        volume_model.name,
+                        instance_model.name,
+                    )
+                # The previous request may have failed, so request again even if not forcing yet.
                 await common.run_async(
                     compute.detach_volume,
                     volume=volume,
                     provisioning_data=jpd,
-                    force=True,
+                    force=force,
                 )
     except BackendError as e:
         logger.error(
