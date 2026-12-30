@@ -209,7 +209,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `Qwen/Qwen
         image: lmsysorg/sglang:v1.0.1
         commands:
           - |
-            python -m sglang.launch_server \
+            exec python -m sglang.launch_server \
               --model-path $MODEL_ID \
               --tp $DSTACK_GPUS_NUM \
               --ep $DSTACK_GPUS_NUM \
@@ -221,6 +221,8 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `Qwen/Qwen
               --reasoning-parser auto \
               --host 0.0.0.0 \
               --port 8000
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         resources:
           gpu: H200:4
           disk: 500GB..
@@ -290,7 +292,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `Qwen/Qwen
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           # vLLM binds the KV events endpoint only if it's a wildcard address, otherwise it connects
           - |
-            python3 -m dynamo.vllm \
+            exec python3 -m dynamo.vllm \
               --model $MODEL_ID \
               --tensor-parallel-size $DSTACK_GPUS_NUM \
               --enable-expert-parallel \
@@ -299,6 +301,8 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `Qwen/Qwen
               --kv-cache-dtype fp8 \
               --attention-config.indexer_kv_dtype fp8 \
               --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         worker: true
         resources:
           gpu: H200:4
@@ -313,6 +317,8 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `Qwen/Qwen
     ```
 
     </div>
+
+Worker groups set `stop_commands` and `stop_duration`, so that workers stop gracefully, for example, when a [rolling deployment](#rolling-deployment) replaces them. See [Stop commands](#stop-commands).
 
 ??? info "No CPU-node fleets"
     When your fleet does not have a dedicated CPU-only node to host a standalone router, you can co-locate the router with
@@ -390,7 +396,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `Qwen/Qwen
 
     To match router workers to replicas, `dstack` reads the worker ID from the metrics of the Dynamo system server, so it sets `DYN_SYSTEM_PORT` to the service `port` in worker groups. Dynamo rejects system ports above 32767, so the service `port` must be 32767 or lower.
 
-    If a new worker's model configuration differs from that of the current workers, for example, in `--max-model-len`, the router routes requests to it only once all current workers are gone. `dstack` considers such a worker ready right away, so that the rolling deployment can replace the current workers, and reports it with an event. Until the last current worker stops, only the current workers serve requests. Once it stops, requests fail until the router switches to the new workers. The router switches once the worker has shut down, which Dynamo delays by a grace period, 5 seconds by default. If the worker exits without shutting down, for example, because it is killed after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration), its model configuration stays registered until its lease expires, up to 30 seconds later. A vLLM worker can also exit that way during the grace period, because `SIGINT` stops its engine process too. To make the switch almost immediate, add `export DYN_GRACEFUL_SHUTDOWN_GRACE_PERIOD_SECS=0` to the `commands` of worker groups. Each worker group, such as prefill or decode workers, switches separately, so with several groups requests can fail for longer, until the last group switches.
+    If a new worker's model configuration differs from that of the current workers, for example, in `--max-model-len`, the router routes requests to it only once all current workers are gone. `dstack` considers such a worker ready right away, so that the rolling deployment can replace the current workers, and reports it with an event. Until the last current worker stops, only the current workers serve requests. Once it stops, requests fail until the router switches to the new workers. The router switches once the worker has shut down, which Dynamo delays by a grace period, 5 seconds by default. If the worker exits without shutting down, for example, because it is killed after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration), its model configuration stays registered until its lease expires, up to 30 seconds later. A vLLM worker that gets `SIGINT` can also exit that way during the grace period, because `SIGINT` stops its engine process too. [`stop_commands`](#stop-commands) that send `SIGTERM` to the worker alone, as in the example above, avoid that. To make the switch almost immediate, add `export DYN_GRACEFUL_SHUTDOWN_GRACE_PERIOD_SECS=0` to the `commands` of worker groups. Each worker group, such as prefill or decode workers, switches separately, so with several groups requests can fail for longer, until the last group switches.
 
     A rolling deployment can set `worker` on an existing group, but cannot unset it.
 
@@ -453,7 +459,7 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
         image: lmsysorg/sglang:v1.0.1
         commands:
           - |
-            python -m sglang.launch_server \
+            exec python -m sglang.launch_server \
               --model-path $MODEL_ID \
               --trust-remote-code \
               --disaggregation-mode prefill \
@@ -461,6 +467,8 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
               --host 0.0.0.0 \
               --port 8000 \
               --disaggregation-bootstrap-port 8998
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         resources:
           gpu: H200
           disk: 200GB..
@@ -469,13 +477,15 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
         image: lmsysorg/sglang:v1.0.1
         commands:
           - |
-            python -m sglang.launch_server \
+            exec python -m sglang.launch_server \
               --model-path $MODEL_ID \
               --trust-remote-code \
               --disaggregation-mode decode \
               --disaggregation-transfer-backend nixl \
               --host 0.0.0.0 \
               --port 8000
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         resources:
           gpu: H200
           disk: 200GB..
@@ -524,10 +534,11 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
             commands:
               - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
               - |
-                python3 -m vllm.entrypoints.grpc_server \
+                exec python3 -m vllm.entrypoints.grpc_server \
                   --model $MODEL_ID \
                   --host 0.0.0.0 \
                   --port 8000 \
+                  --shutdown-timeout 45 \
                   --tensor-parallel-size $DSTACK_GPUS_NUM \
                   --enable-expert-parallel \
                   --moe-backend triton \
@@ -535,6 +546,8 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
                   --kv-cache-dtype fp8 \
                   --attention-config.indexer_kv_dtype fp8 \
                   --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}'
+            stop_commands: kill -TERM $DSTACK_JOB_PID
+            stop_duration: 1m
             resources:
               gpu: H200:4
               disk: 300GB..
@@ -544,10 +557,11 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
             commands:
               - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
               - |
-                python3 -m vllm.entrypoints.grpc_server \
+                exec python3 -m vllm.entrypoints.grpc_server \
                   --model $MODEL_ID \
                   --host 0.0.0.0 \
                   --port 8000 \
+                  --shutdown-timeout 45 \
                   --tensor-parallel-size $DSTACK_GPUS_NUM \
                   --enable-expert-parallel \
                   --moe-backend triton \
@@ -555,6 +569,8 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
                   --kv-cache-dtype fp8 \
                   --attention-config.indexer_kv_dtype fp8 \
                   --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
+            stop_commands: kill -TERM $DSTACK_JOB_PID
+            stop_duration: 1m
             resources:
               gpu: H200:4
               disk: 300GB..
@@ -625,7 +641,7 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
           - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
           # vLLM binds the KV events endpoint only if it's a wildcard address, otherwise it connects
           - |
-            python3 -m dynamo.vllm \
+            exec python3 -m dynamo.vllm \
               --model $MODEL_ID \
               --tensor-parallel-size $DSTACK_GPUS_NUM \
               --enable-expert-parallel \
@@ -636,6 +652,8 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
               --disaggregation-mode prefill \
               --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}' \
               --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         worker: true
         resources:
           gpu: H200:4
@@ -648,7 +666,7 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
           - |
-            python3 -m dynamo.vllm \
+            exec python3 -m dynamo.vllm \
               --model $MODEL_ID \
               --tensor-parallel-size $DSTACK_GPUS_NUM \
               --enable-expert-parallel \
@@ -658,6 +676,8 @@ Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3
               --attention-config.indexer_kv_dtype fp8 \
               --disaggregation-mode decode \
               --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         worker: true
         resources:
           gpu: H200:4
@@ -716,7 +736,7 @@ groups:
     image: lmsysorg/sglang-rocm:v1.0.1-rocm720-mi30x
     commands:
       - |
-        python3 -m sglang.launch_server \
+        exec python3 -m sglang.launch_server \
           --model $MODEL_ID \
           --disaggregation-mode prefill \
           --disaggregation-transfer-backend mooncake \
@@ -725,6 +745,8 @@ groups:
           --trust-remote-code \
           --disaggregation-ib-device $RDMA_DEVICES \
           --disaggregation-bootstrap-port 8998
+    stop_commands: kill -TERM $DSTACK_JOB_PID
+    stop_duration: 1m
     resources:
       gpu: MI300X
       disk: 250GB..
@@ -733,7 +755,7 @@ groups:
     image: lmsysorg/sglang-rocm:v1.0.1-rocm720-mi30x
     commands:
       - |
-        python3 -m sglang.launch_server \
+        exec python3 -m sglang.launch_server \
           --model $MODEL_ID \
           --disaggregation-mode decode \
           --disaggregation-transfer-backend mooncake \
@@ -741,6 +763,8 @@ groups:
           --port 30000 \
           --trust-remote-code \
           --disaggregation-ib-device $RDMA_DEVICES
+    stop_commands: kill -TERM $DSTACK_JOB_PID
+    stop_duration: 1m
     resources:
       gpu: MI300X
       disk: 250GB..
@@ -875,6 +899,17 @@ port: 8000
 `commands` run in a shell, so `DSTACK_JOB_PID` is the PID of that shell. `exec` replaces the shell with the last command, so that `DSTACK_JOB_PID` is the PID of the app.
 
 If `stop_commands` fail, the processes get `SIGINT` after all. Processes still running after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration) get `SIGKILL`, and so do `stop_commands` that are still running. Variables that `commands` set with `export` are not visible to `stop_commands`.
+
+With [replica groups](#replica-groups), set `stop_commands` in each group. A group can also set its own `stop_duration`, which takes precedence over the top-level one.
+
+??? info "Inference engines"
+    `SIGINT` reaches every process that `commands` start, so an engine's child processes may stop before the engine lets requests in progress finish. For example, with tensor parallelism, vLLM's GPU worker processes exit right away. Engines expect `SIGTERM` sent to their main process only, as Kubernetes does. To stop an engine this way, start it with `exec` and set `stop_commands: kill -TERM $DSTACK_JOB_PID`, as the [router](#router) examples do. On `SIGTERM`:
+
+    * SGLang waits for the requests in progress to finish.
+    * vLLM waits for the requests in progress for up to `--shutdown-timeout` seconds, `0` by default.
+    * Dynamo workers unregister from the router right away and shut down after a grace period, `DYN_GRACEFUL_SHUTDOWN_GRACE_PERIOD_SECS`, 5 seconds by default.
+
+    Set `stop_duration` to cover that and the engine's own shutdown, with 5 seconds to spare: processes still running 5 seconds before `stop_duration` ends get `SIGHUP`, which stops most engines.
 
 ### Environment variables
 
