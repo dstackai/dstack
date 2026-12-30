@@ -46,7 +46,7 @@ class ExportedModelPrices(CoreModel):
 class ExportedModelQuotas(CoreModel):
     """
     Quotas of an exported model. Each importer project of the export gets them separately.
-    Token quotas count input tokens, cached ones included, plus output tokens.
+    Token quotas count input tokens that are not cached plus output tokens.
     `None` means no quota.
     """
 

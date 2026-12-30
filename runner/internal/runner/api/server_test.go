@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +24,9 @@ type fakeExecutor struct {
 	mu              sync.RWMutex
 	state           string
 	jobSubmissionId string
+	lastUpdated     int64
 	wsLogs          []schemas.LogEvent
+	stopDuration    time.Duration
 }
 
 func (e *fakeExecutor) SetJob(schemas.SubmitBody)                {}
@@ -34,12 +37,16 @@ func (e *fakeExecutor) JobInfo() (string, string)                { return "", ""
 func (e *fakeExecutor) Run(context.Context) error                { return nil }
 func (e *fakeExecutor) Finalize(context.Context)                 {}
 
-func (e *fakeExecutor) GetHistory(int64) *schemas.PullResponse  { return &schemas.PullResponse{} }
+func (e *fakeExecutor) GetHistory(int64) *schemas.PullResponse {
+	return &schemas.PullResponse{LastUpdated: e.lastUpdated}
+}
 func (e *fakeExecutor) GetJobWsLogsHistory() []schemas.LogEvent { return e.wsLogs }
 
 func (e *fakeExecutor) GetRunnerState() string      { return e.state }
 func (e *fakeExecutor) SetRunnerState(state string) { e.state = state }
 func (e *fakeExecutor) GetJobSubmissionId() string  { return e.jobSubmissionId }
+
+func (e *fakeExecutor) SetStopDuration(d time.Duration) { e.stopDuration = d }
 
 func (e *fakeExecutor) SetJobState(context.Context, schemas.JobState) {}
 func (e *fakeExecutor) SetJobStateWithTerminationReason(
@@ -61,9 +68,14 @@ func newTestServer(t *testing.T, state string) *Server {
 
 func pull(t *testing.T, s *Server) {
 	t.Helper()
+	pullAfter(t, s, 0)
+}
+
+func pullAfter(t *testing.T, s *Server, timestamp int64) {
+	t.Helper()
 	_, err := s.pullGetHandler(
 		httptest.NewRecorder(),
-		httptest.NewRequest(http.MethodGet, "/api/pull", nil),
+		httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/pull?timestamp=%d", timestamp), nil),
 	)
 	require.NoError(t, err)
 }
@@ -81,7 +93,7 @@ func TestPullGetHandler_RepeatedFinalPulls(t *testing.T) {
 	select {
 	case <-s.pullDoneCh:
 	default:
-		t.Fatal("pullDoneCh must be closed after a pull in the WaitLogsFinished state")
+		t.Fatal("pullDoneCh must be closed after a pull for what comes after the final state")
 	}
 }
 
@@ -102,7 +114,31 @@ func TestPullGetHandler_ConcurrentFinalPulls(t *testing.T) {
 	select {
 	case <-s.pullDoneCh:
 	default:
-		t.Fatal("pullDoneCh must be closed after a pull in the WaitLogsFinished state")
+		t.Fatal("pullDoneCh must be closed after a pull for what comes after the final state")
+	}
+}
+
+// The answer with the final state may get lost on its way to the dstack server, which then
+// repeats the pull. Exiting right after that answer would leave no one to repeat the pull to,
+// and the job would end as unreachable.
+func TestPullGetHandler_LostFinalAnswerKeepsPullDoneOpen(t *testing.T) {
+	s := newTestServer(t, executor.WaitLogsFinished)
+	s.executor.(*fakeExecutor).lastUpdated = 2
+
+	for range 2 { // the first answer is lost, the dstack server asks for the same again
+		pullAfter(t, s, 1)
+		select {
+		case <-s.pullDoneCh:
+			t.Fatal("pullDoneCh must stay open until a pull asks for what comes after the final state")
+		default:
+		}
+	}
+
+	pullAfter(t, s, 2)
+	select {
+	case <-s.pullDoneCh:
+	default:
+		t.Fatal("pullDoneCh must be closed after a pull for what comes after the final state")
 	}
 }
 
@@ -210,12 +246,14 @@ func requireWsStreamsDone(t *testing.T, done <-chan interface{}) {
 }
 
 // /api/stop must not turn the next pull into the final one. The job is still stopping -- the
-// runner has up to killDelay before the command is killed -- and the state it will report does
-// not exist yet. Treating that pull as final lets the runner exit before handing the state
+// runner gives it the stop duration before the command is killed -- and the state it will
+// report does not exist yet. Treating that pull as final lets the runner exit before handing the state
 // over, and the server ends the job as unreachable instead.
 func TestStop_DoesNotMarkLogsFinished(t *testing.T) {
 	s := newTestServer(t, executor.ServeLogs)
 	s.cancelRun = func() {} // set by runPostHandler in production
+	// The final state has not been pulled yet, and after /api/stop no pull asks beyond it
+	s.executor.(*fakeExecutor).lastUpdated = 1
 
 	_, err := s.stopPostHandler(
 		httptest.NewRecorder(),
@@ -269,6 +307,38 @@ func TestStop_JobSubmissionScoped(t *testing.T) {
 
 			require.Equal(t, tc.status, rec.Code)
 			require.Equal(t, tc.stopped, stopped)
+		})
+	}
+}
+
+// The server says how long the job has to exit. Servers that predate `stop_duration` don't, and
+// their jobs keep the default.
+func TestStop_StopDuration(t *testing.T) {
+	cases := []struct {
+		name         string
+		query        string
+		status       int
+		stopDuration time.Duration
+	}{
+		{"seconds", "?stop_duration=60", http.StatusOK, time.Minute},
+		{"zero", "?stop_duration=0", http.StatusOK, 0},
+		{"off", "?stop_duration=off", http.StatusOK, executor.UnlimitedStopDuration},
+		{"not sent", "", http.StatusOK, executor.DefaultStopDuration},
+		{"negative", "?stop_duration=-1", http.StatusBadRequest, 0},
+		{"not a number", "?stop_duration=1m", http.StatusBadRequest, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestServer(t, executor.ServeLogs)
+			stopped := false
+			s.cancelRun = func() { stopped = true }
+
+			rec := httptest.NewRecorder()
+			s.srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/stop"+tc.query, nil))
+
+			require.Equal(t, tc.status, rec.Code)
+			require.Equal(t, tc.status == http.StatusOK, stopped)
+			require.Equal(t, tc.stopDuration, s.executor.(*fakeExecutor).stopDuration)
 		})
 	}
 }

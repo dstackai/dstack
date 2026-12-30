@@ -1,7 +1,7 @@
 import itertools
 import json
 from collections.abc import Mapping
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Literal, Optional, Tuple, Union
 from uuid import UUID
 
 import httpx2
@@ -16,7 +16,12 @@ from dstack._internal.core.errors import (
 )
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import validate_json_extra_ignore
-from dstack._internal.core.models.configurations import RunConfigurationType
+from dstack._internal.core.models.configurations import (
+    RunConfigurationType,
+    ServiceConfiguration,
+    TaskConfiguration,
+)
+from dstack._internal.core.models.profiles import DEFAULT_STOP_DURATION
 from dstack._internal.core.models.runs import (
     ImagePullProgress,
     Job,
@@ -346,14 +351,17 @@ def job_spec_updatable_in_place(old_job_spec: JobSpec, new_job_spec: JobSpec) ->
     """
     if old_job_spec == new_job_spec:
         return True
+    new_job_spec = new_job_spec.model_copy(deep=True)
+    # Only read by the server when the job's volumes are detached, so a running job never needs
+    # a redeployment for it. It can only differ for jobs submitted by older servers, which derived
+    # it from `stop_duration`: the run's `volume_detach_duration` cannot be updated.
+    new_job_spec.volume_detach_duration = old_job_spec.volume_detach_duration
     # Older servers always resolved `cpu.arch` to a specific value. Now an unset `arch` means
     # "any architecture supported by the image", so a specific value -> None change only widens
     # the requirements -- an already provisioned job still satisfies them. Without this check,
     # re-applying an unchanged configuration after a server upgrade would trigger redeployment.
-    if new_job_spec.requirements.resources.cpu.arch is not None:
-        return False
-    new_job_spec = new_job_spec.model_copy(deep=True)
-    new_job_spec.requirements.resources.cpu.arch = old_job_spec.requirements.resources.cpu.arch
+    if new_job_spec.requirements.resources.cpu.arch is None:
+        new_job_spec.requirements.resources.cpu.arch = old_job_spec.requirements.resources.cpu.arch
     return old_job_spec == new_job_spec
 
 
@@ -384,17 +392,59 @@ _job_configurator_classes = [
 _configuration_type_to_configurator_class_map = {c.TYPE: c for c in _job_configurator_classes}
 
 
-async def stop_runner(job_model: JobModel, instance_model: InstanceModel):
+def get_job_stop_duration(run_spec: RunSpec, job_spec: JobSpec) -> Optional[int]:
     """
-    Stops the runner using a preloaded instance model.
-    `instance_model.project` must be loaded because SSH key resolution uses the project keys.
+    Returns how long, in seconds, the job has to exit after it is asked to stop, before it is
+    killed, or `None` for no limit. The job's group `stop_duration` takes precedence over the
+    run's one.
+
+    The run spec should be the run's current one rather than the one the job was submitted
+    with, so that a value updated in place applies to jobs that are already running. A job whose
+    group is no longer in the run spec, e.g., removed or renamed, gets the run's value.
+    """
+    stop_duration = _get_job_group_stop_duration(run_spec, job_spec)
+    if stop_duration is None:
+        stop_duration = run_spec.merged_profile.stop_duration
+    if stop_duration is None:
+        return DEFAULT_STOP_DURATION
+    if stop_duration == "off":
+        return None
+    return stop_duration
+
+
+def _get_job_group_stop_duration(
+    run_spec: RunSpec, job_spec: JobSpec
+) -> Optional[Union[Literal["off"], int]]:
+    configuration = run_spec.configuration
+    if isinstance(configuration, TaskConfiguration):
+        for node_group in configuration.node_groups:
+            if node_group.name == job_spec.node_group_name:
+                return node_group.stop_duration
+    elif isinstance(configuration, ServiceConfiguration):
+        for replica_group in configuration.replica_groups:
+            if replica_group.name == job_spec.replica_group:
+                return replica_group.stop_duration
+    return None
+
+
+async def stop_runner(
+    job_model: JobModel, instance_model: InstanceModel, stop_duration: Optional[int]
+):
+    """
+    Asks the runner to stop the job, giving it `stop_duration` seconds to exit before it is
+    killed, or as long as it takes if `None`. See `get_job_stop_duration()`.
+
+    Uses a preloaded instance model. `instance_model.project` must be loaded because SSH key
+    resolution uses the project keys.
     """
     ssh_private_keys = get_instance_ssh_private_keys(instance_model)
     jpd = get_job_provisioning_data(job_model)
     if jpd is not None:
         jrd = get_job_runtime_data(job_model)
         try:
-            await run_async(_stop_runner, ssh_private_keys, jpd, jrd, job_model, job_model)
+            await run_async(
+                _stop_runner, ssh_private_keys, jpd, jrd, job_model, job_model, stop_duration
+            )
         except PeerConnectionError as e:
             logger.debug("%s: failed to stop runner: %s", fmt(job_model), e)
 
@@ -403,11 +453,12 @@ async def stop_runner(job_model: JobModel, instance_model: InstanceModel):
 def _stop_runner(
     addresses: Mapping[int, client.LocalAddress],
     job_model: JobModel,
+    stop_duration: Optional[int],
 ):
     logger.debug("%s: stopping runner", fmt(job_model))
     runner_client = client.RunnerClient.from_address(addresses[DSTACK_RUNNER_HTTP_PORT])
     try:
-        runner_client.stop(job_model.id)
+        runner_client.stop(job_model.id, stop_duration)
     except client.RunnerJobSubmissionMismatchError:
         # The runner the job was submitted to is gone, and this one runs no job of ours to stop
         logger.debug("%s: runner no longer runs the job, nothing to stop", fmt(job_model))

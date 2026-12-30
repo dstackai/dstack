@@ -9,7 +9,9 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/dstackai/dstack/runner/internal/common/api"
 	"github.com/dstackai/dstack/runner/internal/common/log"
@@ -198,15 +200,48 @@ func (s *Server) pullGetHandler(w http.ResponseWriter, r *http.Request) (interfa
 		}
 	}
 
+	history := s.executor.GetHistory(timestamp)
 	if s.executor.GetRunnerState() == executor.WaitLogsFinished {
-		defer s.closePullDone()
+		// The answer with the final state and logs may get lost on its way: if there is no shim,
+		// it goes through this container's sshd, which does not outlive the runner. So they
+		// count as handed over only when the dstack server asks for what comes after them. Until
+		// then, it repeats the pull. After /api/stop, it pulls until the logs are drained and no
+		// more, so no such request would come.
+		if s.stopRequested || timestamp >= history.LastUpdated {
+			s.closePullDone()
+		}
 	}
-	return s.executor.GetHistory(timestamp), nil
+	return history, nil
 }
 
 func (s *Server) stopPostHandler(w http.ResponseWriter, r *http.Request) (interface{}, error) {
-	s.stop()
+	stopDuration, err := parseStopDuration(r.URL.Query())
+	if err != nil {
+		return nil, &api.Error{Status: http.StatusBadRequest, Err: err}
+	}
+	s.executor.Lock()
+	s.stopRequested = true
+	s.executor.Unlock()
+	s.stop(stopDuration)
 	return nil, nil
+}
+
+// parseStopDuration reads the `stop_duration` query parameter: whole seconds, or `off` for no
+// limit. Servers that predate it don't send it, and their jobs get the default.
+func parseStopDuration(query url.Values) (time.Duration, error) {
+	if !query.Has("stop_duration") {
+		return executor.DefaultStopDuration, nil
+	}
+	value := query.Get("stop_duration")
+	if value == "off" {
+		return executor.UnlimitedStopDuration, nil
+	}
+	// 32 bits keep any value well within time.Duration's range
+	seconds, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("invalid stop_duration %q: %w", value, err)
+	}
+	return time.Duration(seconds) * time.Second, nil
 }
 
 // jobSubmissionScoped refuses a request meant for another job submission than the runner's own,

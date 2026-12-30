@@ -646,9 +646,9 @@
             "title": "Exports",
             "name": "Name",
             "all_projects": "All projects",
-            "input_price": "Input price / 1M tokens",
-            "cached_input_price": "Cached input price / 1M tokens",
-            "output_price": "Output price / 1M tokens",
+            "input_price": "Input price",
+            "cached_input_price": "Cached input price",
+            "output_price": "Output price",
             "quotas": "Quotas",
             "empty_message_title": "No exports",
             "empty_message_text": "No exports to display."
@@ -896,6 +896,8 @@
     "billing": {
         "title": "Billing",
         "balance": "Balance",
+        "balance_duration": "Lasts {{duration}} at {{hourly_spending}} per hour",
+        "balance_next_auto_top_up": "Next automatic top-up in {{duration}} at {{hourly_spending}} per hour",
         "billing_history": "Billing history",
         "payment_method": "Payment method",
         "change_payment_method": "Change",

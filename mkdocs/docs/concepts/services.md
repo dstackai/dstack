@@ -23,23 +23,22 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 
     ```yaml
     type: service
-    name: qwen36
+    name: qwen4
     fleets: [my-fleet]
 
-    image: lmsysorg/sglang:v0.5.10.post1
+    image: lmsysorg/sglang:v1.0.1
     commands:
       - |
         sglang serve \
-          --model-path Qwen/Qwen3.6-27B \
+          --model-path Qwen/Qwen4-35B-A3B-FP8 \
+          --trust-remote-code \
           --host 0.0.0.0 \
           --port 30000 \
-          --tp $DSTACK_GPUS_NUM \
-          --mem-fraction-static 0.8 \
-          --context-length 262144 \
-          --reasoning-parser qwen3
+          --reasoning-parser auto \
+          --tool-call-parser auto
 
     port: 30000
-    model: Qwen/Qwen3.6-27B
+    model: Qwen/Qwen4-35B-A3B-FP8
 
     volumes:
       # Optional instance volume for model and runtime caches
@@ -52,7 +51,8 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 
     resources:
       shm_size: 16GB
-      gpu: H100:4
+      disk: 200GB..
+      gpu: RTXPRO6000:1
     ```
 
     </div>
@@ -63,24 +63,23 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
 
     ```yaml
     type: service
-    name: qwen36
+    name: qwen4
     fleets: [my-fleet]
 
-    image: lmsysorg/sglang:v0.5.10-rocm720-mi30x
+    image: lmsysorg/sglang-rocm:v1.0.1-rocm720-mi30x
 
     commands:
       - |
         sglang serve \
-          --model-path Qwen/Qwen3.6-27B \
+          --model-path Qwen/Qwen4-35B-A3B-FP8 \
+          --trust-remote-code \
           --host 0.0.0.0 \
           --port 30000 \
-          --tp $DSTACK_GPUS_NUM \
-          --mem-fraction-static 0.8 \
-          --context-length 262144 \
-          --reasoning-parser qwen3
+          --reasoning-parser auto \
+          --tool-call-parser auto
 
     port: 30000
-    model: Qwen/Qwen3.6-27B
+    model: Qwen/Qwen4-35B-A3B-FP8
 
     volumes:
       # Optional instance volume for model and runtime caches
@@ -92,11 +91,9 @@ The filename must end with `.dstack.yml` (e.g. `.dstack.yml` or `dev.dstack.yml`
     replicas: 1
 
     resources:
-      cpu: 52..
-      memory: 896GB..
       shm_size: 16GB
-      disk: 450GB..
-      gpu: MI300X:4
+      disk: 250GB..
+      gpu: MI300X:1
     ```
 
     </div>
@@ -119,15 +116,15 @@ To run a service, pass the configuration to [`dstack apply`](../reference/cli/ds
 ```shell
 $ dstack apply -f .dstack.yml
 
-Submit the run qwen36? [y/n]: y
+Submit the run qwen4? [y/n]: y
 
 Provisioning...
 ---> 100%
 
 Service is published at:
-  http://localhost:3000/proxy/services/main/qwen36/
-Model Qwen/Qwen3.6-27B is published at:
-  http://localhost:3000/proxy/services/main/qwen36/v1
+  http://localhost:3000/proxy/services/main/qwen4/
+Model Qwen/Qwen4-35B-A3B-FP8 is published at:
+  http://localhost:3000/proxy/services/main/qwen4/v1
 ```
 
 </div>
@@ -140,11 +137,11 @@ If you do not have a [gateway](gateways.md) created, the service endpoint will b
 <div class="termy">
 
 ```shell
-$ curl http://localhost:3000/proxy/services/main/qwen36/v1/chat/completions \
+$ curl http://localhost:3000/proxy/services/main/qwen4/v1/chat/completions \
     -H 'Content-Type: application/json' \
     -H 'Authorization: Bearer &lt;user token&gt;' \
     -d '{
-        "model": "Qwen/Qwen3.6-27B",
+        "model": "Qwen/Qwen4-35B-A3B-FP8",
         "messages": [
             {
                 "role": "user",
@@ -174,10 +171,12 @@ both are set per group.
 
 ### Router
 
-Router sits in front of inference backend workers (SGLang, vLLM, TensorRT-LLM) and decides
+Router sits in front of inference backend workers and decides
 which worker serves each request based on routing policy.
 
-Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/GLM-4.5-Air-FP8` with Dynamo on `H200`:
+> With the `smg` router, you can use SGLang and vLLM workers. With the `dynamo` router, you can use SGLang, vLLM, TensorRT-LLM, and TokenSpeed workers.
+
+Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `Qwen/Qwen3.8-Flash-Next-FP8` with Dynamo on `H200`:
 
 === "SMG"
 
@@ -186,7 +185,6 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
     ```yaml
     type: service
     name: qwen38-flash-next
-    image: lmsysorg/sglang:qwen38flashnext
 
     env:
       - HF_TOKEN
@@ -194,22 +192,24 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
     groups:
       - replicas: 1
+        python: 3.12
         commands:
-          - pip install smg
+          - pip install smg==1.17.1
           - |
             smg launch \
               --host 0.0.0.0 \
               --port 8000 \
-              --prefill-policy cache_aware
+              --policy cache_aware
         resources:
           cpu: 4
         router:
           type: smg
 
       - replicas: 2
+        image: lmsysorg/sglang:v1.0.1
         commands:
           - |
-            python -m sglang.launch_server \
+            exec python -m sglang.launch_server \
               --model-path $MODEL_ID \
               --tp $DSTACK_GPUS_NUM \
               --ep $DSTACK_GPUS_NUM \
@@ -221,8 +221,11 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
               --reasoning-parser auto \
               --host 0.0.0.0 \
               --port 8000
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         resources:
           gpu: H200:4
+          disk: 500GB..
 
     port: 8000
     model: Qwen/Qwen3.8-Flash-Next
@@ -241,11 +244,11 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
     ```yaml
     type: service
-    name: glm-45-air-dynamo
+    name: qwen38-flash-next-dynamo
 
     env:
       - HF_TOKEN
-      - MODEL_ID=zai-org/GLM-4.5-Air-FP8
+      - MODEL_ID=Qwen/Qwen3.8-Flash-Next-FP8
 
     groups:
       # The frontend and the workers discover each other via etcd
@@ -265,7 +268,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
       - name: frontend
         replicas: 1
-        # The vLLM image provides vLLM's GLM tool call and reasoning parsers
+        # The vLLM image provides vLLM's Qwen tool call and reasoning parsers
         image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
@@ -275,8 +278,8 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
               --router-mode kv \
               --dyn-chat-processor vllm \
               --enable-auto-tool-choice \
-              --tool-call-parser glm45 \
-              --reasoning-parser glm45
+              --tool-call-parser qwen3_coder \
+              --reasoning-parser qwen3
         router:
           type: dynamo
         resources:
@@ -289,17 +292,24 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           # vLLM binds the KV events endpoint only if it's a wildcard address, otherwise it connects
           - |
-            python3 -m dynamo.vllm \
+            exec python3 -m dynamo.vllm \
               --model $MODEL_ID \
-              --max-model-len 65536 \
+              --tensor-parallel-size $DSTACK_GPUS_NUM \
+              --enable-expert-parallel \
+              --moe-backend triton \
+              --gpu-memory-utilization 0.85 \
+              --kv-cache-dtype fp8 \
+              --attention-config.indexer_kv_dtype fp8 \
               --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         worker: true
         resources:
-          gpu: H200
-          disk: 200GB..
+          gpu: H200:4
+          disk: 300GB..
 
     port: 8000
-    model: zai-org/GLM-4.5-Air-FP8
+    model: Qwen/Qwen3.8-Flash-Next-FP8
 
     # Resubmit a failed replica, such as etcd, instead of failing the whole run
     retry:
@@ -307,6 +317,8 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
     ```
 
     </div>
+
+Worker groups set `stop_commands` and `stop_duration`, so that workers stop gracefully, for example, when a [rolling deployment](#rolling-deployment) replaces them. See [Stop commands](#stop-commands).
 
 ??? info "No CPU-node fleets"
     When your fleet does not have a dedicated CPU-only node to host a standalone router, you can co-locate the router with
@@ -317,8 +329,9 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
     ```yaml
     groups:
       - replicas: 1
+        image: lmsysorg/sglang:v1.0.1
         commands:
-          - pip install smg
+          - pip install smg==1.17.1
           # Worker
           - |
             python -m sglang.launch_server \
@@ -383,7 +396,7 @@ Below are examples for running `Qwen/Qwen3.8-Flash-Next` with SMG and `zai-org/G
 
     To match router workers to replicas, `dstack` reads the worker ID from the metrics of the Dynamo system server, so it sets `DYN_SYSTEM_PORT` to the service `port` in worker groups. Dynamo rejects system ports above 32767, so the service `port` must be 32767 or lower.
 
-    If a new worker's model configuration differs from that of the current workers, for example, in `--max-model-len`, the router routes requests to it only once all current workers are gone. `dstack` considers such a worker ready right away, so that the rolling deployment can replace the current workers, and reports it with an event. Until the last current worker stops, only the current workers serve requests. Once it stops, requests fail until the router notices that it's gone and switches to the new workers, which can take about 30 seconds. Each worker group, such as prefill or decode workers, switches separately, so with several groups requests can fail for longer, until the last group switches.
+    If a new worker's model configuration differs from that of the current workers, for example, in `--max-model-len`, the router routes requests to it only once all current workers are gone. `dstack` considers such a worker ready right away, so that the rolling deployment can replace the current workers, and reports it with an event. Until the last current worker stops, only the current workers serve requests. Once it stops, requests fail until the router switches to the new workers. The router switches once the worker has shut down, which Dynamo delays by a grace period, 5 seconds by default. If the worker exits without shutting down, for example, because it is killed after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration), its model configuration stays registered until its lease expires, up to 30 seconds later. A vLLM worker that gets `SIGINT` can also exit that way during the grace period, because `SIGINT` stops its engine process too. [`stop_commands`](#stop-commands) that send `SIGTERM` to the worker alone, as in the example above, avoid that. To make the switch almost immediate, add `export DYN_GRACEFUL_SHUTDOWN_GRACE_PERIOD_SECS=0` to the `commands` of worker groups. Each worker group, such as prefill or decode workers, switches separately, so with several groups requests can fail for longer, until the last group switches.
 
     A rolling deployment can set `worker` on an existing group, but cannot unset it.
 
@@ -412,7 +425,7 @@ Since 0.20.17, `dstack` supports serving a model using Prefill-Decode disaggrega
 
 #### NVIDIA
 
-Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
+Below are examples for running `Qwen/Qwen4-35B-A3B-FP8` with SMG and `Qwen/Qwen3.8-Flash-Next-FP8` with Dynamo on `H200`:
 
 === "SMG"
 
@@ -421,16 +434,16 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
     ```yaml
     type: service
     name: prefill-decode
-    image: lmsysorg/sglang:v0.5.10.post1
 
     env:
       - HF_TOKEN
-      - MODEL_ID=zai-org/GLM-4.5-Air-FP8
+      - MODEL_ID=Qwen/Qwen4-35B-A3B-FP8
 
     groups:
       - replicas: 1
+        python: 3.12
         commands:
-          - pip install smg
+          - pip install smg==1.17.1
           - |
             smg launch \
               --host 0.0.0.0 \
@@ -443,32 +456,42 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
           type: smg
 
       - replicas: 4
+        image: lmsysorg/sglang:v1.0.1
         commands:
           - |
-            python -m sglang.launch_server \
+            exec python -m sglang.launch_server \
               --model-path $MODEL_ID \
+              --trust-remote-code \
               --disaggregation-mode prefill \
               --disaggregation-transfer-backend nixl \
               --host 0.0.0.0 \
               --port 8000 \
               --disaggregation-bootstrap-port 8998
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         resources:
           gpu: H200
+          disk: 200GB..
 
       - replicas: 8
+        image: lmsysorg/sglang:v1.0.1
         commands:
           - |
-            python -m sglang.launch_server \
+            exec python -m sglang.launch_server \
               --model-path $MODEL_ID \
+              --trust-remote-code \
               --disaggregation-mode decode \
               --disaggregation-transfer-backend nixl \
               --host 0.0.0.0 \
               --port 8000
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         resources:
           gpu: H200
+          disk: 200GB..
 
     port: 8000
-    model: zai-org/GLM-4.5-Air-FP8
+    model: Qwen/Qwen4-35B-A3B-FP8
     ```
 
     </div>
@@ -476,7 +499,91 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
     > SMG workers connect to the router over HTTP or gRPC. The example above uses HTTP. SGLang workers support both modes; vLLM workers support gRPC only.
 
     ??? info "gRPC mode"
-        Over gRPC, workers run from SMG images that bundle a specific backend version (SGLang or vLLM), and `smg launch` needs `--enable-igw` and `--model-path` so the router can register the workers. See the full configurations in [SGLang PD disaggregation](../examples/inference/sglang.md#pd-disaggregation) and [vLLM PD disaggregation](../examples/inference/vllm.md#pd-disaggregation).
+        Over gRPC, workers run from SMG images that bundle a specific backend version (SGLang or vLLM), and `smg launch` needs `--enable-igw` and `--model-path` so the router can register the workers. Below is an example with vLLM workers running `Qwen/Qwen3.8-Flash-Next-FP8`:
+
+        <div editor-title="pd-grpc.dstack.yml">
+
+        ```yaml
+        type: service
+        name: prefill-decode
+
+        env:
+          - HF_TOKEN
+          - MODEL_ID=Qwen/Qwen3.8-Flash-Next-FP8
+
+        groups:
+          - replicas: 1
+            python: 3.12
+            commands:
+              - pip install smg==1.17.1
+              - |
+                smg launch \
+                  --pd-disaggregation \
+                  --model-path $MODEL_ID \
+                  --enable-igw \
+                  --host 0.0.0.0 \
+                  --port 8000 \
+                  --prefill-policy cache_aware
+            resources:
+              cpu: 4
+            router:
+              type: smg
+
+          - replicas: 4
+            image: ghcr.io/smg-project/smg:1.17.1-vllm-v0.35.0
+            commands:
+              - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
+              - |
+                exec python3 -m vllm.entrypoints.grpc_server \
+                  --model $MODEL_ID \
+                  --host 0.0.0.0 \
+                  --port 8000 \
+                  --shutdown-timeout 45 \
+                  --tensor-parallel-size $DSTACK_GPUS_NUM \
+                  --enable-expert-parallel \
+                  --moe-backend triton \
+                  --gpu-memory-utilization 0.85 \
+                  --kv-cache-dtype fp8 \
+                  --attention-config.indexer_kv_dtype fp8 \
+                  --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}'
+            stop_commands: kill -TERM $DSTACK_JOB_PID
+            stop_duration: 1m
+            resources:
+              gpu: H200:4
+              disk: 300GB..
+
+          - replicas: 8
+            image: ghcr.io/smg-project/smg:1.17.1-vllm-v0.35.0
+            commands:
+              - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
+              - |
+                exec python3 -m vllm.entrypoints.grpc_server \
+                  --model $MODEL_ID \
+                  --host 0.0.0.0 \
+                  --port 8000 \
+                  --shutdown-timeout 45 \
+                  --tensor-parallel-size $DSTACK_GPUS_NUM \
+                  --enable-expert-parallel \
+                  --moe-backend triton \
+                  --gpu-memory-utilization 0.85 \
+                  --kv-cache-dtype fp8 \
+                  --attention-config.indexer_kv_dtype fp8 \
+                  --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
+            stop_commands: kill -TERM $DSTACK_JOB_PID
+            stop_duration: 1m
+            resources:
+              gpu: H200:4
+              disk: 300GB..
+
+        port: 8000
+        model: Qwen/Qwen3.8-Flash-Next-FP8
+        ```
+
+        </div>
+
+        Use the same SMG version for the router and the worker images: the worker image bundles the SMG gRPC servicer, which must return the KV transfer parameters that the router relays from prefill to decode.
+
+        > To use the [Mooncake Transfer](https://github.com/kvcache-ai/Mooncake) backend, set `"kv_connector": "MooncakeConnector"` in `--kv-transfer-config`.
 
 === "Dynamo"
 
@@ -488,7 +595,7 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
 
     env:
       - HF_TOKEN
-      - MODEL_ID=zai-org/GLM-4.5-Air-FP8
+      - MODEL_ID=Qwen/Qwen3.8-Flash-Next-FP8
 
     groups:
       # The frontend and the workers discover each other via etcd
@@ -508,7 +615,7 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
 
       - name: frontend
         replicas: 1
-        # The vLLM image provides vLLM's GLM tool call and reasoning parsers
+        # The vLLM image provides vLLM's Qwen tool call and reasoning parsers
         image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0
         commands:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
@@ -518,8 +625,8 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
               --router-mode kv \
               --dyn-chat-processor vllm \
               --enable-auto-tool-choice \
-              --tool-call-parser glm45 \
-              --reasoning-parser glm45
+              --tool-call-parser qwen3_coder \
+              --reasoning-parser qwen3
         router:
           type: dynamo
         resources:
@@ -534,16 +641,23 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
           - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
           # vLLM binds the KV events endpoint only if it's a wildcard address, otherwise it connects
           - |
-            python3 -m dynamo.vllm \
+            exec python3 -m dynamo.vllm \
               --model $MODEL_ID \
-              --max-model-len 65536 \
+              --tensor-parallel-size $DSTACK_GPUS_NUM \
+              --enable-expert-parallel \
+              --moe-backend triton \
+              --gpu-memory-utilization 0.85 \
+              --kv-cache-dtype fp8 \
+              --attention-config.indexer_kv_dtype fp8 \
               --disaggregation-mode prefill \
               --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_producer"}' \
               --kv-events-config '{"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20080","enable_kv_cache_events":true}'
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         worker: true
         resources:
-          gpu: H200
-          disk: 200GB..
+          gpu: H200:4
+          disk: 300GB..
 
       - name: decode-worker
         replicas: 8
@@ -552,18 +666,25 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
           - export ETCD_ENDPOINTS=http://${{ groups[0].replicas[0].IP_ADDRESS }}:2379
           - export VLLM_NIXL_SIDE_CHANNEL_HOST=$DSTACK_MASTER_NODE_IP
           - |
-            python3 -m dynamo.vllm \
+            exec python3 -m dynamo.vllm \
               --model $MODEL_ID \
-              --max-model-len 65536 \
+              --tensor-parallel-size $DSTACK_GPUS_NUM \
+              --enable-expert-parallel \
+              --moe-backend triton \
+              --gpu-memory-utilization 0.85 \
+              --kv-cache-dtype fp8 \
+              --attention-config.indexer_kv_dtype fp8 \
               --disaggregation-mode decode \
               --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_consumer"}'
+        stop_commands: kill -TERM $DSTACK_JOB_PID
+        stop_duration: 1m
         worker: true
         resources:
-          gpu: H200
-          disk: 200GB..
+          gpu: H200:4
+          disk: 300GB..
 
     port: 8000
-    model: zai-org/GLM-4.5-Air-FP8
+    model: Qwen/Qwen3.8-Flash-Next-FP8
 
     # Resubmit a failed replica, such as etcd, instead of failing the whole run
     retry:
@@ -572,11 +693,14 @@ Below is an example for running `zai-org/GLM-4.5-Air-FP8` on `H200`:
 
     </div>
 
-    > With the `dynamo` router, you can use SGLang, vLLM, and TensorRT-LLM prefill and decode workers.
+    > With the `dynamo` router, you can use SGLang, vLLM, TensorRT-LLM, and TokenSpeed prefill and decode workers.
+
+??? info "vLLM workers"
+    `VLLM_NIXL_SIDE_CHANNEL_HOST` sets the address of the NIXL handshake listener, which the prefill worker also passes to the decode worker. It defaults to `localhost`, in which case the decode worker connects to itself instead of the prefill worker. `DSTACK_MASTER_NODE_IP` is the internal IP of the replica's instance.
 
 #### AMD
 
-The example below deploys `Qwen/Qwen2.5-72B-Instruct` on a multi-node cluster with AMD MI300X GPUs:
+The example below deploys `Qwen/Qwen4-35B-A3B-FP8` on a multi-node cluster with AMD MI300X GPUs:
 
 <div editor-title="amd-pd.dstack.yml">
 
@@ -584,23 +708,20 @@ The example below deploys `Qwen/Qwen2.5-72B-Instruct` on a multi-node cluster wi
 type: service
 name: amd-sglang-pd-service
 
-image: rocm/sgl-dev:v0.5.10.post1-rocm720-mi30x-20260427
 privileged: true
 
 env:
-  - MODEL_ID=Qwen/Qwen2.5-72B-Instruct
+  - MODEL_ID=Qwen/Qwen4-35B-A3B-FP8
   - HF_TOKEN
-  - SGLANG_USE_AITER=0
-  - SGLANG_ROCM_FUSED_DECODE_MLA=0
   - SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT=600
   - SGLANG_DISAGGREGATION_WAITING_TIMEOUT=600
   - RDMA_DEVICES=bnxt_re0,bnxt_re1,bnxt_re2,bnxt_re3,bnxt_re4,bnxt_re5,bnxt_re6,bnxt_re7
-  - NCCL_IB_DISABLE=1
 
 groups:
   - replicas: 1
+    python: 3.12
     commands:
-      - pip install smg
+      - pip install smg==1.17.1
       - |
         smg launch \
           --pd-disaggregation \
@@ -612,53 +733,44 @@ groups:
       type: smg
 
   - replicas: 2
+    image: lmsysorg/sglang-rocm:v1.0.1-rocm720-mi30x
     commands:
       - |
-        python3 -m sglang.launch_server \
+        exec python3 -m sglang.launch_server \
           --model $MODEL_ID \
           --disaggregation-mode prefill \
           --disaggregation-transfer-backend mooncake \
           --host 0.0.0.0 \
           --port 30000 \
-          --tp $DSTACK_GPUS_NUM \
           --trust-remote-code \
           --disaggregation-ib-device $RDMA_DEVICES \
-          --disaggregation-bootstrap-port 8998 \
-          --disable-radix-cache \
-          --disable-cuda-graph \
-          --disable-overlap-schedule \
-          --mem-fraction-static 0.8 \
-          --max-running-requests 1024
+          --disaggregation-bootstrap-port 8998
+    stop_commands: kill -TERM $DSTACK_JOB_PID
+    stop_duration: 1m
     resources:
-      gpu: MI300X:8
-      cpu: 96..
-      memory: 512GB..
+      gpu: MI300X
+      disk: 250GB..
 
   - replicas: 4
+    image: lmsysorg/sglang-rocm:v1.0.1-rocm720-mi30x
     commands:
       - |
-        python3 -m sglang.launch_server \
+        exec python3 -m sglang.launch_server \
           --model $MODEL_ID \
           --disaggregation-mode decode \
           --disaggregation-transfer-backend mooncake \
           --host 0.0.0.0 \
           --port 30000 \
-          --tp $DSTACK_GPUS_NUM \
           --trust-remote-code \
-          --disaggregation-ib-device $RDMA_DEVICES \
-          --disable-radix-cache \
-          --disable-cuda-graph \
-          --disable-overlap-schedule \
-          --decode-attention-backend triton \
-          --mem-fraction-static 0.8 \
-          --max-running-requests 1024
+          --disaggregation-ib-device $RDMA_DEVICES
+    stop_commands: kill -TERM $DSTACK_JOB_PID
+    stop_duration: 1m
     resources:
-      gpu: MI300X:8
-      cpu: 96..
-      memory: 512GB..
+      gpu: MI300X
+      disk: 250GB..
 
 port: 30000
-model: Qwen/Qwen2.5-72B-Instruct
+model: Qwen/Qwen4-35B-A3B-FP8
 
 volumes:
   - /usr/lib64/libibverbs/libbnxt_re-rdmav34.so:/usr/lib/x86_64-linux-gnu/libibverbs/libbnxt_re-rdmav34.so
@@ -675,6 +787,23 @@ volumes:
     PD disaggregation requires the service to run in a fleet with `placement` set to `cluster`, because the replicas require an interconnect between instances.
 
     While the prefill and decode replicas run on GPUs, the router replica requires a CPU instance in the same cluster.
+
+    For production, use instances with RDMA (InfiniBand or RoCE). Without RDMA, NIXL transfers the KV cache over TCP, which works but may be slower than recomputing the prompt on the decode worker.
+
+??? info "Instances without RDMA"
+    If an instance has both a private and a public network interface and no RDMA, UCX (the default NIXL transport) may advertise the public address, which may be unreachable from other instances. In this case, restrict UCX to the interface that has the instance's internal IP by adding the following command before starting the worker:
+
+    ```yaml
+    - |
+      export UCX_NET_DEVICES=$(python3 -c '
+      import os, psutil
+      ip = os.environ["DSTACK_MASTER_NODE_IP"]
+      ifaces = psutil.net_if_addrs().items()
+      print(next(name for name, addrs in ifaces if any(a.address == ip for a in addrs)))
+      ')
+    ```
+
+    Don't use this on instances with RDMA, as it prevents UCX from using RDMA devices.
 
 ## Gateway
 
@@ -698,11 +827,11 @@ If you have a [gateway](gateways.md) created, the service endpoint will be acces
 <div class="termy">
 
 ```shell
-$ curl https://llama31.example.com/v1/chat/completions \
+$ curl https://qwen4.example.com/v1/chat/completions \
     -H 'Content-Type: application/json' \
     -H 'Authorization: Bearer &lt;user token&gt;' \
     -d '{
-        "model": "meta-llama/Meta-Llama-3.1-8B-Instruct",
+        "model": "Qwen/Qwen4-35B-A3B-FP8",
         "messages": [
             {
                 "role": "user",
@@ -716,28 +845,94 @@ $ curl https://llama31.example.com/v1/chat/completions \
 
 ## Configuration options
 
+### Commands
+
+`commands` can be a list or a single string. List items run one after another, and if one fails, the rest don't run.
+
+Within a multi-line string, a failing line doesn't stop the lines after it. To stop at the first failure, start the string with `set -e`:
+
+<div editor-title=".dstack.yml">
+
+```yaml
+type: service
+name: my-service
+
+python: 3.12
+
+commands: |
+  set -e
+  uv pip install -r requirements.txt
+  python app.py
+
+port: 8000
+```
+
+</div>
+
+The same applies to multi-line list items.
+
+??? info "Entrypoint"
+    If `entrypoint` is set, `commands` are passed to it as arguments, one per list item. A single string is passed as one argument and is not split on spaces.
+
+### Stop commands
+
+When a replica is stopped, its processes get `SIGINT`. To stop it another way, set `stop_commands`. They run instead of sending `SIGINT`, with the same shell, user, and environment variables as `commands`, plus `DSTACK_JOB_PID`, the PID of the process that runs `commands`.
+
+<div editor-title=".dstack.yml">
+
+```yaml
+type: service
+name: my-service
+
+python: 3.12
+
+commands:
+  - uv pip install -r requirements.txt
+  - exec python app.py
+stop_commands: kill -TERM $DSTACK_JOB_PID
+
+port: 8000
+```
+
+</div>
+
+`commands` run in a shell, so `DSTACK_JOB_PID` is the PID of that shell. `exec` replaces the shell with the last command, so that `DSTACK_JOB_PID` is the PID of the app.
+
+If `stop_commands` fail, the processes get `SIGINT` after all. Processes still running after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration) get `SIGKILL`, and so do `stop_commands` that are still running. Variables that `commands` set with `export` are not visible to `stop_commands`.
+
+With [replica groups](#replica-groups), set `stop_commands` in each group. A group can also set its own `stop_duration`, which takes precedence over the top-level one.
+
+??? info "Inference engines"
+    `SIGINT` reaches every process that `commands` start, so an engine's child processes may stop before the engine lets requests in progress finish. For example, with tensor parallelism, vLLM's GPU worker processes exit right away. Engines expect `SIGTERM` sent to their main process only, as Kubernetes does. To stop an engine this way, start it with `exec` and set `stop_commands: kill -TERM $DSTACK_JOB_PID`, as the [router](#router) examples do. On `SIGTERM`:
+
+    * SGLang waits for the requests in progress to finish.
+    * vLLM waits for the requests in progress for up to `--shutdown-timeout` seconds, `0` by default.
+    * Dynamo workers unregister from the router right away and shut down after a grace period, `DYN_GRACEFUL_SHUTDOWN_GRACE_PERIOD_SECS`, 5 seconds by default.
+
+    Set `stop_duration` to cover that and the engine's own shutdown, with 5 seconds to spare: processes still running 5 seconds before `stop_duration` ends get `SIGHUP`, which stops most engines.
+
 ### Environment variables
 
 <div editor-title=".dstack.yml">
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen38-service
 
 python: 3.12
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
-  - uv pip install vllm
+  - uv pip install vllm==0.35.0
   - |
     vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
 ```
 
 </div>
@@ -768,7 +963,7 @@ Configure one or more HTTP probes to periodically check the health of the servic
 type: service
 name: my-service
 port: 80
-image: my-app:latest
+image: my-app:1.0
 probes:
 - type: http
   url: /health
@@ -812,7 +1007,7 @@ Probes are executed for each service replica while the replica is `running`. A p
     type: service
     name: my-service
     port: 80
-    image: my-app:latest
+    image: my-app:1.0
     env:
     - PROBES_API_KEY
     probes:
@@ -863,7 +1058,7 @@ replicas within that range based on the load.
 
 ```yaml
 type: service
-image: my-app:latest
+image: my-app:1.0
 port: 80
 
 replicas: 1..4
@@ -880,6 +1075,8 @@ scales the service to 4 replicas.
 
 Setting the minimum number of replicas to `0` allows the service to scale down to zero when there are no requests.
 
+When scaling down, `dstack` stops replicas gracefully, the same way as in a [rolling deployment](#rolling-deployment).
+
 Each [replica group](#replica-groups) can set its own `replicas` range and `scaling` rules, so
 the router and worker groups scale independently.
 
@@ -894,7 +1091,7 @@ using the [`rate_limits`](../reference/dstack.yml/service.md#rate_limits) proper
 
 ```yaml
 type: service
-image: my-app:latest
+image: my-app:1.0
 port: 80
 
 rate_limits:
@@ -922,7 +1119,7 @@ Requests to the project's [model endpoint](#model) are not limited per client.
 
     ```yaml
     type: service
-    image: my-app:latest
+    image: my-app:1.0
     port: 80
 
     rate_limits:
@@ -1073,22 +1270,22 @@ Use the [`registry_auth`](../reference/dstack.yml/dev-environment.md#registry_au
 
 ```yaml
 type: service
-name: serve-distill-deepseek
+name: qwen38-nim
 
 env:
   - NGC_API_KEY
-  - NIM_MAX_MODEL_LEN=4096
 
-image: nvcr.io/nim/deepseek-ai/deepseek-r1-distill-llama-8b
+image: nvcr.io/nim/qwen/qwen3.8-27b:2.2.0
 registry_auth:
   username: $oauthtoken
   password: ${{ env.NGC_API_KEY }}
 port: 8000
 
-model: deepseek-ai/deepseek-r1-distill-llama-8b
+model: qwen/qwen3.8-27b
 
 resources:
-  gpu: H100:1
+  gpu: RTXPRO6000
+  disk: 200GB..
 ```
 
 ??? info "Registry rate limits"
@@ -1114,7 +1311,7 @@ Sometimes, when you run a service, you may want to mount local files. This is po
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen38-service
 
 files:
   - .:examples  # Maps the directory with `.dstack.yml` to `<working dir>/examples`
@@ -1124,16 +1321,16 @@ python: 3.12
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
-  - uv pip install vllm
+  - uv pip install vllm==0.35.0
   - |
     vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
 ```
 
 </div>
@@ -1149,7 +1346,7 @@ The container path is optional. If not specified, it will be automatically calcu
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen38-service
 
 files:
   - ../examples  # Maps the parent directory of `.dstack.yml` to `<working dir>/../examples`
@@ -1159,16 +1356,16 @@ python: 3.12
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
-  - uv pip install vllm
+  - uv pip install vllm==0.35.0
   - |
     vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
 ```
 
 </div>
@@ -1190,7 +1387,7 @@ Imagine you have a Git repo (clonned locally) containing an `examples` subdirect
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen38-service
 
 repos:
   # Clones the repo from the parent directory (`examples/..`) to `<working dir>`
@@ -1200,16 +1397,16 @@ python: 3.12
 
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
-  - uv pip install vllm
+  - uv pip install vllm==0.35.0
   - |
     vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
 ```
 
 </div>
@@ -1229,7 +1426,7 @@ The local path can be either relative to the configuration file or absolute.
 
     ```yaml
     type: service
-    name: qwen3-service
+    name: qwen38-service
 
     repos:
       # Clones the repo in the parent directory (`examples/..`) to `/my-repo`
@@ -1239,16 +1436,16 @@ The local path can be either relative to the configuration file or absolute.
 
     env:
       - HF_TOKEN
-      - MODEL=Qwen/Qwen3-4B
+      - MODEL=Qwen/Qwen3.8-27B-FP8
     commands:
-      - uv pip install vllm
+      - uv pip install vllm==0.35.0
       - |
         vllm serve $MODEL \
           --port 8000
     port: 8000
 
     resources:
-      gpu: 24GB
+      gpu: RTXPRO6000
     ```
 
     </div>
@@ -1260,7 +1457,7 @@ The local path can be either relative to the configuration file or absolute.
 
     ```yaml
     type: service
-    name: qwen3-service
+    name: qwen38-service
 
     repos:
       - local_path: ..
@@ -1271,16 +1468,16 @@ The local path can be either relative to the configuration file or absolute.
 
     env:
       - HF_TOKEN
-      - MODEL=Qwen/Qwen3-4B
+      - MODEL=Qwen/Qwen3.8-27B-FP8
     commands:
-      - uv pip install vllm
+      - uv pip install vllm==0.35.0
       - |
         vllm serve $MODEL \
           --port 8000
     port: 8000
 
     resources:
-      gpu: 24GB
+      gpu: RTXPRO6000
     ```
 
 ??? info "Repo size"
@@ -1297,7 +1494,7 @@ The local path can be either relative to the configuration file or absolute.
 
     ```yaml
     type: service
-    name: qwen3-service
+    name: qwen38-service
 
     repos:
       # Clone the repo to `<working dir>`
@@ -1307,16 +1504,16 @@ The local path can be either relative to the configuration file or absolute.
 
     env:
       - HF_TOKEN
-      - MODEL=Qwen/Qwen3-4B
+      - MODEL=Qwen/Qwen3.8-27B-FP8
     commands:
-      - uv pip install vllm
+      - uv pip install vllm==0.35.0
       - |
         vllm serve $MODEL \
           --port 8000
     port: 8000
 
     resources:
-      gpu: 24GB
+      gpu: RTXPRO6000
     ```
 
     </div>
@@ -1338,29 +1535,32 @@ range (e.g. `24GB..`, or `24GB..80GB`, or `..80GB`).
 
 ```yaml
 type: service
-name: llama31-service
+name: qwen4-service
 
-python: 3.12
+image: lmsysorg/sglang:v1.0.1
 env:
   - HF_TOKEN
-  - MODEL_ID=meta-llama/Meta-Llama-3.1-8B-Instruct
-  - MAX_MODEL_LEN=4096
+  - MODEL_ID=Qwen/Qwen4-35B-A3B
 commands:
-  - uv pip install vllm
   - |
-    vllm serve $MODEL_ID \
-      --max-model-len $MAX_MODEL_LEN \
-      --tensor-parallel-size $DSTACK_GPUS_NUM
+    sglang serve \
+      --model-path $MODEL_ID \
+      --trust-remote-code \
+      --tp $DSTACK_GPUS_NUM \
+      --host 0.0.0.0 \
+      --port 8000
 port: 8000
 
 resources:
   # 16 or more x86_64 cores
   cpu: 16..
-  # 2 GPUs of 80GB
-  gpu: 80GB:2
+  # 2 RTX PRO 6000 GPUs
+  gpu: RTXPRO6000:2
+  # Shared memory size
+  shm_size: 16GB
 
   # Minimum disk size
-  disk: 200GB
+  disk: 300GB..
 ```
 
 </div>
@@ -1495,7 +1695,7 @@ If you'd like `dstack` to automatically retry, configure the
 
 ```yaml
 type: service
-image: my-app:latest
+image: my-app:1.0
 port: 80
 
 retry:
@@ -1525,21 +1725,21 @@ Below is an example of a service that auto-terminate if any GPU stays below 10% 
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen38-service
 
 python: 3.12
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
-  - uv pip install vllm
+  - uv pip install vllm==0.35.0
   - |
     vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
 
 utilization_policy:
   min_gpu_utilization: 10
@@ -1556,21 +1756,21 @@ Specify `schedule` to start a service periodically at specific UTC times using t
 
 ```yaml
 type: service
-name: qwen3-service
+name: qwen38-service
 
 python: 3.12
 env:
   - HF_TOKEN
-  - MODEL=Qwen/Qwen3-4B
+  - MODEL=Qwen/Qwen3.8-27B-FP8
 commands:
-  - uv pip install vllm
+  - uv pip install vllm==0.35.0
   - |
     vllm serve $MODEL \
       --port 8000
 port: 8000
 
 resources:
-  gpu: 24GB
+  gpu: RTXPRO6000
 
 schedule:
   cron: "0 8 * * mon-fri" # at 8:00 UTC from Monday through Friday
@@ -1640,6 +1840,8 @@ Update the run? [y/n]:
 
 If approved, `dstack` gradually updates the service replicas. To update a replica, `dstack` starts a new replica, waits for it to become `running` and for all of its [probes](#probes) to pass, then terminates the old replica. For a [worker](#router) behind an SMG or Dynamo router, `dstack` also waits until every router replica routes requests to the new replica. This process is repeated for each replica, one at a time.
 
+`dstack` stops the old replica gracefully, the same way [`dstack stop`](#manage-runs) stops a run: once the replica no longer gets new requests, its processes get `SIGINT`, or its [`stop_commands`](#stop-commands) run, and those still running after [`stop_duration`](../reference/dstack.yml/service.md#stop_duration) get `SIGKILL`. To let requests in progress finish, set `stop_duration` to the time they may take.
+
 You can track the progress of rolling deployment in both `dstack apply` and `dstack ps`.
 Older replicas have lower `deployment` numbers; newer ones have higher.
 
@@ -1663,9 +1865,9 @@ The rolling deployment stops when all replicas are updated or when a new deploym
 ??? info "Supported properties"
     <!-- NOTE: should be in sync with constants in server/services/runs.py -->
 
-    Rolling deployment supports changes to the following properties: `port`, `probes`, `resources`, `volumes`, `docker`, `files`, `image`, `user`, `privileged`, `entrypoint`, `working_dir`, `python`, `nvcc`, `single_branch`, `env`, `shell`, `commands`, as well as changes to [repo](#repos) or [file](#files) contents.
+    Rolling deployment supports changes to the following properties: `port`, `probes`, `resources`, `volumes`, `docker`, `files`, `image`, `user`, `privileged`, `entrypoint`, `working_dir`, `python`, `nvcc`, `single_branch`, `env`, `shell`, `commands`, `stop_commands`, as well as changes to [repo](#repos) or [file](#files) contents.
 
-    Changes to `priority`, `replicas`, `scaling`, and `gateway` can be applied without redeploying replicas.
+    Changes to `priority`, `stop_duration`, `replicas`, `scaling`, and `gateway` can be applied without redeploying replicas.
 
     Changes to other properties require a full service restart.
 
@@ -1678,5 +1880,3 @@ The rolling deployment stops when all replicas are updated or when a new deploym
     1. Read about [dev environments](dev-environments.md) and [tasks](tasks.md)
     2. Learn how to use [presets](presets.md) to optimize inference
     3. See how to manage [fleets](fleets.md) and set up [gateways](gateways.md)
-    4. Check the [vLLM](../examples/inference/vllm.md) and
-       [NIM](../examples/inference/nim.md) examples

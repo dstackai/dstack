@@ -48,6 +48,14 @@ const (
 	intrChar = 0x03
 	// intrWriteTimeout bounds how long writing INTR to the pty master may block.
 	intrWriteTimeout = 5 * time.Second
+
+	// DefaultStopDuration is how long a job has to exit after it is asked to stop, unless the
+	// stop request says otherwise. Servers that predate `stop_duration` never do.
+	DefaultStopDuration = 10 * time.Second
+	// UnlimitedStopDuration means the job is never killed: it has as long as it takes to exit.
+	UnlimitedStopDuration time.Duration = -1
+	// hupLead is how long before SIGKILL the job's session gets SIGHUP as a last warning.
+	hupLead = 5 * time.Second
 )
 
 type ConnectionTracker interface {
@@ -92,10 +100,11 @@ type RunExecutor struct {
 	finalizeOnce    sync.Once
 	timestamp       *MonotonicTimestamp
 
-	// How long after the job is asked to stop before SIGHUP goes to its session, and before
-	// SIGKILL does. Both are measured from the interrupt.
-	hupDelay  time.Duration
-	killDelay time.Duration
+	// How long the job has to exit after it is asked to stop, measured from the stop request,
+	// before SIGKILL goes to its session, and how long before that SIGHUP does. See
+	// terminateSession.
+	stopDuration time.Duration
+	hupLead      time.Duration
 	// How long output may go on being copied after the command has exited, before the pty
 	// master is closed. Only reached when the job leaves processes holding the terminal open.
 	logsDrainDelay    time.Duration
@@ -133,8 +142,8 @@ func NewRunExecutor(tempDir string, dstackDir string, currentUser linuxuser.User
 		runnerLogs:      newAppendWriter(mu, timestamp),
 		timestamp:       timestamp,
 
-		hupDelay:          5 * time.Second,
-		killDelay:         10 * time.Second,
+		stopDuration:      DefaultStopDuration,
+		hupLead:           hupLead,
 		logsDrainDelay:    2 * time.Second,
 		connectionTracker: connectionTracker,
 	}, nil
@@ -381,6 +390,10 @@ func (ex *RunExecutor) SetRunnerState(state string) {
 	ex.state = state
 }
 
+func (ex *RunExecutor) SetStopDuration(d time.Duration) {
+	ex.stopDuration = d
+}
+
 // Finalize closes runner logging and marks the state it serves as final. Setup and Run call it
 // themselves, so callers only need it as a safeguard; it is idempotent, and concurrent calls
 // block until the first one has finished.
@@ -534,6 +547,11 @@ func (ex *RunExecutor) execJob(ctx context.Context, jobLogFile io.Writer) error 
 	// WaitDelay is deliberately left unset. It kills cmd.Process alone, which is the wrapper
 	// shell, and everything the job started would go on running; terminateSession does it.
 	cmd.WaitDelay = 0
+	// Stopping the job is up to terminateSession too, which the same context starts. Without a
+	// Cancel of its own, Cmd would kill cmd.Process, the wrapper shell alone. Returning nil makes
+	// Wait fail with the context's error even if the job then exits successfully, so that Run
+	// reports a stopped job as terminated rather than done.
+	cmd.Cancel = func() error { return nil }
 
 	if err := utils.MkdirAll(ctx, ex.jobWorkingDir, ex.jobUser.Uid, ex.jobUser.Gid, 0o755); err != nil {
 		return fmt.Errorf("create working directory: %w", err)
@@ -641,7 +659,7 @@ func (ex *RunExecutor) execJob(ctx context.Context, jobLogFile io.Writer) error 
 		defer close(terminated)
 		select {
 		case <-cmdCtx.Done():
-			ex.terminateSession(ctx, cmd.Process.Pid)
+			ex.terminateSession(ctx, cmd, ptm, logger)
 		case <-jobDone:
 			// The job reached its own end. Whatever it left running is about to lose the
 			// terminal, and soon after the container, without being told either way, so hang
@@ -874,48 +892,11 @@ func startCommand(cmd *exec.Cmd) (*os.File, error) {
 		}
 	}
 
-	// Cancel must be set before Start, which installs the goroutine that calls it.
-	cmd.Cancel = func() error { return interruptJob(ptm) }
-
 	if err := cmd.Start(); err != nil {
 		_ = ptm.Close()
 		return nil, fmt.Errorf("start command: %w", err)
 	}
 	return ptm, nil
-}
-
-// interruptJob asks the job to stop the way Ctrl-C does. Writing the terminal's INTR character
-// to the pty master makes the line discipline raise SIGINT in the terminal's foreground process
-// group -- the command the shell is currently running, together with everything sharing its
-// process group.
-//
-// Signalling cmd.Process reaches the wrong process instead. The server runs commands under
-// `sh -i -c`, and an interactive shell turns on job control, which puts the job in a process
-// group of its own, while the shell ignores SIGINT for as long as it is waiting for that job.
-// The signal reached neither, so nothing stopped the job until WaitDelay expired and SIGKILL
-// went to the shell alone.
-//
-// The job may still ignore this: a program that puts the terminal in raw mode clears ISIG, and
-// the INTR character then delivers no signal at all. WaitDelay stays the backstop.
-func interruptJob(ptm *os.File) error {
-	// The master is pollable (see openPty), so a deadline is honoured here. Without one, a job
-	// that never reads its stdin could fill the terminal's input buffer and block this write
-	// indefinitely -- and Cmd only starts the WaitDelay timer once Cancel has returned.
-	if err := ptm.SetWriteDeadline(time.Now().Add(intrWriteTimeout)); err != nil {
-		return fmt.Errorf("set INTR write deadline: %w", err)
-	}
-	defer func() { _ = ptm.SetWriteDeadline(time.Time{}) }()
-
-	if _, err := ptm.Write([]byte{intrChar}); err != nil {
-		if isPtyError(err) || errors.Is(err, os.ErrClosed) {
-			// The terminal is gone, so the job is gone with it. Reporting the process as
-			// already done keeps Wait returning the command's own exit status rather than
-			// replacing it with the context error.
-			return fmt.Errorf("write INTR: %w", errors.Join(err, os.ErrProcessDone))
-		}
-		return fmt.Errorf("write INTR: %w", err)
-	}
-	return nil
 }
 
 func prepareUserSshDir(user *linuxuser.User) (string, error) {

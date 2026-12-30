@@ -38,6 +38,6 @@ class BaseProxyQuotas(ABC):
         """
         Counts tokens newly counted for the caller's request to the imported model
         against the quotas of the caller's project.
-        `tokens` are input tokens, cached ones included, plus output tokens.
+        `tokens` are input tokens that are not cached plus output tokens.
         """
         pass

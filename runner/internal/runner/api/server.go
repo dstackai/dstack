@@ -21,6 +21,8 @@ type Server struct {
 	jobBarrierCh chan interface{} // only server listens on this chan
 	pullDoneCh   chan interface{} // Closed then /api/pull gave everything
 	pullDoneOnce sync.Once
+	// /api/stop has been called, see pullGetHandler. Guarded by the executor lock
+	stopRequested bool
 
 	// /logs_ws streams the shutdown waits for, see trackWsStream
 	wsStreamsMu      sync.Mutex
@@ -110,7 +112,7 @@ func (s *Server) Run(ctx context.Context) error {
 		log.Info(ctx, "Job finished, shutting down")
 	case <-ctx.Done():
 		log.Error(ctx, "Received interrupt signal, shutting down")
-		s.stop()
+		s.stop(executor.DefaultStopDuration)
 	}
 	close(s.shutdownCh)
 
@@ -188,10 +190,14 @@ func (s *Server) wsStreamsDone() <-chan interface{} {
 // WaitLogsFinished when it has actually finished, and that is what tells /api/pull the state
 // it serves is final. Setting it here would mark a pull served while the job is still stopping
 // as the final one, and the runner would exit without ever handing over the job's real state.
-func (s *Server) stop() {
+//
+// stopDuration is how long the job has to exit before it is killed, see
+// executor.SetStopDuration.
+func (s *Server) stop(stopDuration time.Duration) {
 	s.executor.Lock()
 	defer s.executor.Unlock()
 	if s.executor.GetRunnerState() == executor.ServeLogs {
+		s.executor.SetStopDuration(stopDuration)
 		s.cancelRun()
 	}
 }

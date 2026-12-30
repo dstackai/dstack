@@ -989,6 +989,7 @@ class TestApplyFleetPlan:
                     "retry": None,
                     "max_duration": None,
                     "stop_duration": None,
+                    "volume_detach_duration": None,
                     "max_price": None,
                     "creation_policy": None,
                     "idle_duration": None,
@@ -1111,6 +1112,7 @@ class TestApplyFleetPlan:
                     "retry": None,
                     "max_duration": None,
                     "stop_duration": None,
+                    "volume_detach_duration": None,
                     "max_price": None,
                     "creation_policy": None,
                     "idle_duration": None,
@@ -1336,6 +1338,7 @@ class TestApplyFleetPlan:
                     "retry": None,
                     "max_duration": None,
                     "stop_duration": None,
+                    "volume_detach_duration": None,
                     "max_price": None,
                     "creation_policy": None,
                     "idle_duration": None,
@@ -2324,6 +2327,47 @@ class TestGetPlan:
             "max_offer_price": 1.0,
             "action": "create",
         }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+    async def test_reuses_cached_offers_across_plans(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user = await create_user(session=session, global_role=GlobalRole.USER)
+        project = await create_project(session=session, owner=user)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.USER
+        )
+        vm_offer = get_instance_offer_with_availability(backend=BackendType.AWS)
+        container_offer = get_instance_offer_with_availability(backend=BackendType.RUNPOD)
+        vm_backend = Mock()
+        vm_backend.TYPE = BackendType.AWS
+        vm_backend.compute.return_value.get_offers.return_value = [vm_offer]
+        container_backend = Mock()
+        container_backend.TYPE = BackendType.RUNPOD
+        container_backend.compute.return_value.get_offers.return_value = [container_offer]
+        elastic_spec = get_fleet_spec()
+        elastic_spec.configuration.nodes = FleetNodesSpec(min=0, target=0, max=2)
+        spec = get_fleet_spec()
+        with patch(
+            "dstack._internal.server.services.backends.cache.lease_project_backends",
+            mock_lease([vm_backend, container_backend]),
+        ):
+            responses = [
+                await client.post(
+                    f"/api/project/{project.name}/fleets/get_plan",
+                    headers=get_auth_headers(user.token),
+                    json={"spec": s.model_dump()},
+                )
+                for s in [elastic_spec, spec, elastic_spec]
+            ]
+
+        assert [r.status_code for r in responses] == [200, 200, 200]
+        offer_backends = [[o["backend"] for o in r.json()["offers"]] for r in responses]
+        # Fleets with nodes to provision get offers only from backends that can create instances.
+        assert offer_backends == [["aws", "runpod"], ["aws"], ["aws", "runpod"]]
+        vm_backend.compute.return_value.get_offers.assert_called_once()
+        container_backend.compute.return_value.get_offers.assert_called_once()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)

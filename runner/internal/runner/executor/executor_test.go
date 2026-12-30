@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -202,7 +203,7 @@ func TestExecutor_MaxDuration(t *testing.T) {
 	}
 
 	ex := makeTestExecutor(t)
-	ex.killDelay = 500 * time.Millisecond
+	ex.stopDuration = 500 * time.Millisecond
 	ex.jobSpec.Commands = append(ex.jobSpec.Commands, "echo 1 && sleep 2 && echo 2")
 	ex.jobSpec.MaxDuration = 1 // seconds
 	makeCodeTar(t, ex)
@@ -225,7 +226,7 @@ func TestExecutor_LogQuota(t *testing.T) {
 	}
 
 	ex := makeTestExecutor(t)
-	ex.killDelay = 500 * time.Millisecond
+	ex.stopDuration = 500 * time.Millisecond
 	// Output >100 bytes to trigger the quota
 	ex.jobSpec.Commands = append(ex.jobSpec.Commands, "for i in $(seq 1 20); do echo 'This line is long enough to exceed the quota easily'; done")
 	ex.jobLogs.SetQuota(100)
@@ -311,7 +312,7 @@ func TestExecutor_StopInterruptsWorkload(t *testing.T) {
 
 	ex := makeTestExecutor(t)
 	// The SIGKILL backstop must not be what stops the job.
-	ex.killDelay = 60 * time.Second
+	ex.stopDuration = 60 * time.Second
 	// The trailing `&& :` is load-bearing. Given a single simple command, bash and BusyBox ash
 	// exec it in place, leaving no shell at all -- and the interrupt used to reach a workload
 	// that was the direct child just fine. A command list keeps the wrapper shell, which is the
@@ -337,15 +338,21 @@ func TestExecutor_StopInterruptsWorkload(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("Run did not return after the job was stopped")
 	}
-	assert.Less(t, time.Since(stoppedAt), ex.killDelay,
+	assert.Less(t, time.Since(stoppedAt), ex.stopDuration,
 		"the job was stopped by the SIGKILL backstop rather than by INTR")
 
 	history := ex.GetHistory(0)
-	assert.Contains(t, combineLogMessages(history.JobLogs), "graceful shutdown",
-		"the workload did not receive SIGINT")
+	jobLogs := combineLogMessages(history.JobLogs)
+	assert.Contains(t, jobLogs, "graceful shutdown", "the workload did not receive SIGINT")
+	// The terminal echoes the INTR character, which other tests rely on to tell whether the job
+	// was interrupted
+	assert.Contains(t, jobLogs, intrEcho)
 	lastState := history.JobStates[len(history.JobStates)-1]
 	assert.Equal(t, schemas.JobStateTerminated, lastState.State)
 }
+
+// intrEcho is how the terminal echoes the INTR character into the job's output.
+const intrEcho = "^C"
 
 // jobLogsSoFar reads the log history while the job is still running, under the lock the
 // executor's writers share.
@@ -357,61 +364,104 @@ func jobLogsSoFar(ex *RunExecutor) string {
 
 // A job that ignores the interrupt is escalated: SIGHUP to its session, then SIGKILL. The
 // escalation has to cover what the job left outside the terminal's foreground process group,
-// since that is all the interrupt itself, or the kernel's hangup, can reach.
+// since that is all the interrupt itself, or the kernel's hangup, can reach. A stop duration
+// too short for the SIGHUP warning goes straight to SIGKILL, and a zero one kills the job
+// without interrupting it at all: SIGKILL would cut short whatever shutdown the interrupt
+// started.
 func TestExecutor_StopKillsWholeSession(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
 	}
 
-	dir := t.TempDir()
-	pidPath := filepath.Join(dir, "background.pid")
-	// Backgrounded, so job control gives it a process group of its own and neither the
-	// interrupt nor the kernel's hangup SIGHUP reaches it. It ignores both signals anyway, so
-	// only the SIGKILL stage can clear it.
-	background := filepath.Join(dir, "background.sh")
-	require.NoError(t, os.WriteFile(background, []byte(
-		"trap '' INT HUP\n"+
-			"echo $$ > "+pidPath+"\n"+
-			"while :; do sleep 0.2; done\n"), 0o600))
-	// Ignores the interrupt, so the job does not stop on its own and the shell stays alive.
-	foreground := filepath.Join(dir, "foreground.sh")
-	require.NoError(t, os.WriteFile(foreground, []byte(
-		"trap '' INT\n"+
-			"echo ready\n"+
-			"while :; do sleep 0.2; done\n"), 0o600))
-
-	ex := makeTestExecutor(t)
-	ex.hupDelay = 300 * time.Millisecond
-	ex.killDelay = 900 * time.Millisecond
-	ex.jobSpec.Commands = []string{
-		"/bin/sh", "-i", "-c",
-		"/bin/sh " + background + " & /bin/sh " + foreground,
+	cases := []struct {
+		name          string
+		stopDuration  time.Duration
+		wantInterrupt bool
+		wantLogs      []string
+		wantNoLogs    []string
+	}{
+		{
+			"with SIGHUP", 900 * time.Millisecond, true,
+			[]string{"Stopping the job", "sent SIGHUP", "after the stop duration, sent SIGKILL"},
+			nil,
+		},
+		{
+			"too short for SIGHUP", 500 * time.Millisecond, true,
+			[]string{"Stopping the job", "after the stop duration, sent SIGKILL"},
+			[]string{"sent SIGHUP"},
+		},
+		{
+			"zero", 0, false,
+			[]string{"Killing the job, sent SIGKILL"},
+			[]string{"Stopping the job", "sent SIGHUP"},
+		},
 	}
-	makeCodeTar(t, ex)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			pidPath := filepath.Join(dir, "background.pid")
+			// Backgrounded, so job control gives it a process group of its own and neither the
+			// interrupt nor the kernel's hangup SIGHUP reaches it. It ignores both signals
+			// anyway, so only the SIGKILL stage can clear it.
+			background := filepath.Join(dir, "background.sh")
+			require.NoError(t, os.WriteFile(background, []byte(
+				"trap '' INT HUP\n"+
+					"echo $$ > "+pidPath+"\n"+
+					"while :; do sleep 0.2; done\n"), 0o600))
+			// Ignores the interrupt, so the job does not stop on its own and the shell stays
+			// alive.
+			foreground := filepath.Join(dir, "foreground.sh")
+			require.NoError(t, os.WriteFile(foreground, []byte(
+				"trap '' INT\n"+
+					"echo ready\n"+
+					"while :; do sleep 0.2; done\n"), 0o600))
 
-	ctx, cancel := context.WithCancel(t.Context())
-	runDone := make(chan error, 1)
-	setUpTestExecutor(t, ex)
-	go func() { runDone <- ex.Run(ctx) }()
+			ex := makeTestExecutor(t)
+			ex.hupLead = 300 * time.Millisecond
+			ex.stopDuration = tc.stopDuration
+			ex.jobSpec.Commands = []string{
+				"/bin/sh", "-i", "-c",
+				"/bin/sh " + background + " & /bin/sh " + foreground,
+			}
+			makeCodeTar(t, ex)
 
-	require.Eventually(t, func() bool {
-		return strings.Contains(jobLogsSoFar(ex), "ready")
-	}, 30*time.Second, 100*time.Millisecond, "the job never started")
-	backgroundPid := readRecordedPid(t, pidPath)
-	t.Cleanup(func() { _ = syscall.Kill(backgroundPid, syscall.SIGKILL) })
+			ctx, cancel := context.WithCancel(t.Context())
+			runDone := make(chan error, 1)
+			setUpTestExecutor(t, ex)
+			go func() { runDone <- ex.Run(ctx) }()
 
-	cancel() // what /api/stop does
-	select {
-	case <-runDone:
-	case <-time.After(30 * time.Second):
-		t.Fatal("Run did not return after the job was stopped")
+			require.Eventually(t, func() bool {
+				return strings.Contains(jobLogsSoFar(ex), "ready")
+			}, 30*time.Second, 100*time.Millisecond, "the job never started")
+			backgroundPid := readRecordedPid(t, pidPath)
+			t.Cleanup(func() { _ = syscall.Kill(backgroundPid, syscall.SIGKILL) })
+
+			cancel() // what /api/stop does
+			select {
+			case <-runDone:
+			case <-time.After(30 * time.Second):
+				t.Fatal("Run did not return after the job was stopped")
+			}
+
+			assert.False(t, processAlive(backgroundPid),
+				"a process the job left outside the foreground group survived the stop")
+			history := ex.GetHistory(0)
+			if tc.wantInterrupt {
+				assert.Contains(t, combineLogMessages(history.JobLogs), intrEcho)
+			} else {
+				assert.NotContains(t, combineLogMessages(history.JobLogs), intrEcho)
+			}
+			runnerLogs := combineLogMessages(history.RunnerLogs)
+			for _, msg := range tc.wantLogs {
+				assert.Contains(t, runnerLogs, msg)
+			}
+			for _, msg := range tc.wantNoLogs {
+				assert.NotContains(t, runnerLogs, msg)
+			}
+			lastState := history.JobStates[len(history.JobStates)-1]
+			assert.Equal(t, schemas.JobStateTerminated, lastState.State)
+		})
 	}
-
-	assert.False(t, processAlive(backgroundPid),
-		"a process the job left outside the foreground group survived the stop")
-	history := ex.GetHistory(0)
-	lastState := history.JobStates[len(history.JobStates)-1]
-	assert.Equal(t, schemas.JobStateTerminated, lastState.State)
 }
 
 func readRecordedPid(t *testing.T, path string) int {
@@ -432,6 +482,223 @@ func readRecordedPid(t *testing.T, path string) int {
 func processAlive(pid int) bool {
 	state, ok := procState(pid)
 	return ok && state != 'Z'
+}
+
+// Stop commands replace the interrupt. They run as the job does, with DSTACK_JOB_PID added, and
+// the job is not stopped until they are done, even once the job itself has exited.
+func TestExecutor_StopCommandsReplaceInterrupt(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+
+	// Only a signal sent to the workload alone stops it: the terminal's interrupt would reach
+	// `sleep` too, and there is none in the foreground for long.
+	workload := filepath.Join(t.TempDir(), "workload.sh")
+	require.NoError(t, os.WriteFile(workload, []byte(
+		"trap 'echo interrupted; exit 1' INT\n"+
+			"trap 'echo terminated; exit 0' TERM\n"+
+			"echo ready pid=$$\n"+
+			"while :; do sleep 0.1; done\n"), 0o600))
+
+	ex := makeTestExecutor(t)
+	ex.stopDuration = 60 * time.Second
+	// Shorter than the stop commands go on after the job exits, so that their last output is
+	// captured only if the stop waits for them
+	ex.logsDrainDelay = 100 * time.Millisecond
+	ex.jobSpec.Env["STOP_TEST_VAR"] = "from-job-env"
+	ex.jobSpec.Commands = []string{"/bin/sh", "-i", "-c", "exec /bin/sh " + workload}
+	ex.jobSpec.StopCommands = []string{
+		"/bin/sh", "-i", "-c",
+		"echo stopping pid=$DSTACK_JOB_PID var=$STOP_TEST_VAR dir=$(pwd)" +
+			" && kill -TERM $DSTACK_JOB_PID" +
+			" && while kill -0 $DSTACK_JOB_PID 2>/dev/null; do sleep 0.1; done" +
+			" && sleep 0.5 && echo cleaned up",
+	}
+	makeCodeTar(t, ex)
+
+	history := stopWhenReady(t, ex)
+
+	jobLogs := combineLogMessages(history.JobLogs)
+	assert.Contains(t, jobLogs, "terminated")
+	assert.NotContains(t, jobLogs, "interrupted", "the job was interrupted besides")
+	assert.NotContains(t, jobLogs, intrEcho, "the job was interrupted besides")
+	workloadPid := regexp.MustCompile(`ready pid=(\d+)`).FindStringSubmatch(jobLogs)
+	require.NotNil(t, workloadPid, jobLogs)
+	assert.Contains(t, jobLogs, "stopping pid="+workloadPid[1])
+	assert.Contains(t, jobLogs, "var=from-job-env")
+	assert.Contains(t, jobLogs, "dir="+ex.jobWorkingDir)
+	assert.Contains(t, jobLogs, "cleaned up", "the stop was over before the stop commands")
+
+	runnerLogs := combineLogMessages(history.RunnerLogs)
+	assert.Contains(t, runnerLogs, "Running the stop commands")
+	assert.Contains(t, runnerLogs, "The stop commands finished")
+	assert.NotContains(t, runnerLogs, "sent SIGKILL")
+	lastState := history.JobStates[len(history.JobStates)-1]
+	assert.Equal(t, schemas.JobStateTerminated, lastState.State)
+}
+
+// Stop commands that fail leave the job to the interrupt, as if there were none.
+func TestExecutor_FailedStopCommandsInterruptJob(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+
+	cases := []struct {
+		name         string
+		stopCommands []string
+		wantLog      string
+	}{
+		{
+			"non-zero exit", []string{"/bin/sh", "-i", "-c", "exit 3"},
+			"The stop commands failed, interrupting the job",
+		},
+		{
+			"cannot start", []string{"/nonexistent/sh", "-i", "-c", "true"},
+			"Failed to run the stop commands, interrupting the job",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			workload := filepath.Join(t.TempDir(), "workload.sh")
+			require.NoError(t, os.WriteFile(workload, []byte(
+				"trap 'echo interrupted; exit 0' INT\n"+
+					"echo ready\n"+
+					"sleep 300\n"), 0o600))
+
+			ex := makeTestExecutor(t)
+			ex.stopDuration = 60 * time.Second
+			// See TestExecutor_StopInterruptsWorkload for the trailing `&& :`
+			ex.jobSpec.Commands = []string{"/bin/sh", "-i", "-c", "/bin/sh " + workload + " && :"}
+			ex.jobSpec.StopCommands = tc.stopCommands
+			makeCodeTar(t, ex)
+
+			history := stopWhenReady(t, ex)
+
+			assert.Contains(t, combineLogMessages(history.JobLogs), "interrupted")
+			assert.Contains(t, combineLogMessages(history.RunnerLogs), tc.wantLog)
+			lastState := history.JobStates[len(history.JobStates)-1]
+			assert.Equal(t, schemas.JobStateTerminated, lastState.State)
+		})
+	}
+}
+
+// The stop duration bounds the stop commands as well as the job: both are killed when it ends,
+// and so is whatever the stop commands left running if they have exited already. The job still
+// gets the SIGHUP warning before that, whether the stop commands are done or not.
+func TestExecutor_StopCommandsKilledAtStopDuration(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+
+	cases := []struct {
+		name string
+		// stopScript gets the path to the script of a process that ignores SIGHUP and records
+		// its pid
+		stopScript func(survivor string) string
+		wantLogs   []string
+		wantNoLogs []string
+	}{
+		{
+			"still running",
+			func(survivor string) string { return "exec /bin/sh " + survivor },
+			nil,
+			[]string{"The stop commands finished"},
+		},
+		{
+			"left a process running",
+			// Waits for the process to record its pid, which it does once it ignores SIGHUP, so
+			// that the hangup the stop commands' end sends does not reach it first
+			func(survivor string) string {
+				return "/bin/sh " + survivor + " & while [ ! -s " + filepath.Join(filepath.Dir(survivor), "survivor.pid") + " ]; do sleep 0.05; done"
+			},
+			[]string{
+				"The stop commands finished",
+				"Processes still running after the stop commands finished, sent SIGHUP",
+			},
+			nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			foreground := filepath.Join(dir, "foreground.sh")
+			require.NoError(t, os.WriteFile(foreground, []byte(
+				"trap '' INT HUP\n"+
+					"echo ready\n"+
+					"while :; do sleep 0.2; done\n"), 0o600))
+			pidPath := filepath.Join(dir, "survivor.pid")
+			survivor := filepath.Join(dir, "survivor.sh")
+			require.NoError(t, os.WriteFile(survivor, []byte(
+				"trap '' HUP\n"+
+					"echo $$ > "+pidPath+"\n"+
+					"while :; do sleep 0.2; done\n"), 0o600))
+
+			ex := makeTestExecutor(t)
+			ex.hupLead = 300 * time.Millisecond
+			ex.stopDuration = 900 * time.Millisecond
+			ex.jobSpec.Commands = []string{"/bin/sh", "-i", "-c", "/bin/sh " + foreground + " && :"}
+			ex.jobSpec.StopCommands = []string{"/bin/sh", "-i", "-c", tc.stopScript(survivor)}
+			makeCodeTar(t, ex)
+			t.Cleanup(func() { killRecordedPid(t, pidPath) })
+
+			history := stopWhenReady(t, ex)
+
+			assert.False(t, processAlive(readRecordedPid(t, pidPath)),
+				"a process of the stop commands survived the stop")
+			runnerLogs := combineLogMessages(history.RunnerLogs)
+			for _, msg := range append([]string{
+				"shortly before the stop duration ends, sent SIGHUP",
+				"Processes still running after the stop duration, sent SIGKILL",
+				"Processes of the stop commands still running after the stop duration, sent SIGKILL",
+			}, tc.wantLogs...) {
+				assert.Contains(t, runnerLogs, msg)
+			}
+			for _, msg := range append([]string{"interrupting the job"}, tc.wantNoLogs...) {
+				assert.NotContains(t, runnerLogs, msg)
+			}
+			lastState := history.JobStates[len(history.JobStates)-1]
+			assert.Equal(t, schemas.JobStateTerminated, lastState.State)
+		})
+	}
+}
+
+// A stop that comes just as the job ends on its own finds nothing to stop, and asks nothing to
+// stop: neither the interrupt nor the stop commands are for a job that is gone.
+func TestExecutor_StopAfterJobEndedDoesNothing(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "stopped")
+	job := exec.CommandContext(t.Context(), "/bin/sh", "-c", "true")
+	require.NoError(t, job.Run())
+	ex := makeTestExecutor(t)
+	ex.stopDuration = 60 * time.Second
+	ex.jobSpec.StopCommands = []string{"/bin/sh", "-c", "touch " + marker}
+
+	// No terminal: nothing may be written to it
+	ex.terminateSession(t.Context(), job, nil, io.Discard)
+
+	assert.NoFileExists(t, marker)
+	assert.NotContains(t, combineLogMessages(ex.GetHistory(0).RunnerLogs), "Stopping the job")
+}
+
+// stopWhenReady runs the job, stops it once its output says "ready", the way /api/stop does,
+// and returns the history once Run has returned.
+func stopWhenReady(t *testing.T, ex *RunExecutor) *schemas.PullResponse {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	runDone := make(chan error, 1)
+	setUpTestExecutor(t, ex)
+	go func() { runDone <- ex.Run(ctx) }()
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobLogsSoFar(ex), "ready")
+	}, 30*time.Second, 100*time.Millisecond, "the job never started")
+
+	cancel()
+	select {
+	case <-runDone:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run did not return after the job was stopped")
+	}
+	return ex.GetHistory(0)
 }
 
 // A job that finishes on its own can leave processes running -- a sidecar started with `&`,

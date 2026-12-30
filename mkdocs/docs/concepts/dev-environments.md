@@ -115,7 +115,7 @@ To open the dev environment in your desktop IDE, use the link from the output
 ### Initialization
 
 If you want to pre-configure the dev environment, specify the [`init`](../reference/dstack.yml/dev-environment.md#init)
-property with a list of commands to run at startup:
+property with a list of commands (or a single string) to run at startup:
 
 <div editor-title="examples/.dstack.yml"> 
 

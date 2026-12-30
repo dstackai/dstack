@@ -43,6 +43,10 @@ class TaskJobConfigurator(JobConfigurator):
         assert node_group is not None
         return node_group.commands
 
+    def _stop_shell_commands(self, node_group: Optional[NodeGroup] = None) -> List[str]:
+        assert node_group is not None
+        return node_group.stop_commands
+
     def _default_single_branch(self) -> bool:
         return True
 

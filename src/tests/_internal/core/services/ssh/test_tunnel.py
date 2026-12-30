@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import signal
 import subprocess
 import sys
@@ -325,7 +326,8 @@ class TestSSHTunnel:
     def test_close_command(self, sample_tunnel_with_all_params: SSHTunnel) -> None:
         command = sample_tunnel_with_all_params.close_command()
         assert " ".join(command) == (
-            "/usr/bin/ssh -F none -o BatchMode=yes -S /tmp/control.sock -O exit ubuntu@my-server"
+            "/usr/bin/ssh -F none -o BatchMode=yes -S /tmp/control.sock"
+            " -o ProxyCommand=false -O exit ubuntu@my-server"
         )
 
     def test_exec_command(self, sample_tunnel_with_all_params: SSHTunnel) -> None:
@@ -746,6 +748,41 @@ class TestSSHTunnelControlTimeouts:
         with pytest.raises(SSHError, match="did not complete"):
             await tunnel.aexec("true", timeout=0)
         assert hanging_process.killed
+
+    @pytest.mark.parametrize("ssh_exited", [False, True])
+    def test_close_logs_error_unless_ssh_exited(
+        self,
+        tunnel: SSHTunnel,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        ssh_exited: bool,
+    ) -> None:
+        def run(args, **kwargs):
+            # `ssh -O exit` fails; `ssh -O check` succeeds only if the ssh process is still there
+            returncode = 0 if "check" in args and not ssh_exited else 255
+            return subprocess.CompletedProcess(args, returncode=returncode, stdout=b"")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        with caplog.at_level(logging.ERROR):
+            tunnel.close()
+        assert bool(caplog.records) is not ssh_exited
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ssh_exited", [False, True])
+    async def test_aclose_logs_error_unless_ssh_exited(
+        self,
+        tunnel: SSHTunnel,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        ssh_exited: bool,
+    ) -> None:
+        async def arun(args, *_):
+            return (0 if "check" in args and not ssh_exited else 255), b"", b""
+
+        monkeypatch.setattr("dstack._internal.core.services.ssh.tunnel._arun", arun)
+        with caplog.at_level(logging.ERROR):
+            await tunnel.aclose()
+        assert bool(caplog.records) is not ssh_exited
 
 
 class _HangingProcess:

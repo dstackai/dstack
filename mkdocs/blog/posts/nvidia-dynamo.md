@@ -19,7 +19,7 @@ With the latest update, `dstack` added native support for NVIDIA Dynamo with Pre
 <!-- more -->
 
 !!! note "Update"
-    Since this post was published, `dstack` has removed the `DSTACK_ROUTER_INTERNAL_IP` environment variable used here and lifted most of the limitations listed below: the router replica group can have multiple replicas, and services with a Dynamo router support `retry` and in-place updates. For the current approach, see the [NVIDIA Dynamo example](../../docs/examples/inference/dynamo.md).
+    Since this post was published, `dstack` has removed the `DSTACK_ROUTER_INTERNAL_IP` environment variable used here and lifted most of the limitations listed below: the router replica group can have multiple replicas, and services with a Dynamo router support `retry` and in-place updates. For the current approach, see [PD disaggregation](../../docs/concepts/services.md#pd-disaggregation).
 
 ## About NVIDIA Dynamo
 
@@ -208,7 +208,7 @@ With native Dynamo support, `dstack` streamlines high-throughput inference with 
 
 ## What's next?
 
-1. Read the [NVIDIA Dynamo example](../../docs/examples/inference/dynamo.md)
+1. Read about [PD disaggregation](../../docs/concepts/services.md#pd-disaggregation)
 2. Read about [services](../../docs/concepts/services.md), [fleets](../../docs/concepts/fleets.md), and [gateways](../../docs/concepts/gateways.md)
 3. Review the [NVIDIA Dynamo documentation](https://docs.nvidia.com/dynamo/getting-started/introduction) and [Dynamo GitHub repository](https://github.com/ai-dynamo/dynamo)
 4. Join [Discord](https://discord.gg/u8SmfwPpMd)

@@ -43,7 +43,7 @@ from dstack._internal.core.models.configurations import (
     ServiceConfiguration,
 )
 from dstack._internal.core.models.profiles import (
-    DEFAULT_STOP_DURATION,
+    DEFAULT_VOLUME_DETACH_DURATION,
     SpotPolicy,
     UtilizationPolicy,
 )
@@ -154,6 +154,10 @@ class JobConfigurator(ABC):
         pass
 
     @abstractmethod
+    def _stop_shell_commands(self, node_group: Optional[NodeGroup] = None) -> List[str]:
+        pass
+
+    @abstractmethod
     def _default_single_branch(self) -> bool:
         pass
 
@@ -220,6 +224,7 @@ class JobConfigurator(ABC):
             replica_group=self.replica_group_name or DEFAULT_REPLICA_GROUP_NAME,
             app_specs=self._app_specs(node_group),
             commands=await self._commands(node_group),
+            stop_commands=self._stop_commands(node_group),
             env=self._env(),
             home_dir=self._home_dir(),
             image_name=self._image_name(),
@@ -227,7 +232,7 @@ class JobConfigurator(ABC):
             privileged=self._privileged(),
             single_branch=self._single_branch(),
             max_duration=self._max_duration(),
-            stop_duration=self._stop_duration(),
+            volume_detach_duration=self._volume_detach_duration(),
             utilization_policy=self._utilization_policy(),
             registry_auth=self._registry_auth(),
             requirements=await self._requirements(jobs_per_replica, node_group),
@@ -290,6 +295,14 @@ class JobConfigurator(ABC):
             )
 
         return result
+
+    def _stop_commands(self, node_group: Optional[NodeGroup] = None) -> Optional[List[str]]:
+        # Not prepended with `_dstack_image_commands()`: they set up the container, and would
+        # recreate the venv the job is using
+        stop_commands = self._stop_shell_commands(node_group)
+        if not stop_commands:
+            return None
+        return [self._shell(), "-i", "-c", _join_shell_commands(stop_commands)]
 
     def _dstack_image_commands(self) -> List[str]:
         if self.run_spec.configuration.docker is True:
@@ -394,12 +407,12 @@ class JobConfigurator(ABC):
             return None
         return self.run_spec.merged_profile.max_duration
 
-    def _stop_duration(self) -> Optional[int]:
-        if self.run_spec.merged_profile.stop_duration is None:
-            return DEFAULT_STOP_DURATION
-        if self.run_spec.merged_profile.stop_duration == "off":
+    def _volume_detach_duration(self) -> Optional[int]:
+        if self.run_spec.merged_profile.volume_detach_duration is None:
+            return DEFAULT_VOLUME_DETACH_DURATION
+        if self.run_spec.merged_profile.volume_detach_duration == "off":
             return None
-        return self.run_spec.merged_profile.stop_duration
+        return self.run_spec.merged_profile.volume_detach_duration
 
     def _utilization_policy(self) -> Optional[UtilizationPolicy]:
         return self.run_spec.merged_profile.utilization_policy
@@ -621,12 +634,26 @@ def _openai_model_probe_spec(model_name: str, prefix: str) -> ProbeSpec:
 
 
 def _join_shell_commands(commands: List[str]) -> str:
+    """
+    Join commands so that each one runs only if the previous one succeeds.
+    """
+    script = ""
     for i, cmd in enumerate(commands):
         cmd = cmd.strip()
+        if i > 0:
+            # `a && b\nc` runs `c` even if `a` fails, so exit explicitly before a multi-line script.
+            # Not `a && { b\nc\n}`, since shells ignore `set -e` inside a group followed by `&&`.
+            script += " || exit\n" if _is_multiline_script(cmd) else " && "
         if cmd.endswith("&"):  # escape background command
             cmd = "{ %s }" % cmd
-        commands[i] = cmd
-    return " && ".join(commands)
+        script += cmd
+    return script
+
+
+def _is_multiline_script(cmd: str) -> bool:
+    # A single command split with backslashes is safe to join with `&&`. Keeping it that way also
+    # avoids changing job specs, which would cause redeployment of running services.
+    return "\n" in cmd.replace("\\\n", "")
 
 
 @cached(

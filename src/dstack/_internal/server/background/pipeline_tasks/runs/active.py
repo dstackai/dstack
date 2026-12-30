@@ -75,6 +75,7 @@ class ActiveRunJobUpdateMap(ItemUpdateMap, total=False):
     termination_reason: Optional[JobTerminationReason]
     termination_reason_message: Optional[str]
     deployment_num: int
+    graceful_termination_attempts: int
 
 
 @dataclass
@@ -707,7 +708,12 @@ def _build_scale_down_job_update_maps(
     active_replicas: list[tuple[int, bool, int, list[JobModel]]],
     count: int,
 ) -> dict[uuid.UUID, ActiveRunJobUpdateMap]:
-    """Build job update maps for scaling down the least-important replicas."""
+    """
+    Build job update maps for scaling down the least-important replicas.
+
+    Running jobs are stopped gracefully, as on `dstack stop`, once their replica gets no more
+    requests. See `JobTerminatingPipeline`.
+    """
     job_id_to_update_map: dict[uuid.UUID, ActiveRunJobUpdateMap] = {}
     if count <= 0:
         return job_id_to_update_map
@@ -715,10 +721,13 @@ def _build_scale_down_job_update_maps(
         for job in replica_jobs:
             if job.status.is_finished() or job.status == JobStatus.TERMINATING:
                 continue
-            job_id_to_update_map[job.id] = ActiveRunJobUpdateMap(
+            update_map = ActiveRunJobUpdateMap(
                 status=JobStatus.TERMINATING,
                 termination_reason=JobTerminationReason.SCALED_DOWN,
             )
+            if job.status == JobStatus.RUNNING:
+                update_map["graceful_termination_attempts"] = 0
+            job_id_to_update_map[job.id] = update_map
     return job_id_to_update_map
 
 

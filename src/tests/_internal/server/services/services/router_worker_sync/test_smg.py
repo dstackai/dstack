@@ -39,6 +39,7 @@ from dstack._internal.server.services.services.router_worker_sync.smg import (
     _probe_worker_replica,
     _remove_worker_from_router,
     _TargetWorker,
+    get_routers_routing_to_worker,
     sync_workers,
 )
 from dstack._internal.server.testing.common import (
@@ -405,6 +406,70 @@ class TestSyncWorkers:
             _worker_address(0)
         ]
         assert router.added == [{**_http_worker(0), "labels": _job_id_label(worker_job)}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+class TestGetRoutersRoutingToWorker:
+    async def test_returns_routers_listing_worker(self, test_db, session: AsyncSession):
+        run, router_jobs, [worker_job] = await _create_router_service_run(
+            session, router_count=3, worker_count=1
+        )
+        worker_job.status = JobStatus.TERMINATING
+        other_worker = _router_entry("other", "http://10.0.0.9:8000", {_JOB_ID_LABEL: "x"})
+        listing_worker = _router_entry(
+            "w0", f"http://{_worker_address(0)}", _job_id_label(worker_job)
+        )
+        routers = {
+            router_jobs[0].id: _FakeRouter([other_worker, listing_worker]),
+            router_jobs[1].id: _FakeRouter([other_worker]),
+            # The removal is accepted, but the router hasn't done it yet
+            router_jobs[2].id: _FakeRouter([listing_worker]),
+        }
+
+        with _fake_router_replicas(routers):
+            routing_router_jobs = await get_routers_routing_to_worker(
+                router_jobs, worker_job=worker_job, configuration=_service_configuration()
+            )
+
+        assert routing_router_jobs == [router_jobs[0], router_jobs[2]]
+
+    async def test_matches_unlabeled_worker_by_address(self, test_db, session: AsyncSession):
+        # Workers registered before the job id label was introduced have no labels
+        run, [router_job], [worker_job, other_worker_job] = await _create_router_service_run(
+            session, worker_count=2
+        )
+        routers = {router_job.id: _FakeRouter([_router_entry("legacy", _http_worker(0)["url"])])}
+
+        with _fake_router_replicas(routers):
+            assert await get_routers_routing_to_worker(
+                [router_job], worker_job=worker_job, configuration=_service_configuration()
+            ) == [router_job]
+            assert (
+                await get_routers_routing_to_worker(
+                    [router_job],
+                    worker_job=other_worker_job,
+                    configuration=_service_configuration(),
+                )
+                == []
+            )
+
+    async def test_returns_routers_not_returning_workers(self, test_db, session: AsyncSession):
+        # A router that can't be asked may still route requests to the worker
+        run, router_jobs, [worker_job] = await _create_router_service_run(
+            session, router_count=2, worker_count=1
+        )
+        routers = {
+            router_jobs[0].id: _FakeRouter(connect_error=SSHError("unreachable")),
+            router_jobs[1].id: _FakeRouter(),
+        }
+
+        with _fake_router_replicas(routers):
+            routing_router_jobs = await get_routers_routing_to_worker(
+                router_jobs, worker_job=worker_job, configuration=_service_configuration()
+            )
+
+        assert routing_router_jobs == [router_jobs[0]]
 
 
 @pytest.mark.asyncio

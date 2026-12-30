@@ -200,7 +200,16 @@ class SSHTunnel:
         return command
 
     def close_command(self) -> List[str]:
-        return [*self._control_command_prefix(), "-O", "exit", self.destination]
+        return [
+            *self._control_command_prefix(),
+            # If the master exits during the initial exchange, fail at once instead of connecting
+            # to `destination` directly, which takes until the timeout if it is not reachable.
+            "-o",
+            "ProxyCommand=false",
+            "-O",
+            "exit",
+            self.destination,
+        ]
 
     def update_proxy_identity(self, index: int, private_key: str) -> None:
         """Replace a proxy-hop key for the next open, keeping the current tunnel open.
@@ -295,6 +304,10 @@ class SSHTunnel:
             logger.error("Failed to close SSH tunnel in %d seconds", SSH_TIMEOUT)
             return
         if proc.returncode:
+            # The master may have exited on its own since the check above
+            if not self.check():
+                logger.debug("The ssh process has already exited")
+                return
             logger.error(
                 "Failed to close SSH tunnel, exit status: %d, output: %s",
                 proc.returncode,
@@ -323,6 +336,10 @@ class SSHTunnel:
             logger.error("Failed to close SSH tunnel in %d seconds", SSH_TIMEOUT)
             return
         if returncode:
+            # The master may have exited on its own since the check above
+            if not await self.acheck():
+                logger.debug("The ssh process has already exited")
+                return
             logger.error(
                 "Failed to close SSH tunnel, exit status: %d, output: %s",
                 returncode,

@@ -197,7 +197,7 @@ the index of the node within that group.
 
 > `groups[0].nodes[0]` is the run's master node — it is what `DSTACK_MASTER_NODE_IP` resolves to.
 
-Currently, only `resources`, `commands`, and `ports` can be configured per node group. [`groups`](../reference/dstack.yml/task.md#_groups) and top-level `nodes` are mutually exclusive. Support for other properties is coming soon. If `groups` is set, top-level `resources` is ignored. Set `resources` in each group.
+Currently, only `resources`, `commands`, `stop_commands`, `stop_duration`, and `ports` can be configured per node group. [`groups`](../reference/dstack.yml/task.md#_groups) and top-level `nodes` are mutually exclusive. Support for other properties is coming soon. If `groups` is set, top-level `resources` is ignored. Set `resources` in each group.
 
 > See the [Ray+RAGEN](../examples/training/ray-ragen.md) example for running a Ray cluster,
 and the [NCCL/RCCL tests](../examples/clusters/nccl-rccl-tests.md) example for running `mpirun` with node groups.
@@ -377,6 +377,62 @@ When running it, `dstack apply` forwards `8501` port to `localhost:8501`, enabli
 application.
 
 ## Configuration options
+
+### Commands
+
+`commands` can be a list or a single string. List items run one after another, and if one fails, the rest don't run.
+
+Within a multi-line string, a failing line doesn't stop the lines after it. To stop at the first failure, start the string with `set -e`:
+
+<div editor-title=".dstack.yml">
+
+```yaml
+type: task
+name: train
+
+python: 3.12
+
+commands: |
+  set -e
+  uv pip install -r requirements.txt
+  python train.py
+```
+
+</div>
+
+The same applies to multi-line list items.
+
+??? info "Entrypoint"
+    If `entrypoint` is set, `commands` are passed to it as arguments, one per list item. A single string is passed as one argument and is not split on spaces.
+
+### Stop commands
+
+When a task is stopped, for example, with [`dstack stop`](#manage-runs), its processes get `SIGINT`. To stop it another way, set `stop_commands`. They run instead of sending `SIGINT`, with the same shell, user, and environment variables as `commands`, plus `DSTACK_JOB_PID`, the PID of the process that runs `commands`.
+
+For example, to stop a training script that saves a checkpoint on `SIGTERM`:
+
+<div editor-title=".dstack.yml">
+
+```yaml
+type: task
+name: train
+
+python: 3.12
+
+commands:
+  - uv pip install -r requirements.txt
+  - exec python train.py
+stop_commands: kill -TERM $DSTACK_JOB_PID
+stop_duration: 2m
+```
+
+</div>
+
+`commands` run in a shell, so `DSTACK_JOB_PID` is the PID of that shell. `exec` replaces the shell with the last command, so that `DSTACK_JOB_PID` is the PID of the script.
+
+If `stop_commands` fail, the processes get `SIGINT` after all. Processes still running after [`stop_duration`](../reference/dstack.yml/task.md#stop_duration) get `SIGKILL`, and so do `stop_commands` that are still running. Variables that `commands` set with `export` are not visible to `stop_commands`.
+
+With [node groups](#node-groups), set `stop_commands` in each group. A group can also set its own `stop_duration`, which takes precedence over the top-level one.
 
 ### Environment variables
 

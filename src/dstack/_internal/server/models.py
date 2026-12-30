@@ -582,12 +582,13 @@ class JobModel(PipelineModelMixin, BaseModel):
     remove_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
     """`remove_at` is when the job's container is killed, whether or not the runner has handed
     over its last logs. `None` until the job starts terminating, and only set for jobs that are
-    given time to finish -- the rest are stopped on their first terminating pass.
+    given time to finish -- the rest are stopped on their first terminating pass. Also `None`
+    for jobs stopped gracefully with `stop_duration: off`, which are waited for until they exit.
     """
     unregister_deadline: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
     """`unregister_deadline` is when a terminating service replica stops waiting to be
-    unregistered from gateway replicas and is terminated anyway. `None` until the replica is
-    found still registered on a terminating pass.
+    unregistered from gateway replicas, or a worker replica from SMG router replicas, and is
+    terminated anyway. `None` until the replica is found still registered on a terminating pass.
     """
     volumes_detached_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
     instance_assigned: Mapped[bool] = mapped_column(Boolean, default=False)
