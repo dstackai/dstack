@@ -115,6 +115,76 @@ class TestGetRunSpecExcludes:
         # The rest of the groups is sent
         assert router_group["router"] is not None
 
+    @pytest.mark.parametrize("stop_commands", [[], ["stop"]])
+    def test_omits_unset_stop_commands(self, stop_commands: list[str]):
+        configuration = TaskConfiguration(commands=["echo"], stop_commands=stop_commands)
+        run_spec = get_run_spec(repo_id="test-repo", configuration=configuration)
+
+        body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
+
+        if stop_commands:
+            assert body["configuration"]["stop_commands"] == stop_commands
+        else:
+            assert "stop_commands" not in body["configuration"]
+
+    @pytest.mark.parametrize("stop_commands", [[], ["stop"]])
+    @pytest.mark.parametrize("worker", [None, True])
+    def test_omits_unset_replica_group_stop_commands(
+        self, stop_commands: list[str], worker: Optional[bool]
+    ):
+        worker_fields = {} if worker is None else {"worker": worker}
+        configuration = ServiceConfiguration.model_validate(
+            {
+                "port": 8000,
+                "groups": [
+                    {
+                        "name": "router",
+                        "replicas": 1,
+                        "commands": ["smg"],
+                        "router": {"type": "smg"},
+                    },
+                    {
+                        "name": "worker",
+                        "replicas": 1,
+                        "commands": ["worker"],
+                        "stop_commands": stop_commands,
+                        **worker_fields,
+                    },
+                ],
+            }
+        )
+        run_spec = get_run_spec(repo_id="test-repo", configuration=configuration)
+
+        body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
+
+        router_group, worker_group = body["configuration"]["groups"]
+        if stop_commands:
+            assert router_group["stop_commands"] == []
+            assert worker_group["stop_commands"] == stop_commands
+        else:
+            assert "stop_commands" not in router_group
+            assert "stop_commands" not in worker_group
+        # Excluding one new field leaves the other alone
+        assert ("worker" in worker_group) == (worker is not None)
+
+    @pytest.mark.parametrize("stop_commands", [[], ["stop"]])
+    def test_omits_unset_node_group_stop_commands(self, stop_commands: list[str]):
+        configuration = TaskConfiguration.model_validate(
+            {
+                "image": "debian",
+                "groups": [{"name": "head", "commands": ["x"], "stop_commands": stop_commands}],
+            }
+        )
+        run_spec = get_run_spec(repo_id="test-repo", configuration=configuration)
+
+        body = run_spec.model_dump(exclude=get_run_spec_excludes(run_spec))
+
+        (group,) = body["configuration"]["groups"]
+        if stop_commands:
+            assert group["stop_commands"] == stop_commands
+        else:
+            assert "stop_commands" not in group
+
 
 class TestGetJobSpecExcludes:
     @pytest.mark.parametrize("min_inet_down", [None, 8000])
@@ -138,6 +208,25 @@ class TestGetJobSpecExcludes:
             assert "min_inet_down" not in options
         else:
             assert options["min_inet_down"] == min_inet_down
+
+    @pytest.mark.parametrize("stop_commands", [None, ["/bin/sh", "-i", "-c", "stop"]])
+    def test_omits_unset_stop_commands(self, stop_commands: Optional[list[str]]):
+        job_spec = JobSpec(
+            job_num=0,
+            job_name="test-run-0-0",
+            commands=["echo"],
+            stop_commands=stop_commands,
+            env={},
+            image_name="dstackai/base",
+            requirements=Requirements(resources=ResourcesSpec()),
+        )
+
+        body = job_spec.model_dump(exclude=get_job_spec_excludes([job_spec]))
+
+        if stop_commands is None:
+            assert "stop_commands" not in body
+        else:
+            assert body["stop_commands"] == stop_commands
 
 
 class TestGetJobSubmissionExcludes:

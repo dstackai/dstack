@@ -249,3 +249,56 @@ class TestCommands:
         job_specs = await configurator.get_job_specs(replica_num=0)
 
         assert job_specs[0].commands == ["/entrypoint.sh", "-f", "-x"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("image_config_mock")
+class TestStopCommands:
+    async def test_none_without_stop_commands(self):
+        configuration = TaskConfiguration(image="debian", commands=["sleep inf"])
+        run_spec = get_run_spec(run_name="run", repo_id="id", configuration=configuration)
+        configurator = TaskJobConfigurator(run_spec)
+
+        job_specs = await configurator.get_job_specs(replica_num=0)
+
+        assert job_specs[0].stop_commands is None
+
+    async def test_run_in_commands_shell_without_setup(self):
+        configuration = TaskConfiguration(
+            python=PythonVersion.PY312, commands=["sleep inf"], stop_commands=["a", "b"]
+        )
+        run_spec = get_run_spec(run_name="run", repo_id="id", configuration=configuration)
+        configurator = TaskJobConfigurator(run_spec)
+
+        job_specs = await configurator.get_job_specs(replica_num=0)
+
+        assert job_specs[0].stop_commands == ["/bin/bash", "-i", "-c", "a && b"]
+
+    async def test_run_in_shell_with_entrypoint(self):
+        configuration = TaskConfiguration(
+            image="debian", entrypoint="/entrypoint.sh", stop_commands=["kill 1"]
+        )
+        run_spec = get_run_spec(run_name="run", repo_id="id", configuration=configuration)
+        configurator = TaskJobConfigurator(run_spec)
+
+        job_specs = await configurator.get_job_specs(replica_num=0)
+
+        assert job_specs[0].stop_commands == ["/bin/sh", "-i", "-c", "kill 1"]
+
+    async def test_uses_per_group_stop_commands(self):
+        configuration = TaskConfiguration(
+            image="debian",
+            groups=[
+                NodeGroup(name="head", nodes=1, commands=["x"], stop_commands=["stop head"]),
+                NodeGroup(name="workers", nodes=1, commands=["x"]),
+            ],
+        )
+        run_spec = get_run_spec(run_name="run", repo_id="id", configuration=configuration)
+        configurator = TaskJobConfigurator(run_spec)
+
+        job_specs = await configurator.get_job_specs(replica_num=0)
+
+        assert [j.stop_commands for j in job_specs] == [
+            ["/bin/sh", "-i", "-c", "stop head"],
+            None,
+        ]
