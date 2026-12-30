@@ -339,7 +339,7 @@ def get_run_candidate_fleet_filters(
 def can_run_use_marketplace_fleets(run_model: RunModel, run_spec: RunSpec) -> bool:
     """
     Returns `True` if the submitted run can use fleets imported with a `marketplace` policy.
-    Importers pay for the tokens metered on these fleets, and dstack meters
+    The tokens served on these fleets have to be metered, and dstack meters
     only the tokens of models in the `openai` format that run on a gateway.
     """
     configuration = run_spec.configuration

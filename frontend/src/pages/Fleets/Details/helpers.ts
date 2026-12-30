@@ -11,7 +11,7 @@ export const getAdminProjectNames = (projects: IProject[], userName: IUser['user
         .map(({ project_name }) => project_name);
 
 /**
- * Whether one of the projects imports the fleet and has to pay for the tokens that its models serve there.
+ * Whether one of the projects imports the fleet with a `marketplace` policy, so the tokens that its models serve there are metered.
  */
 export const isFleetImportedWithMarketplacePolicy = (fleetId: IFleet['id'], projectsImports: TProjectImports[]): boolean =>
     projectsImports.some(({ imports }) =>

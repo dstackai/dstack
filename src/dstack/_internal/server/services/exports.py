@@ -385,7 +385,7 @@ async def set_as_global(session: AsyncSession, export: ExportModel, user: UserMo
     if user.global_role != GlobalRole.ADMIN:
         raise ForbiddenError("Only global admins can make the export global")
     if any(ef.marketplace for ef in export.exported_fleets):
-        # Every project would have to pay for the tokens without having allowed the import.
+        # Every project would import the fleet without having allowed it or agreed on a payment.
         raise ServerClientError(
             "An export that has a fleet with a 'marketplace' policy cannot be global"
         )

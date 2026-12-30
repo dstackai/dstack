@@ -3,7 +3,7 @@ declare interface IExportImport {
 }
 
 declare interface IExportedFleetPolicy {
-    // Whether the importer pays the exporter for the tokens that its models serve on the fleet
+    // Whether the tokens that the importer's models serve on the fleet are metered, to pay the exporter per agreement
     marketplace: boolean;
     spot?: boolean;
 }
