@@ -207,7 +207,8 @@ class GatewayProxyQuotas(BaseProxyQuotas):
                 continue
             key = ImportQuotasKey(record.export_id, record.model_name)
             own = counts.setdefault((key, record.project_id, record.hour), _OwnCounts())
-            own.tokens += record.input_tokens + record.output_tokens
+            not_cached_input_tokens = max(record.input_tokens - record.cached_input_tokens, 0)
+            own.tokens += not_cached_input_tokens + record.output_tokens
             own.requests += record.requests
         if counts:
             self._own_batches[batch.batch_no] = _OwnBatch(batch.created_at, counts)

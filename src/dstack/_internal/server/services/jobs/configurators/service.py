@@ -33,6 +33,13 @@ class ServiceJobConfigurator(JobConfigurator):
             return group.commands
         return self.run_spec.configuration.commands
 
+    def _stop_shell_commands(self, node_group: Optional[NodeGroup] = None) -> List[str]:
+        assert self.run_spec.configuration.type == "service"
+        group = self._current_replica_group()
+        if group is not None:
+            return group.stop_commands
+        return self.run_spec.configuration.stop_commands
+
     def _image_name(self) -> str:
         group = self._current_replica_group()
         if group is not None:

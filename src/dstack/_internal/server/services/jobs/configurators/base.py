@@ -154,6 +154,10 @@ class JobConfigurator(ABC):
         pass
 
     @abstractmethod
+    def _stop_shell_commands(self, node_group: Optional[NodeGroup] = None) -> List[str]:
+        pass
+
+    @abstractmethod
     def _default_single_branch(self) -> bool:
         pass
 
@@ -220,6 +224,7 @@ class JobConfigurator(ABC):
             replica_group=self.replica_group_name or DEFAULT_REPLICA_GROUP_NAME,
             app_specs=self._app_specs(node_group),
             commands=await self._commands(node_group),
+            stop_commands=self._stop_commands(node_group),
             env=self._env(),
             home_dir=self._home_dir(),
             image_name=self._image_name(),
@@ -290,6 +295,14 @@ class JobConfigurator(ABC):
             )
 
         return result
+
+    def _stop_commands(self, node_group: Optional[NodeGroup] = None) -> Optional[List[str]]:
+        # Not prepended with `_dstack_image_commands()`: they set up the container, and would
+        # recreate the venv the job is using
+        stop_commands = self._stop_shell_commands(node_group)
+        if not stop_commands:
+            return None
+        return [self._shell(), "-i", "-c", _join_shell_commands(stop_commands)]
 
     def _dstack_image_commands(self) -> List[str]:
         if self.run_spec.configuration.docker is True:

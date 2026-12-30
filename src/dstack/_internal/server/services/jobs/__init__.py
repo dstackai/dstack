@@ -1,7 +1,7 @@
 import itertools
 import json
 from collections.abc import Mapping
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Literal, Optional, Tuple, Union
 from uuid import UUID
 
 import httpx2
@@ -16,7 +16,11 @@ from dstack._internal.core.errors import (
 )
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import validate_json_extra_ignore
-from dstack._internal.core.models.configurations import RunConfigurationType
+from dstack._internal.core.models.configurations import (
+    RunConfigurationType,
+    ServiceConfiguration,
+    TaskConfiguration,
+)
 from dstack._internal.core.models.profiles import DEFAULT_STOP_DURATION
 from dstack._internal.core.models.runs import (
     ImagePullProgress,
@@ -398,20 +402,39 @@ _job_configurator_classes = [
 _configuration_type_to_configurator_class_map = {c.TYPE: c for c in _job_configurator_classes}
 
 
-def get_job_stop_duration(run_spec: RunSpec) -> Optional[int]:
+def get_job_stop_duration(run_spec: RunSpec, job_spec: JobSpec) -> Optional[int]:
     """
-    Returns how long, in seconds, the run's jobs have to exit after they are asked to stop,
-    before they are killed, or `None` for no limit.
+    Returns how long, in seconds, the job has to exit after it is asked to stop, before it is
+    killed, or `None` for no limit. The job's group `stop_duration` takes precedence over the
+    run's one.
 
     The run spec should be the run's current one rather than the one the job was submitted
-    with, so that a value updated in place applies to jobs that are already running.
+    with, so that a value updated in place applies to jobs that are already running. A job whose
+    group is no longer in the run spec, e.g., removed or renamed, gets the run's value.
     """
-    stop_duration = run_spec.merged_profile.stop_duration
+    stop_duration = _get_job_group_stop_duration(run_spec, job_spec)
+    if stop_duration is None:
+        stop_duration = run_spec.merged_profile.stop_duration
     if stop_duration is None:
         return DEFAULT_STOP_DURATION
     if stop_duration == "off":
         return None
     return stop_duration
+
+
+def _get_job_group_stop_duration(
+    run_spec: RunSpec, job_spec: JobSpec
+) -> Optional[Union[Literal["off"], int]]:
+    configuration = run_spec.configuration
+    if isinstance(configuration, TaskConfiguration):
+        for node_group in configuration.node_groups:
+            if node_group.name == job_spec.node_group_name:
+                return node_group.stop_duration
+    elif isinstance(configuration, ServiceConfiguration):
+        for replica_group in configuration.replica_groups:
+            if replica_group.name == job_spec.replica_group:
+                return replica_group.stop_duration
+    return None
 
 
 async def stop_runner(

@@ -748,7 +748,9 @@ async def _process_terminating_job(
                     job_update_map=result.job_update_map,
                 )
         elif job_model.graceful_termination_attempts == 0:
-            stop_duration = get_job_stop_duration(get_run_spec(job_model.run))
+            stop_duration = get_job_stop_duration(
+                get_run_spec(job_model.run), get_job_spec(job_model)
+            )
             await stop_runner(
                 job_model=job_model, instance_model=instance_model, stop_duration=stop_duration
             )

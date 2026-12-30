@@ -29,7 +29,11 @@ from dstack._internal.core.models.common import (
     RegistryAuth,
     validate_extra_ignore,
 )
-from dstack._internal.core.models.duration import Duration, parse_off_duration
+from dstack._internal.core.models.duration import (
+    Duration,
+    OptionalOffableDuration,
+    parse_off_duration,
+)
 from dstack._internal.core.models.envs import Env
 from dstack._internal.core.models.files import FilePathMapping
 from dstack._internal.core.models.fleets import FleetConfiguration
@@ -714,6 +718,18 @@ class ConfigurationWithPortsParams(CoreModel):
 
 class ConfigurationWithCommandsParams(CoreModel):
     commands: Annotated[CommandsList, Field(description="The shell commands to run")] = []
+    stop_commands: Annotated[
+        CommandsList,
+        Field(
+            description=(
+                "The shell commands to run to stop the job, instead of sending it `SIGINT`."
+                " They run with the same `shell`, user, and environment as `commands`,"
+                " plus `DSTACK_JOB_PID`, the PID of the process that runs `commands`."
+                " If they fail, the job gets `SIGINT` after all."
+                " Once `stop_duration` elapses, both the job and the commands are killed"
+            )
+        ),
+    ] = []
 
     @model_validator(mode="after")
     def check_image_or_commands_present(self) -> Self:
@@ -840,6 +856,24 @@ class NodeGroup(CoreModel):
         CommandsList,
         Field(description="The shell commands to run for nodes in this group"),
     ] = []
+    stop_commands: Annotated[
+        CommandsList,
+        Field(
+            description=(
+                "The shell commands to run to stop nodes in this group, instead of sending them"
+                " `SIGINT`. See the task's `stop_commands`"
+            )
+        ),
+    ] = []
+    stop_duration: Annotated[
+        OptionalOffableDuration,
+        Field(
+            description=(
+                "The maximum duration of a graceful stop for nodes in this group."
+                " Defaults to the task's `stop_duration`"
+            )
+        ),
+    ] = None
     ports: Annotated[
         List[PortMappingOrShorthand],
         Field(description="Port numbers/mapping to expose for nodes in this group"),
@@ -876,8 +910,9 @@ class TaskConfigurationParams(CoreModel):
             description=(
                 "A list of node groups for heterogeneous multi-node tasks. "
                 "Mutually exclusive with `nodes`. "
-                "When `groups` is set, top-level `commands`, `ports`, and `entrypoint` are "
-                "not allowed; specify `commands` and `ports` in each node group instead. "
+                "When `groups` is set, top-level `commands`, `stop_commands`, `ports`, and "
+                "`entrypoint` are not allowed; specify `commands`, `stop_commands`, and `ports` "
+                "in each node group instead. "
                 "Top-level `resources` is not rejected (same as replica groups; see server "
                 "defaults), but each group's `resources` is used for provisioning — omit "
                 "means default empty resources, not inheritance from the top level."
@@ -925,7 +960,7 @@ class TaskConfiguration(
 
     @model_validator(mode="after")
     def validate_top_level_properties_with_node_groups(self) -> Self:
-        """When groups is set, forbid top-level commands, ports, and entrypoint.
+        """When groups is set, forbid top-level commands, stop_commands, ports, and entrypoint.
 
         Top-level `resources` is not rejected: the server may mutate it later
         (defaults/plugins), and strict parse-time checks would break round-trips.
@@ -938,6 +973,11 @@ class TaskConfiguration(
             raise ValueError(
                 "Top-level `commands` is not allowed when `groups` is set. "
                 "Specify `commands` in each node group instead."
+            )
+        if self.stop_commands:
+            raise ValueError(
+                "Top-level `stop_commands` is not allowed when `groups` is set. "
+                "Specify `stop_commands` in each node group instead."
             )
         if self.ports:
             raise ValueError(
@@ -975,6 +1015,7 @@ class TaskConfiguration(
                 # Omitted nodes means a 1-node task (self.nodes stays None for serialization).
                 nodes=self.nodes if self.nodes is not None else 1,
                 commands=self.commands,
+                stop_commands=self.stop_commands,
                 resources=self.resources,
                 ports=self.ports,
             )
@@ -1042,6 +1083,24 @@ class ReplicaGroup(CoreModel):
         CommandsList,
         Field(description="The shell commands to run for replicas in this group"),
     ] = []
+    stop_commands: Annotated[
+        CommandsList,
+        Field(
+            description=(
+                "The shell commands to run to stop replicas in this group, instead of sending"
+                " them `SIGINT`. See the service's `stop_commands`"
+            )
+        ),
+    ] = []
+    stop_duration: Annotated[
+        OptionalOffableDuration,
+        Field(
+            description=(
+                "The maximum duration of a graceful stop for replicas in this group."
+                " Defaults to the service's `stop_duration`"
+            )
+        ),
+    ] = None
     image: Annotated[
         Optional[str],
         Field(
@@ -1263,7 +1322,8 @@ class ServiceConfigurationParams(CoreModel):
             description=(
                 "A list of replica groups for heterogeneous services. "
                 "Mutually exclusive with `replicas`. "
-                "When `groups` is set, top-level `scaling` and `commands` are not allowed."
+                "When `groups` is set, top-level `scaling`, `commands`, and `stop_commands`"
+                " are not allowed."
             )
         ),
     ] = None
@@ -1374,7 +1434,7 @@ class ServiceConfigurationParams(CoreModel):
 
     @model_validator(mode="after")
     def validate_top_level_properties_with_replica_groups(self) -> Self:
-        """When groups is set, forbid top-level scaling and commands."""
+        """When groups is set, forbid top-level scaling, commands, and stop_commands."""
         groups = self.groups
         if groups is None:
             return self
@@ -1391,6 +1451,11 @@ class ServiceConfigurationParams(CoreModel):
             raise ValueError(
                 "Top-level `commands` is not allowed when `groups` is set. "
                 "Specify `commands` in each replica group instead."
+            )
+        if getattr(self, "stop_commands", None):
+            raise ValueError(
+                "Top-level `stop_commands` is not allowed when `groups` is set. "
+                "Specify `stop_commands` in each replica group instead."
             )
 
         return self
@@ -1610,6 +1675,7 @@ class ServiceConfiguration(
                 name=DEFAULT_REPLICA_GROUP_NAME,
                 replicas=replicas,
                 commands=self.commands,
+                stop_commands=self.stop_commands,
                 resources=self.resources,
                 scaling=self.scaling,
             )

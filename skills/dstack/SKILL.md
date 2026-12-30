@@ -279,6 +279,8 @@ resources:
 
 **Multi-replica services:** Set `replicas` to run multiple replicas, or use `groups` to define replica groups, each with its own `replicas` count, `resources`, and `commands` (`groups` and top-level `replicas` are mutually exclusive). If replicas require an interconnect (e.g., PD disaggregation), the service must run on a fleet with `placement: cluster`.
 
+**Graceful stop:** When a replica is stopped (`dstack stop`, scale-in, rolling deployment), its processes get `SIGINT`, and those still running after `stop_duration` (10s by default) get `SIGKILL`. Inference engines expect `SIGTERM` sent to their main process only: start the engine with `exec` (e.g., `exec vllm serve ...`) and set `stop_commands: kill -TERM $DSTACK_JOB_PID`. Set `stop_duration` to the time requests in progress may take. vLLM drains them only for `--shutdown-timeout` seconds (0 by default), so set it too, below `stop_duration`. Replica groups set `stop_commands` and `stop_duration` per group.
+
 [Concept documentation](https://dstack.ai/docs/concepts/services.md) | [Configuration reference](https://dstack.ai/docs/reference/dstack.yml/service.md)
 
 ### 4. Fleets

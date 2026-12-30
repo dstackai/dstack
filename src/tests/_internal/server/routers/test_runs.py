@@ -311,6 +311,7 @@ def get_dev_env_run_plan_dict(
                 "job_spec": {
                     "app_specs": [],
                     "commands": commands,
+                    "stop_commands": None,
                     "env": {},
                     "home_dir": "/root",
                     "image_name": image_name,
@@ -565,6 +566,7 @@ def get_dev_env_run_dict(
                 "job_spec": {
                     "app_specs": [],
                     "commands": commands,
+                    "stop_commands": None,
                     "env": {},
                     "home_dir": "/root",
                     "image_name": image_name,

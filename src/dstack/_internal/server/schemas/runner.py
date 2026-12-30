@@ -85,6 +85,7 @@ _SUBMIT_BODY_INCLUDE: Dict[str, Any] = {
         "jobs_per_replica",
         "user",
         "commands",
+        "stop_commands",
         "entrypoint",
         "env",
         "gateway",

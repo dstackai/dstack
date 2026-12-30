@@ -257,9 +257,12 @@ class _RequestMeter:
             output_tokens=output_tokens,
         )
         if self._export_id is not None:
-            # `input_tokens` includes the cached ones.
+            # Cached tokens that the service reports after the input tokens are counted.
             self._quotas.add_tokens(
-                self._caller, self._export_id, self._model_name, input_tokens + output_tokens
+                self._caller,
+                self._export_id,
+                self._model_name,
+                max(input_tokens - cached_input_tokens, 0) + output_tokens,
             )
 
     def log_if_no_counts(self) -> None:

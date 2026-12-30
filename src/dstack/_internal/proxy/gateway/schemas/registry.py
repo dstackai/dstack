@@ -123,7 +123,8 @@ class ImportQuotas(BaseModel):
 class ImportMetering(BaseModel):
     """
     What the gateway, all its replicas together, has metered today for the requests
-    of an importer project to an imported model. Tokens are input plus output tokens.
+    of an importer project to an imported model.
+    Tokens are input tokens that are not cached plus output tokens.
     """
 
     project_id: uuid.UUID

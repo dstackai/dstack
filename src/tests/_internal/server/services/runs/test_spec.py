@@ -1,6 +1,6 @@
 import re
 from types import SimpleNamespace
-from typing import Any, Optional, cast
+from typing import Any, Optional, Union, cast
 
 import gpuhunt
 import pytest
@@ -385,6 +385,43 @@ class TestValidateRunSpecGroupsIpRefs:
         )
 
         with pytest.raises(ServerClientError, match="only supported in commands, not in `env`"):
+            validate_run_spec_and_set_defaults(_user(), run_spec)
+
+    @pytest.mark.parametrize(
+        "configuration",
+        [
+            pytest.param(
+                TaskConfiguration(
+                    image="debian",
+                    commands=["echo ok"],
+                    stop_commands=["curl http://${{ groups[0].nodes[0].IP_ADDRESS }}/stop"],
+                ),
+                id="task",
+            ),
+            pytest.param(
+                _service_with_groups(
+                    [
+                        {"name": "a", "replicas": 1, "commands": ["echo ok"]},
+                        {
+                            "name": "b",
+                            "replicas": 1,
+                            "commands": ["echo ok"],
+                            "stop_commands": [
+                                "curl http://${{ groups[0].replicas[0].IP_ADDRESS }}/stop"
+                            ],
+                        },
+                    ]
+                ),
+                id="service-group",
+            ),
+        ],
+    )
+    def test_rejects_groups_ref_in_stop_commands(
+        self, configuration: Union[TaskConfiguration, ServiceConfiguration]
+    ):
+        run_spec = get_run_spec(repo_id="test-repo", configuration=configuration)
+
+        with pytest.raises(ServerClientError, match="not supported in `stop_commands`"):
             validate_run_spec_and_set_defaults(_user(), run_spec)
 
 
@@ -1042,6 +1079,33 @@ class TestCheckCanUpdateRunSpecStopDuration:
         )
 
         check_can_update_run_spec(current, new)
+
+    def test_allows_changing_task_group_stop_duration(self):
+        current = self._task_run_spec_with_groups(head={}, workers={"stop_duration": 30})
+        new = self._task_run_spec_with_groups(head={"stop_duration": "off"}, workers={})
+
+        check_can_update_run_spec(current, new)
+
+    def test_rejects_changing_task_group_stop_duration_with_another_group_field(self):
+        current = self._task_run_spec_with_groups(head={}, workers={})
+        new = self._task_run_spec_with_groups(
+            head={"stop_duration": 30}, workers={"commands": ["y"]}
+        )
+
+        with pytest.raises(ServerClientError, match="groups"):
+            check_can_update_run_spec(current, new)
+
+    def _task_run_spec_with_groups(self, head: dict, workers: dict) -> RunSpec:
+        configuration = TaskConfiguration.model_validate(
+            {
+                "image": "debian",
+                "groups": [
+                    {"name": "head", "commands": ["x"], **head},
+                    {"name": "workers", "nodes": 2, "commands": ["x"], **workers},
+                ],
+            }
+        )
+        return get_run_spec(repo_id="test-repo", configuration=configuration)
 
     def test_rejects_changing_volume_detach_duration(self):
         current = get_run_spec(

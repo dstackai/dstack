@@ -627,6 +627,7 @@ class RunWithCommandsConfiguratorMixin:
         args: argparse.Namespace,
     ):
         self._interpolate_commands(conf.commands, args)
+        self._interpolate_commands(conf.stop_commands, args)
 
 
 class TaskConfigurator(
@@ -647,6 +648,7 @@ class TaskConfigurator(
         if conf.groups is not None:
             for group in conf.groups:
                 self._interpolate_commands(group.commands, args)
+                self._interpolate_commands(group.stop_commands, args)
 
 
 class DevEnvironmentConfigurator(RunWithPortsConfiguratorMixin, BaseRunConfigurator):
@@ -700,6 +702,7 @@ class ServiceConfigurator(RunWithCommandsConfiguratorMixin, BaseRunConfigurator)
         if conf.groups is not None:
             for group in conf.groups:
                 self._interpolate_commands(group.commands, args)
+                self._interpolate_commands(group.stop_commands, args)
 
 
 def _get_ready_wait_interval(attempt: int) -> float:

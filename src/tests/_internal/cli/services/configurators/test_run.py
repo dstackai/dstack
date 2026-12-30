@@ -1,7 +1,7 @@
 import argparse
 from pathlib import Path
 from textwrap import dedent
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, Union
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -137,6 +137,55 @@ class TestApplyArgs:
         assert modified.groups[0].commands == [
             "echo hello ${{ groups[0].replicas[0].IP_ADDRESS }}"
         ]
+
+    @pytest.mark.parametrize(
+        "conf",
+        [
+            pytest.param(
+                TaskConfiguration(image="debian", stop_commands=["stop ${{ run.args }}"]),
+                id="task",
+            ),
+            pytest.param(
+                TaskConfiguration.model_validate(
+                    {
+                        "image": "debian",
+                        "groups": [{"commands": ["x"], "stop_commands": ["stop ${{ run.args }}"]}],
+                    }
+                ),
+                id="task-group",
+            ),
+            pytest.param(
+                ServiceConfiguration(
+                    port=8000, image="debian", stop_commands=["stop ${{ run.args }}"]
+                ),
+                id="service",
+            ),
+            pytest.param(
+                ServiceConfiguration.model_validate(
+                    {
+                        "port": 8000,
+                        "image": "debian",
+                        "groups": [
+                            {
+                                "replicas": 1,
+                                "commands": ["x"],
+                                "stop_commands": ["stop ${{ run.args }}"],
+                            }
+                        ],
+                    }
+                ),
+                id="service-group",
+            ),
+        ],
+    )
+    def test_interpolates_stop_commands(
+        self, conf: Union[TaskConfiguration, ServiceConfiguration]
+    ):
+        modified, _ = self.apply_args(conf, ["hello"])
+        assert isinstance(modified, (TaskConfiguration, ServiceConfiguration))
+        groups = modified.groups or []
+        stop_commands = modified.stop_commands + [c for g in groups for c in g.stop_commands]
+        assert stop_commands == ["stop hello"]
 
     def test_rejects_unknown_var_in_service_group_commands(self):
         conf = ServiceConfiguration.model_validate(

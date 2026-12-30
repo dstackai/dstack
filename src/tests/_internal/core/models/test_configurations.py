@@ -975,6 +975,17 @@ class TestNodeGroups:
                 }
             )
 
+    def test_rejects_top_level_stop_commands_with_groups(self):
+        with pytest.raises(ConfigurationError, match="Top-level `stop_commands` is not allowed"):
+            parse_run_configuration(
+                {
+                    "type": "task",
+                    "image": "debian",
+                    "stop_commands": ["echo top"],
+                    "groups": [{"nodes": 1, "commands": ["echo group"]}],
+                }
+            )
+
     def test_rejects_top_level_ports_with_groups(self):
         with pytest.raises(ConfigurationError, match="Top-level `ports` is not allowed"):
             parse_run_configuration(
@@ -1118,6 +1129,17 @@ class TestServiceGroupsPhase1:
     def test_empty_groups_rejected(self):
         with pytest.raises(ConfigurationError, match="empty"):
             parse_run_configuration({"type": "service", "port": 8000, "groups": []})
+
+    def test_top_level_stop_commands_and_groups_rejected(self):
+        with pytest.raises(ConfigurationError, match="Top-level `stop_commands` is not allowed"):
+            parse_run_configuration(
+                {
+                    "type": "service",
+                    "port": 8000,
+                    "stop_commands": ["x"],
+                    "groups": [{"replicas": 1, "commands": ["x"]}],
+                }
+            )
 
     def test_parse_does_not_mutate_caller_dict(self):
         conf = {
