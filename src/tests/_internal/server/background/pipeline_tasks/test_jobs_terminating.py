@@ -1334,25 +1334,25 @@ class TestJobTerminatingWorker:
     @pytest.mark.parametrize(
         "termination_reason,graceful_termination_attempts",
         [
-            pytest.param(
-                JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY, None, id="interrupted-by-drain"
-            ),
+            pytest.param(JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY, None, id="interrupted"),
             pytest.param(JobTerminationReason.TERMINATED_BY_USER, 0, id="before-stop-request"),
             pytest.param(JobTerminationReason.TERMINATED_BY_USER, 1, id="after-stop-request"),
         ],
     )
-    async def test_does_not_wait_for_job_on_drained_instance_to_exit(
+    @pytest.mark.parametrize("drain", [True, False])
+    async def test_does_not_wait_for_interrupted_job_to_exit(
         self,
         test_db,
         session: AsyncSession,
         worker: JobTerminatingWorker,
         termination_reason: JobTerminationReason,
         graceful_termination_attempts: Optional[int],
+        drain: bool,
     ):
         project = await create_project(session=session)
         user = await create_user(session=session)
         instance = await create_instance(
-            session=session, project=project, status=InstanceStatus.BUSY, drain=True
+            session=session, project=project, status=InstanceStatus.BUSY, drain=drain
         )
         repo = await create_repo(session=session, project_id=project.id)
         run = await create_run(
@@ -1375,6 +1375,7 @@ class TestJobTerminatingWorker:
             instance=instance,
         )
         job.graceful_termination_attempts = graceful_termination_attempts
+        job.interrupt = not drain
         _lock_job(job)
         await session.commit()
 

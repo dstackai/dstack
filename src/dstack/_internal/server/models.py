@@ -603,6 +603,10 @@ class JobModel(PipelineModelMixin, BaseModel):
     )
     instance: Mapped[Optional["InstanceModel"]] = relationship(back_populates="jobs")
     used_instance_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType(binary=False))
+    interrupt: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """`interrupt` is set when the instance was assigned to a job of the project that exports the
+    fleet with a `spot` policy, so this job has to release it.
+    """
     replica_num: Mapped[int] = mapped_column(Integer)
     deployment_num: Mapped[int] = mapped_column(Integer)
     job_runtime_data: Mapped[Optional[str]] = mapped_column(Text)
@@ -1056,6 +1060,9 @@ class InstanceModel(PipelineModelMixin, BaseModel):
     total_blocks: Mapped[Optional[int]] = mapped_column(Integer)
     """`total_blocks` uses `NULL` to mean `auto` during provisioning; once ready it is not `NULL`."""
     busy_blocks: Mapped[int] = mapped_column(Integer, default=0)
+    """`busy_blocks` can exceed `total_blocks` while jobs with `JobModel.interrupt` release
+    the instance for a job that was already assigned to it.
+    """
 
     jobs: Mapped[list["JobModel"]] = relationship(back_populates="instance")
     last_job_processed_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)

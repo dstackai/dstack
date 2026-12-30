@@ -97,7 +97,7 @@ $ dstack export update my-gpus --add-importer team-b
 
 Admins of both projects can view the tokens on the `Usage` tab of the fleet's page.
 
-To make the instances spot for importer projects, also pass `--spot`. Then only runs with [`spot_policy`](../reference/dstack.yml/service.md#spot_policy) set to `spot` or `auto` use them.
+To let your project's runs interrupt importer projects' jobs if not enough instances are idle, also pass `--spot`. The instances are then spot for importer projects, so only runs with [`spot_policy`](../reference/dstack.yml/service.md#spot_policy) set to `spot` or `auto` use them.
 
 ### Export gateways
 

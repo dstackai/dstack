@@ -2,14 +2,17 @@ import heapq
 import itertools
 import math
 import uuid
-from collections.abc import Container, Hashable, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Container, Generator, Hashable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
+from functools import partial
 from typing import Optional
 
 from sqlalchemy import and_, exists, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import contains_eager, raiseload
+from sqlalchemy.orm import contains_eager, joinedload, raiseload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from dstack._internal.core.models.common import EntityReference
@@ -25,8 +28,10 @@ from dstack._internal.core.models.runs import (
     Job,
     JobPlan,
     JobProvisioningData,
+    JobStatus,
     Requirements,
     RunSpec,
+    get_job_blocks,
 )
 from dstack._internal.core.models.volumes import Volume
 from dstack._internal.server.models import (
@@ -34,6 +39,7 @@ from dstack._internal.server.models import (
     FleetModel,
     ImportModel,
     InstanceModel,
+    JobModel,
     ProjectModel,
     RunModel,
 )
@@ -59,6 +65,7 @@ from dstack._internal.server.services.instances import (
 from dstack._internal.server.services.jobs import (
     get_instances_ids_with_detaching_volumes,
     get_job_configured_volumes,
+    get_job_runtime_data,
     get_jobs_from_run_spec,
     is_master_job,
     is_multinode_job,
@@ -157,9 +164,12 @@ async def get_job_plans(
 
     for jobs in job_batches:
         plan_job = jobs[0]
+        required_jobs_num = _get_required_jobs_num(run_spec, jobs)
+        interrupts_jobs = False
         if candidate_fleet_models is not None:
             # Regular job planning
-            fleet_model, instance_offers, backend_offers = await find_optimal_fleet_with_offers(
+            find_offers = partial(
+                find_optimal_fleet_with_offers,
                 project=project,
                 fleet_models=candidate_fleet_models,
                 run_model=None,
@@ -174,6 +184,24 @@ async def get_job_plans(
                 spot_fleet_ids=spot_fleet_ids,
                 plan=True,
             )
+            _, instance_offers, backend_offers = await find_offers()
+            if _get_fitting_jobs_num(instance_offers) < required_jobs_num:
+                instances = [i for f in candidate_fleet_models for i in f.instances]
+                instance_id_to_state = await get_instance_states_after_interruption(
+                    session, project, instances
+                )
+                if instance_id_to_state:
+                    with override_instance_states(instances, instance_id_to_state):
+                        _, new_instance_offers, new_backend_offers = await find_offers()
+                        interrupts_jobs = (
+                            _get_fitting_jobs_num(new_instance_offers) >= required_jobs_num
+                        )
+                if interrupts_jobs:
+                    instance_offers = new_instance_offers
+                    backend_offers = new_backend_offers
+                    for instance, offer in instance_offers:
+                        if not is_instance_offer_available(instance, offer, {}):
+                            offer.availability = InstanceAvailability.BUSY
         elif run_spec.merged_profile.instances is not None:
             # Regular job planning or offer collection
             instance_offers = await get_targeted_instance_offers(
@@ -184,6 +212,18 @@ async def get_job_plans(
                 volumes=volumes,
                 include_marketplace_fleets=include_marketplace_fleets,
             )
+            if not for_offers_only and _get_fitting_jobs_num(instance_offers) < required_jobs_num:
+                interrupting_offers = await get_targeted_instance_offers(
+                    session=session,
+                    project=project,
+                    run_spec=run_spec,
+                    job=plan_job,
+                    volumes=volumes,
+                    include_marketplace_fleets=include_marketplace_fleets,
+                    interrupt_jobs=True,
+                    required_jobs_num=required_jobs_num,
+                )
+                interrupts_jobs = len(interrupting_offers) > 0
             backend_offers = []
         elif run_spec.merged_profile.fleets is not None:
             # Offer collection
@@ -218,6 +258,7 @@ async def get_job_plans(
                 job=job,
                 max_offers=max_offers,
                 reverse_offers=reverse_offers,
+                interrupts_jobs=interrupts_jobs,
             )
             job_plans.append(job_plan)
 
@@ -725,6 +766,133 @@ def get_instance_offers_from_instances(
     return instances_with_offers
 
 
+def _get_fitting_jobs_num(
+    instance_offers: list[tuple[InstanceModel, InstanceOfferWithAvailability]],
+) -> int:
+    """
+    Returns how many jobs can run at the same time on the idle blocks of the instances.
+    Each instance must have at most one offer.
+    """
+    fitting_jobs_num = 0
+    for instance, offer in _exclude_non_available_instance_offers(instance_offers):
+        idle_blocks = common_utils.get_or_error(instance.total_blocks) - instance.busy_blocks
+        fitting_jobs_num += idle_blocks // offer.blocks
+    return fitting_jobs_num
+
+
+def _get_required_jobs_num(run_spec: RunSpec, jobs: list[Job]) -> int:
+    """
+    Returns how many jobs like those of the batch must get an instance for the run to start.
+    """
+    if isinstance(run_spec.configuration, ServiceConfiguration):
+        for group in run_spec.configuration.replica_groups:
+            if group.name == jobs[0].job_spec.replica_group:
+                return max(group.replicas.min or 0, 1)
+    return len(jobs)
+
+
+async def get_interruptible_job_models(
+    session: AsyncSession, project: ProjectModel, instances: Sequence[InstanceModel]
+) -> dict[uuid.UUID, list[JobModel]]:
+    """
+    Returns the jobs on the instances that the project's runs can interrupt, by instance ID:
+    if the project exports the instance's fleet with a `spot` policy, the importers' jobs.
+    """
+    instance_ids = [i.id for i in instances if i.project_id == project.id]
+    if not instance_ids:
+        return {}
+    res = await session.execute(
+        select(JobModel)
+        .join(JobModel.instance)
+        .where(
+            InstanceModel.id.in_(instance_ids),
+            JobModel.status.not_in(JobStatus.finished_statuses()),
+            exists().where(
+                ExportedFleetModel.fleet_id == InstanceModel.fleet_id,
+                ExportedFleetModel.spot == True,
+                ImportModel.export_id == ExportedFleetModel.export_id,
+                ImportModel.project_id == JobModel.project_id,
+            ),
+        )
+        .options(joinedload(JobModel.run).load_only(RunModel.priority))
+    )
+    instance_id_to_job_models: dict[uuid.UUID, list[JobModel]] = defaultdict(list)
+    for job_model in res.scalars().all():
+        instance_id_to_job_models[common_utils.get_or_error(job_model.instance_id)].append(
+            job_model
+        )
+    return instance_id_to_job_models
+
+
+@dataclass(frozen=True)
+class InstanceState:
+    status: InstanceStatus
+    busy_blocks: int
+
+
+async def get_instance_states_after_interruption(
+    session: AsyncSession, project: ProjectModel, instances: Sequence[InstanceModel]
+) -> dict[uuid.UUID, InstanceState]:
+    """
+    Returns the states of `instances` as if all the jobs that the project's runs can interrupt
+    had released them, by instance ID. Only the instances of the fleets that the project exports
+    with a `spot` policy are included.
+    """
+    res = await session.execute(
+        select(InstanceModel.id).where(
+            InstanceModel.id.in_([i.id for i in instances if i.project_id == project.id]),
+            exists().where(
+                ExportedFleetModel.fleet_id == InstanceModel.fleet_id,
+                ExportedFleetModel.spot == True,
+            ),
+        )
+    )
+    instance_ids = res.scalars().all()
+    if not instance_ids:
+        return {}
+    instance_id_to_job_models = await get_interruptible_job_models(session, project, instances)
+    # The instances may have changed since they were loaded. They are queried after the jobs, so
+    # that an instance that a job is releasing now has too many idle blocks rather than too few.
+    # The caller checks the blocks again once the instances are locked.
+    res = await session.execute(
+        select(InstanceModel.id, InstanceModel.status, InstanceModel.busy_blocks).where(
+            InstanceModel.id.in_(instance_ids)
+        )
+    )
+    instance_id_to_state = {}
+    for instance_id, status, busy_blocks in res.all():
+        for job_model in instance_id_to_job_models.get(instance_id, []):
+            busy_blocks -= get_job_blocks(get_job_runtime_data(job_model))[0]
+        busy_blocks = max(busy_blocks, 0)
+        if status == InstanceStatus.BUSY and busy_blocks == 0:
+            status = InstanceStatus.IDLE
+        instance_id_to_state[instance_id] = InstanceState(status=status, busy_blocks=busy_blocks)
+    return instance_id_to_state
+
+
+@contextmanager
+def override_instance_states(
+    instances: Sequence[InstanceModel], instance_id_to_state: Mapping[uuid.UUID, InstanceState]
+) -> Generator[None, None, None]:
+    """
+    Within the context, the instances have the given states. The states are never written to the DB.
+    """
+    actual_states = [(i, InstanceState(i.status, i.busy_blocks)) for i in instances]
+    try:
+        for instance in instances:
+            if instance.id in instance_id_to_state:
+                _set_instance_state(instance, instance_id_to_state[instance.id])
+        yield
+    finally:
+        for instance, state in actual_states:
+            _set_instance_state(instance, state)
+
+
+def _set_instance_state(instance: InstanceModel, state: InstanceState):
+    set_committed_value(instance, "status", state.status)
+    set_committed_value(instance, "busy_blocks", state.busy_blocks)
+
+
 def is_instance_offer_available(
     instance: InstanceModel,
     offer: InstanceOfferWithAvailability,
@@ -753,7 +921,14 @@ async def get_targeted_instance_offers(
     lock_instances: bool = False,
     kept_blocks: Optional[Mapping[uuid.UUID, int]] = None,
     include_marketplace_fleets: bool = False,
+    interrupt_jobs: bool = False,
+    required_jobs_num: int = 1,
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
+    """
+    If `interrupt_jobs`, the offers are returned as if all the jobs that the project's runs can
+    interrupt had released the instances. Then no offers are returned if the instances
+    could not run `required_jobs_num` such jobs at the same time.
+    """
     selectors = common_utils.get_or_error(run_spec.merged_profile.instances)
     detaching_instance_ids = await get_instances_ids_with_detaching_volumes(session)
     instances = await select_instances_by_selectors(
@@ -769,7 +944,8 @@ async def get_targeted_instance_offers(
     )
     if volumes:
         instances = [i for i in instances if i.project_id == project.id]
-    return select_targeted_instance_offers(
+    select_offers = partial(
+        select_targeted_instance_offers,
         instances=instances,
         run_spec=run_spec,
         job=job,
@@ -779,6 +955,16 @@ async def get_targeted_instance_offers(
         kept_blocks=kept_blocks,
         spot_fleet_ids=await get_spot_fleet_ids(session, [project.id]),
     )
+    if not interrupt_jobs:
+        return select_offers()
+    instance_id_to_state = await get_instance_states_after_interruption(
+        session, project, instances
+    )
+    with override_instance_states(instances, instance_id_to_state):
+        instance_offers = select_offers()
+        if _get_fitting_jobs_num(instance_offers) < required_jobs_num:
+            return []
+        return instance_offers
 
 
 def select_targeted_instance_offers(
@@ -885,7 +1071,7 @@ def _run_can_fit_into_fleet(
                 and not instance.drain
                 and instance.total_blocks is not None
             ):
-                total_idle_blocks += instance.total_blocks - instance.busy_blocks
+                total_idle_blocks += max(instance.total_blocks - instance.busy_blocks, 0)
                 if kept_blocks is not None:
                     total_idle_blocks -= kept_blocks.get(instance.id, 0)
         return total_idle_blocks >= nodes_required_num
@@ -1225,6 +1411,7 @@ def _get_job_plan(
     job: Job,
     max_offers: Optional[int],
     reverse_offers: bool = False,
+    interrupts_jobs: bool = False,
 ) -> JobPlan:
     job_offers: list[InstanceOfferWithAvailability] = []
     job_offers.extend(offer for _, offer in instance_offers)
@@ -1239,6 +1426,7 @@ def _get_job_plan(
         offers=job_offers[: (max_offers or _DEFAULT_MAX_OFFERS)],
         total_offers=len(job_offers),
         max_price=max((offer.get_price_range()[1] for offer in job_offers), default=None),
+        interrupts_jobs=interrupts_jobs,
     )
 
 

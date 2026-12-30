@@ -474,6 +474,15 @@ async def _process_running_job(context: _ProcessContext) -> _ProcessResult:
         )
         return result
 
+    if context.job_model.interrupt:
+        _terminate_job(
+            job_model=context.job_model,
+            job_update_map=result.job_update_map,
+            termination_reason=JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY,
+            termination_reason_message="Interrupted by a run of the project that exports the fleet",
+        )
+        return result
+
     if context.job_provisioning_data is None:
         logger.error("%s: job_provisioning_data of an active job is None", fmt(context.job_model))
         _terminate_job(

@@ -739,7 +739,7 @@ async def _process_terminating_job(
         # is asked to stop the job; `remove_at` decides when the container is killed regardless.
         # The two are independent: a job that has already finished on its own is not asked to
         # stop, but its logs are still drained below.
-        if _is_interrupted_by_drain(job_model, instance_model):
+        if _is_interrupted(job_model, instance_model):
             # As for an aborted job, collect what the runner has buffered, but do not wait for more.
             if _has_logs_to_drain(job_model):
                 await _drain_job_logs(
@@ -776,7 +776,7 @@ async def _process_terminating_job(
             instance_model=instance_model,
             job_update_map=result.job_update_map,
         )
-        and not _is_interrupted_by_drain(job_model, instance_model)
+        and not _is_interrupted(job_model, instance_model)
     ):
         # The runner still has logs to hand over and there is time left to collect them. They
         # must be collected before the container is stopped, since that destroys the runner
@@ -885,12 +885,13 @@ def _is_aborted(job_model: JobModel) -> bool:
     )
 
 
-def _is_interrupted_by_drain(job_model: JobModel, instance_model: InstanceModel) -> bool:
+def _is_interrupted(job_model: JobModel, instance_model: InstanceModel) -> bool:
     """
-    Whether the instance was drained while the job was running or being stopped. Such a job is not
-    given `stop_duration`, since it could then hold the instance for as long as it wants.
+    Whether the instance was drained, or assigned to a job of the project that exports it, while
+    the job was running or being stopped. Such a job is not given `stop_duration`, since it could
+    then hold the instance for as long as it wants.
     """
-    return instance_model.drain and (
+    return (instance_model.drain or job_model.interrupt) and (
         job_model.termination_reason == JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY
         or job_model.graceful_termination_attempts is not None
     )

@@ -3123,17 +3123,28 @@ class TestJobRunningWorker:
     @pytest.mark.parametrize(
         "job_status", [JobStatus.PROVISIONING, JobStatus.PULLING, JobStatus.RUNNING]
     )
-    async def test_interrupts_job_when_instance_drained(
+    @pytest.mark.parametrize(
+        ("drain", "message"),
+        [
+            pytest.param(True, "The instance was drained", id="drain"),
+            pytest.param(
+                False, "Interrupted by a run of the project that exports the fleet", id="interrupt"
+            ),
+        ],
+    )
+    async def test_interrupts_job_when_instance_drained_or_assigned_to_exporters_job(
         self,
         test_db,
         session: AsyncSession,
         worker: JobRunningWorker,
         job_status: JobStatus,
+        drain: bool,
+        message: str,
     ):
         project = await create_project(session=session)
         user = await create_user(session=session)
         instance = await create_instance(
-            session=session, project=project, status=InstanceStatus.BUSY, drain=True
+            session=session, project=project, status=InstanceStatus.BUSY, drain=drain
         )
         repo = await create_repo(session=session, project_id=project.id)
         run = await create_run(session=session, project=project, repo=repo, user=user)
@@ -3145,13 +3156,14 @@ class TestJobRunningWorker:
             instance=instance,
             instance_assigned=True,
         )
+        job.interrupt = not drain
 
         await _process_job(session, worker, job)
 
         await session.refresh(job)
         assert job.status == JobStatus.TERMINATING
         assert job.termination_reason == JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY
-        assert job.termination_reason_message == "The instance was drained"
+        assert job.termination_reason_message == message
 
     @pytest.mark.parametrize("job_status", [JobStatus.RUNNING, JobStatus.PULLING])
     async def test_does_not_terminate_job_when_instance_access_is_valid(

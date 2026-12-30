@@ -23,7 +23,7 @@ class ExportedFleetPolicy(CoreModel):
     """
     spot: bool = False
     """
-    The exporter can take the instances back at any time, so they are spot for the importer.
+    The exporter's runs interrupt the importers' jobs, so the instances are spot for the importer.
     Can be set only with `marketplace`.
     """
 

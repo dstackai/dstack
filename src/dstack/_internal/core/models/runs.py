@@ -775,6 +775,9 @@ class JobPlan(CoreModel):
     offers: List[InstanceOfferWithAvailability]
     total_offers: int
     max_price: Optional[float] = None
+    interrupts_jobs: bool = False
+    """The run interrupts jobs of the projects that import the project's fleet if not enough
+    matching instances are idle."""
 
 
 class RunPlan(CoreModel):

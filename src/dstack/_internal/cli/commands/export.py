@@ -277,8 +277,8 @@ class ExportCommand(APIBaseCommand):
             "--spot",
             action="store_true",
             help=(
-                "Show the instances to importers as spot, since you can take them back"
-                " at any time. Requires --marketplace"
+                "Let your project's runs interrupt importers' jobs, and show the instances"
+                " to importers as spot. Requires --marketplace"
             ),
         )
         policy_set_parser.set_defaults(subfunc=self._set_policy)

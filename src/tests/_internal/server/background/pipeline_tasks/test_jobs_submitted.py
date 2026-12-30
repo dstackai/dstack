@@ -2,6 +2,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import Container
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional, Union, cast
 from unittest.mock import AsyncMock, Mock, call, patch
@@ -27,6 +28,7 @@ from dstack._internal.core.models.common import (
 )
 from dstack._internal.core.models.configurations import (
     NodeGroup,
+    ReplicaGroup,
     ServiceConfiguration,
     TaskConfiguration,
 )
@@ -89,6 +91,7 @@ from dstack._internal.server.services.instances import (
     get_instance_offer,
 )
 from dstack._internal.server.services.jobs.configurators.base import JobConfigurator
+from dstack._internal.server.services.runs.plan import get_instance_states_after_interruption
 from dstack._internal.server.services.runs.priority import KeptBlocks
 from dstack._internal.server.testing.common import (
     ComputeMockSpec,
@@ -177,6 +180,151 @@ async def _process_job(
     _lock_job(job_model)
     await session.commit()
     await worker.process(_job_to_pipeline_item(job_model))
+
+
+@dataclass
+class _SpotExport:
+    session: AsyncSession
+    user: UserModel
+    exporter: ProjectModel
+    importer: ProjectModel
+    repo: RepoModel
+    importer_repo: RepoModel
+    fleet: FleetModel
+    instance: InstanceModel
+
+    async def create_instance(self, instance_num: int, unreachable: bool = False) -> InstanceModel:
+        """Creates one more idle instance that has the same offer as `instance`."""
+        return await create_instance(
+            session=self.session,
+            project=self.exporter,
+            fleet=self.fleet,
+            instance_num=instance_num,
+            status=InstanceStatus.IDLE,
+            unreachable=unreachable,
+            backend=BackendType.REMOTE,
+            offer=get_instance_offer(self.instance),
+        )
+
+    async def create_running_job(
+        self, instance: InstanceModel, priority: int = 0, submitted_minutes_ago: int = 0
+    ) -> JobModel:
+        run = await create_run(
+            session=self.session,
+            project=self.importer,
+            repo=self.importer_repo,
+            user=self.user,
+            run_name=f"importers-run-{uuid.uuid4().hex[:8]}",
+            priority=priority,
+        )
+        job = await create_job(
+            session=self.session,
+            run=run,
+            status=JobStatus.RUNNING,
+            submitted_at=get_current_datetime() - timedelta(minutes=submitted_minutes_ago),
+            instance=instance,
+            instance_assigned=True,
+        )
+        instance.status = InstanceStatus.BUSY
+        instance.busy_blocks += 1
+        await self.session.commit()
+        return job
+
+    async def finish_job(self, job: JobModel):
+        """Finishes the only job of an instance."""
+        await self.session.refresh(job, ["instance"])
+        assert job.instance is not None
+        job.instance.status = InstanceStatus.IDLE
+        job.instance.busy_blocks = 0
+        job.instance = None
+        job.status = JobStatus.TERMINATED
+        await self.session.commit()
+
+    async def create_submitted_job(
+        self, configuration: Optional[Union[ServiceConfiguration, TaskConfiguration]] = None
+    ) -> JobModel:
+        run_name = f"exporters-run-{uuid.uuid4().hex[:8]}"
+        run = await create_run(
+            session=self.session,
+            project=self.exporter,
+            repo=self.repo,
+            user=self.user,
+            run_name=run_name,
+            submitted_at=get_current_datetime(),
+            run_spec=get_run_spec(
+                run_name=run_name,
+                repo_id=self.repo.name,
+                configuration=configuration or TaskConfiguration(image="debian"),
+            ),
+        )
+        nodes_num = 1
+        replicas_group_names: list[Optional[str]] = [None]
+        if isinstance(configuration, TaskConfiguration):
+            nodes_num = configuration.nodes_num
+        elif isinstance(configuration, ServiceConfiguration):
+            replicas_group_names = [
+                group.name
+                for group in configuration.replica_groups
+                for _ in range(group.replicas.min or 0)
+            ]
+        jobs = [
+            await create_job(
+                session=self.session,
+                run=run,
+                replica_num=replica_num,
+                replica_group_name=replica_group_name,
+                job_num=job_num,
+                waiting_master_job=job_num > 0,
+            )
+            for replica_num, replica_group_name in enumerate(replicas_group_names)
+            for job_num in range(nodes_num)
+        ]
+        return jobs[0]
+
+
+async def _create_spot_export(
+    session: AsyncSession, spot: bool = True, total_blocks: int = 1
+) -> _SpotExport:
+    user = await create_user(session)
+    exporter = await create_project(session, name="exporter", owner=user)
+    importer = await create_project(session, name="importer", owner=user)
+    configuration = get_ssh_fleet_configuration()
+    configuration.placement = InstanceGroupPlacement.CLUSTER
+    fleet = await create_fleet(
+        session=session, project=exporter, name="spot-fleet", spec=get_fleet_spec(configuration)
+    )
+    instance = await create_instance(
+        session=session,
+        project=exporter,
+        fleet=fleet,
+        status=InstanceStatus.IDLE,
+        backend=BackendType.REMOTE,
+        offer=get_instance_offer_with_availability(
+            backend=BackendType.REMOTE,
+            cpu_count=2 * total_blocks,
+            memory_gib=16 * total_blocks,
+            disk_gib=100 * total_blocks,
+        ),
+        total_blocks=total_blocks,
+    )
+    await create_export(
+        session=session,
+        exporter_project=exporter,
+        importer_projects=[importer],
+        exported_fleets=[fleet],
+        marketplace=True,
+        spot=spot,
+    )
+    return _SpotExport(
+        session=session,
+        user=user,
+        exporter=exporter,
+        importer=importer,
+        repo=await create_repo(session=session, project_id=exporter.id),
+        importer_repo=await create_repo(session=session, project_id=importer.id),
+        fleet=fleet,
+        instance=instance,
+    )
 
 
 async def _create_run_retrying_on_no_capacity(
@@ -3804,6 +3952,393 @@ class TestJobSubmittedWorker:
 
         job = await _get_job(session, job.id)
         assert job.instance is not None and job.instance.id == instance.id
+
+    @pytest.mark.parametrize(
+        ("configuration", "has_fleet"),
+        [
+            pytest.param(TaskConfiguration(image="debian"), False, id="any-instance"),
+            pytest.param(TaskConfiguration(image="debian"), True, id="run-has-fleet"),
+            pytest.param(
+                TaskConfiguration(
+                    image="debian", instances=[{"fleet": "spot-fleet", "instance": 0}]
+                ),
+                False,
+                id="selected-instance",
+            ),
+        ],
+    )
+    async def test_exporters_job_gets_instance_used_by_importer(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobSubmittedWorker,
+        configuration: TaskConfiguration,
+        has_fleet: bool,
+    ):
+        env = await _create_spot_export(session)
+        # The run could get a new instance in this fleet
+        await create_fleet(session=session, project=env.exporter, name="cloud-fleet")
+        importer_job = await env.create_running_job(env.instance, priority=100)
+        job = await env.create_submitted_job(configuration)
+        if has_fleet:
+            await session.refresh(job, ["run"])
+            job.run.fleet = env.fleet
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        await session.refresh(importer_job)
+        await session.refresh(env.instance)
+        assert job.instance is not None and job.instance.id == env.instance.id
+        assert importer_job.interrupt
+        assert env.instance.busy_blocks == 2
+
+        # The job starts only after the importer's job released the instance
+        await _process_job(session=session, worker=worker, job_model=job)
+        await session.refresh(job)
+        assert job.status == JobStatus.SUBMITTED
+
+        importer_job.status = JobStatus.TERMINATED
+        importer_job.instance = None
+        env.instance.busy_blocks = 1
+        await session.commit()
+        await _process_job(session=session, worker=worker, job_model=job)
+        await session.refresh(job)
+        assert job.status == JobStatus.PROVISIONING
+
+    async def test_exporters_jobs_interrupt_as_few_importers_jobs_as_needed(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        env = await _create_spot_export(session, total_blocks=2)
+        other_instance = await create_instance(
+            session=session,
+            project=env.exporter,
+            fleet=env.fleet,
+            instance_num=1,
+            status=InstanceStatus.IDLE,
+        )
+        importer_jobs = [
+            await env.create_running_job(env.instance, submitted_minutes_ago=1),
+            await env.create_running_job(env.instance, submitted_minutes_ago=2),
+            await env.create_running_job(other_instance, priority=1),
+        ]
+
+        # Each next job interrupts the next importer's job, and the last one gets no instance
+        for expected_interrupted in ([1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 1, 1]):
+            job = await env.create_submitted_job()
+            await _process_job(session=session, worker=worker, job_model=job)
+            for importer_job in importer_jobs:
+                await session.refresh(importer_job)
+            assert [int(j.interrupt) for j in importer_jobs] == expected_interrupted
+
+        await session.refresh(job)
+        assert job.status == JobStatus.TERMINATING
+        assert job.termination_reason == JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY
+
+    async def test_exporters_job_gets_instance_released_during_assignment(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobSubmittedWorker,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        env = await _create_spot_export(session)
+        importer_job = await env.create_running_job(env.instance)
+        job = await env.create_submitted_job()
+
+        async def release_instance(*args, **kwargs):
+            if importer_job.status == JobStatus.RUNNING:
+                await env.finish_job(importer_job)
+            return await get_instance_states_after_interruption(*args, **kwargs)
+
+        monkeypatch.setattr(
+            "dstack._internal.server.background.pipeline_tasks.jobs_submitted"
+            ".get_instance_states_after_interruption",
+            AsyncMock(side_effect=release_instance),
+        )
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        assert job.instance is not None and job.instance.id == env.instance.id
+
+    async def test_exporters_job_gets_instance_if_earlier_run_cannot_start(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        env = await _create_spot_export(session)
+        other_instance = await env.create_instance(instance_num=1)
+        # The earlier run needs both instances, but one is used by the exporter's own run
+        own_job = await env.create_submitted_job()
+        own_job.status = JobStatus.RUNNING
+        own_job.instance = other_instance
+        own_job.instance_assigned = True
+        other_instance.status = InstanceStatus.BUSY
+        other_instance.busy_blocks = 1
+        await env.create_running_job(env.instance)
+        await env.create_submitted_job(TaskConfiguration(image="debian", nodes=2))
+        job = await env.create_submitted_job()
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        assert job.instance is not None and job.instance.id == env.instance.id
+
+    @pytest.mark.parametrize("released", [False, True])
+    async def test_exporters_job_does_not_take_instance_needed_by_earlier_run(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker, released: bool
+    ):
+        env = await _create_spot_export(session)
+        other_instance = await env.create_instance(instance_num=1)
+        importer_jobs = [
+            await env.create_running_job(env.instance),
+            await env.create_running_job(other_instance),
+        ]
+        # Only the first node of the earlier run gets an instance, the second one has to wait
+        master_job = await env.create_submitted_job(TaskConfiguration(image="debian", nodes=2))
+        await _process_job(session=session, worker=worker, job_model=master_job)
+        master_job = await _get_job(session, master_job.id)
+        assert master_job.instance is not None
+        for importer_job in importer_jobs:
+            await session.refresh(importer_job)
+        [running_job] = [j for j in importer_jobs if not j.interrupt]
+        if released:
+            await env.finish_job(running_job)
+        job = await env.create_submitted_job()
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        await session.refresh(job)
+        await session.refresh(running_job)
+        assert job.status == JobStatus.TERMINATING
+        assert not running_job.interrupt
+
+    @pytest.mark.parametrize(
+        ("spot", "configuration"),
+        [
+            pytest.param(False, TaskConfiguration(image="debian"), id="not-spot"),
+            pytest.param(
+                True, TaskConfiguration(image="debian", nodes=2), id="second-node-does-not-fit"
+            ),
+            pytest.param(
+                True,
+                ServiceConfiguration(image="debian", port=80, replicas=Range(min=2, max=2)),
+                id="second-replica-does-not-fit",
+            ),
+            pytest.param(
+                True,
+                ServiceConfiguration(
+                    image="debian",
+                    port=80,
+                    groups=[
+                        ReplicaGroup(
+                            name="small", commands=["echo"], replicas=Range(min=1, max=1)
+                        ),
+                        ReplicaGroup(
+                            name="big",
+                            commands=["echo"],
+                            replicas=Range(min=1, max=1),
+                            resources=ResourcesSpec(cpu=CPUSpec.parse("64..")),
+                        ),
+                    ],
+                ),
+                id="second-replica-group-does-not-fit",
+            ),
+        ],
+    )
+    async def test_exporters_job_does_not_interrupt_importers_job(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobSubmittedWorker,
+        spot: bool,
+        configuration: Union[ServiceConfiguration, TaskConfiguration],
+    ):
+        env = await _create_spot_export(session, spot=spot)
+        # The run would fit if this instance was reachable
+        await env.create_instance(instance_num=1, unreachable=True)
+        importer_job = await env.create_running_job(env.instance)
+        job = await env.create_submitted_job(configuration)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        await session.refresh(job)
+        await session.refresh(importer_job)
+        assert job.status == JobStatus.TERMINATING
+        assert not importer_job.interrupt
+
+    @pytest.mark.parametrize(
+        "configuration",
+        [
+            pytest.param(
+                ServiceConfiguration(
+                    image="debian",
+                    port=80,
+                    groups=[
+                        ReplicaGroup(
+                            name="small", commands=["echo"], replicas=Range(min=2, max=2)
+                        ),
+                        ReplicaGroup(
+                            name="big",
+                            commands=["echo"],
+                            replicas=Range(min=1, max=1),
+                            resources=ResourcesSpec(cpu=CPUSpec.parse("64..")),
+                        ),
+                    ],
+                ),
+                id="replica-groups",
+            ),
+            pytest.param(
+                TaskConfiguration(
+                    image="debian",
+                    groups=[
+                        NodeGroup(name="small", nodes=2, commands=["echo"]),
+                        NodeGroup(
+                            name="big",
+                            nodes=1,
+                            commands=["echo"],
+                            resources=ResourcesSpec(cpu=CPUSpec.parse("64..")),
+                        ),
+                    ],
+                    instances=[
+                        FleetInstanceSelector(fleet=EntityReference(name="spot-fleet"), instance=n)
+                        for n in range(3)
+                    ],
+                ),
+                id="node-groups-on-named-instances",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("big_instance_idle", [True, False])
+    async def test_exporters_jobs_leave_instance_to_job_that_fits_nowhere_else(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobSubmittedWorker,
+        configuration: Union[ServiceConfiguration, TaskConfiguration],
+        big_instance_idle: bool,
+    ):
+        env = await _create_spot_export(session)
+        big_instance = await create_instance(
+            session=session,
+            project=env.exporter,
+            fleet=env.fleet,
+            instance_num=1,
+            backend=BackendType.REMOTE,
+            offer=get_instance_offer_with_availability(
+                backend=BackendType.REMOTE, cpu_count=64, memory_gib=256
+            ),
+        )
+        await env.create_running_job(env.instance, submitted_minutes_ago=5)
+        await env.create_running_job(
+            await env.create_instance(instance_num=2), submitted_minutes_ago=5
+        )
+        if not big_instance_idle:
+            # It would be interrupted first, since it was submitted last
+            await env.create_running_job(big_instance)
+        job = await env.create_submitted_job(configuration)
+        res = await session.execute(
+            select(JobModel)
+            .where(JobModel.run_id == job.run_id)
+            .order_by(JobModel.replica_num, JobModel.job_num)
+        )
+        jobs = list(res.scalars().all())
+
+        for job in jobs:
+            await _process_job(session=session, worker=worker, job_model=job)
+            await session.refresh(job, ["run", "instance_id"])
+            job.run.fleet_id = env.fleet.id
+            await session.commit()
+
+        assert len({job.instance_id for job in jobs}) == 3
+        assert jobs[2].instance_id == big_instance.id
+
+    async def test_starting_service_does_not_interrupt_importers_job_if_last_replica_does_not_fit(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        env = await _create_spot_export(session)
+        importer_job = await env.create_running_job(env.instance)
+        first_job = await env.create_submitted_job(
+            ServiceConfiguration(image="debian", port=80, replicas=Range(min=3, max=3))
+        )
+        # The first replica already has an idle instance, the third one fits nowhere
+        instance = await env.create_instance(instance_num=1)
+        instance.status = InstanceStatus.BUSY
+        instance.busy_blocks = 1
+        first_job.instance = instance
+        first_job.instance_assigned = True
+        await session.refresh(first_job, ["run"])
+        first_job.run.fleet_id = env.fleet.id
+        await session.commit()
+        res = await session.execute(
+            select(JobModel).where(JobModel.run_id == first_job.run_id, JobModel.replica_num == 1)
+        )
+        job = res.scalar_one()
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        await session.refresh(job)
+        await session.refresh(importer_job)
+        assert job.status == JobStatus.TERMINATING
+        assert not importer_job.interrupt
+
+    async def test_terminates_interrupted_job_before_it_is_provisioned(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        env = await _create_spot_export(session)
+        importer_job = await env.create_running_job(env.instance)
+        importer_job.status = JobStatus.SUBMITTED
+        importer_job.interrupt = True
+        env.instance.busy_blocks = 2
+        await session.commit()
+
+        await _process_job(session=session, worker=worker, job_model=importer_job)
+
+        await session.refresh(importer_job)
+        assert importer_job.status == JobStatus.TERMINATING
+        assert importer_job.termination_reason == JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY
+
+    async def test_keeps_idle_instance_for_exporters_run_with_lower_priority(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        env = await _create_spot_export(session)
+        run = await _create_run_retrying_on_no_capacity(
+            session=session, project=env.exporter, repo=env.repo, user=env.user, priority=0
+        )
+        importer_run = await create_run(
+            session=session,
+            project=env.importer,
+            repo=env.importer_repo,
+            user=env.user,
+            run_spec=get_run_spec(
+                repo_id=env.importer_repo.name,
+                configuration=ServiceConfiguration(image="debian", port=80, model="my-model"),
+                profile=Profile(spot_policy=SpotPolicy.SPOT),
+            ),
+            gateway=await _create_gateway(session, env.importer),
+            priority=100,
+        )
+        importer_job = await create_job(session=session, run=importer_run)
+
+        await _process_job(session=session, worker=worker, job_model=importer_job)
+
+        await session.refresh(importer_job)
+        assert importer_job.status == JobStatus.TERMINATING
+        assert (
+            importer_job.termination_reason_message
+            == "Idle instances are kept for a run of the project that exports the fleet"
+        )
+
+        # The importer's run retries too, but the exporter's run goes first
+        importer_job.status = JobStatus.FAILED
+        importer_run.status = RunStatus.PENDING
+        importer_run.resubmission_attempt = 1
+        run.status = RunStatus.SUBMITTED
+        await session.commit()
+        job = await create_job(session=session, run=run, submission_num=1)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        assert job.instance is not None and job.instance.id == env.instance.id
 
     async def test_keeps_idle_instance_for_multinode_run_with_higher_priority(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker

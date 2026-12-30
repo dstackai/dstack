@@ -128,7 +128,7 @@ class TestGetJobPlansBackendOffers:
         )
         monkeypatch.setattr(
             "dstack._internal.server.services.runs.plan._select_candidate_fleet_models",
-            AsyncMock(return_value=[Mock()]),
+            AsyncMock(return_value=[Mock(instances=[])]),
         )
         find_optimal_fleet_with_offers_mock = AsyncMock(return_value=(Mock(), [], []))
         monkeypatch.setattr(
@@ -172,7 +172,9 @@ class TestGetJobPlansBackendOffers:
             ),
         )
         instance_offer = get_instance_offer_with_availability(price=1.0)
-        get_targeted_instance_offers_mock = AsyncMock(return_value=[(Mock(), instance_offer)])
+        get_targeted_instance_offers_mock = AsyncMock(
+            return_value=[(Mock(total_blocks=1, busy_blocks=0), instance_offer)]
+        )
         monkeypatch.setattr(
             "dstack._internal.server.services.runs.plan.get_targeted_instance_offers",
             get_targeted_instance_offers_mock,
@@ -239,7 +241,7 @@ class TestGetJobPlansNodeGroups:
 
         monkeypatch.setattr(
             "dstack._internal.server.services.runs.plan._select_candidate_fleet_models",
-            AsyncMock(return_value=[Mock()]),
+            AsyncMock(return_value=[Mock(instances=[])]),
         )
         find_optimal_mock = AsyncMock(side_effect=find_optimal_fleet_with_offers_side_effect)
         monkeypatch.setattr(
@@ -320,7 +322,7 @@ class TestGetJobPlansReplicaGroups:
 
         monkeypatch.setattr(
             "dstack._internal.server.services.runs.plan._select_candidate_fleet_models",
-            AsyncMock(return_value=[Mock()]),
+            AsyncMock(return_value=[Mock(instances=[])]),
         )
         find_optimal_mock = AsyncMock(side_effect=find_optimal_fleet_with_offers_side_effect)
         monkeypatch.setattr(
