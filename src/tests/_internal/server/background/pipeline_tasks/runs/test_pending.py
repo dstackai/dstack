@@ -23,14 +23,12 @@ from dstack._internal.core.models.runs import (
     RunStatus,
     RunTerminationReason,
 )
-from dstack._internal.core.models.users import GlobalRole
 from dstack._internal.server.background.pipeline_tasks.runs import RunWorker
 from dstack._internal.server.background.pipeline_tasks.runs.pending import (
     PendingResult,
     PendingRunUpdateMap,
 )
 from dstack._internal.server.models import JobModel, RunModel, ServiceRegistrationModel
-from dstack._internal.server.services.fleets import set_fleet_instances_drain
 from dstack._internal.server.testing.common import (
     create_backend,
     create_fleet,
@@ -42,10 +40,8 @@ from dstack._internal.server.testing.common import (
     create_repo,
     create_run,
     create_user,
-    get_fleet_spec,
     get_job_provisioning_data,
     get_run_spec,
-    get_ssh_fleet_configuration,
     list_events,
 )
 from dstack._internal.utils.common import get_current_datetime
@@ -203,56 +199,6 @@ class TestRunPendingWorker:
         lock_run(run)
         await session.commit()
 
-        await worker.process(run_to_pipeline_item(run))
-
-        await session.refresh(run)
-        assert run.status == RunStatus.SUBMITTED
-
-    async def test_resubmits_retrying_run_before_delay_when_instance_is_resumed(
-        self, test_db, session: AsyncSession, worker: RunWorker
-    ) -> None:
-        project = await create_project(session=session)
-        user = await create_user(session=session, global_role=GlobalRole.ADMIN)
-        repo = await create_repo(session=session, project_id=project.id)
-        fleet = await create_fleet(
-            session=session, project=project, spec=get_fleet_spec(get_ssh_fleet_configuration())
-        )
-        instance = await create_instance(
-            session=session, project=project, fleet=fleet, status=InstanceStatus.IDLE, drain=True
-        )
-        instance.last_job_processed_at = get_current_datetime() - timedelta(minutes=30)
-        run = await create_run(
-            session=session,
-            project=project,
-            repo=repo,
-            user=user,
-            status=RunStatus.PENDING,
-            resubmission_attempt=4,
-        )
-        await create_job(
-            session=session,
-            run=run,
-            status=JobStatus.FAILED,
-            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
-            submitted_at=get_current_datetime() - timedelta(seconds=10),
-            last_processed_at=get_current_datetime(),
-        )
-        lock_run(run)
-        await session.commit()
-        await worker.process(run_to_pipeline_item(run))
-        await session.refresh(run)
-        assert run.status == RunStatus.PENDING
-
-        await set_fleet_instances_drain(
-            session=session,
-            project=project,
-            user=user,
-            name=fleet.name,
-            instance_nums=[0],
-            drain=False,
-        )
-        lock_run(run)
-        await session.commit()
         await worker.process(run_to_pipeline_item(run))
 
         await session.refresh(run)

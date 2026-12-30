@@ -23,7 +23,6 @@ export const meteringApi = createApi({
             transformResponse: (response: { rows: IMeteringRow[] }) => response.rows,
         }),
 
-        // The tokens served on a fleet that is exported with a `marketplace` policy
         getFleetMetering: builder.query<IMeteringRow[], TFleetMeteringListRequestParams>({
             query: (body) => {
                 return {

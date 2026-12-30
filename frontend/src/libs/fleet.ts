@@ -7,7 +7,7 @@ export const formatBackend = (backend: TBackendType | string | null | undefined)
     return backend;
 };
 
-export const getStatusIconType = ({ status, drain }: IInstance): StatusIndicatorProps['type'] => {
+export const getStatusIconType = (status: IInstance['status'], drain?: boolean): StatusIndicatorProps['type'] => {
     switch (status) {
         case 'pending':
         case 'creating':

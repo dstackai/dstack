@@ -155,13 +155,14 @@ from dstack._internal.server.services.runs.plan import (
     get_run_profile_and_requirements_in_fleet,
     get_targeted_instance_offers,
     is_instance_offer_available,
+    is_job_stopping,
     override_instance_states,
     select_run_candidate_fleet_models_with_filters,
 )
 from dstack._internal.server.services.runs.priority import (
     KeptBlocks,
     get_blocks_kept_for_runs_before,
-    get_instance_ids_for_run,
+    get_instance_ids_for_job,
 )
 from dstack._internal.server.services.runs.spec import (
     check_run_spec_requires_instance_mounts,
@@ -392,7 +393,7 @@ class _SubmittedJobContext:
     multinode: bool
     can_use_marketplace_fleets: bool
     spot_fleet_ids: set[uuid.UUID]
-    """The fleets whose instances are spot for the project."""
+    """The fleets whose instances are spot for the project. Loaded only for assignment."""
 
 
 @dataclass
@@ -462,11 +463,11 @@ class _ExistingInstanceAssignment:
     master_job_provisioning_data: Optional[JobProvisioningData]
     volumes: list[list[Volume]]
     recheck_kept_blocks: bool
-    """Whether blocks of the fleet may have to be kept for runs that go before.
-    If set, apply computes the kept blocks again under the fleet lock."""
+    """Whether apply computes the kept blocks again under the fleet lock: blocks may have to be
+    kept for runs that go before, or jobs may be interrupted."""
     interrupt_jobs: bool
-    """Whether the job gets an instance that jobs of other projects have to release. If set, apply
-    interrupts as few of them as needed."""
+    """Whether jobs of other projects may have to release the instance. If set, apply interrupts
+    as few of them as needed, or none if an instance is idle."""
 
 
 @dataclass
@@ -578,8 +579,8 @@ async def _process_assignment(context: _SubmittedJobContext) -> _AssignmentResul
         if isinstance(assignment, _ExistingInstanceAssignment):
             return assignment
 
-    # See if the job gets an instance once jobs of other projects are interrupted. If the run
-    # already has a fleet, this goes first: it prefers idle instances too, but leaves those that
+    # Select an instance as if the jobs of other projects had released theirs. If the run already
+    # has a fleet, this goes first: it prefers idle instances too, but leaves those that
     # the run's other jobs need, so that no jobs are interrupted for a run that cannot start.
     fleet_models = candidate_fleet_models.copy()
     if context.run_model.fleet is not None:
@@ -609,12 +610,13 @@ async def _select_assignment(
     kept_blocks = await _load_kept_blocks(context=context, fleet_models=candidate_fleet_models)
     if interrupt_jobs:
         async with get_session_ctx() as session:
-            fleet_id_to_instance_ids = await get_instance_ids_for_run(
+            fleet_id_to_instance_ids = await get_instance_ids_for_job(
                 session=session,
                 fleet_models=candidate_fleet_models,
                 run_model=context.run_model,
                 job_model=context.job_model,
                 kept_blocks=kept_blocks.blocks,
+                spot_fleet_ids=context.spot_fleet_ids,
             )
         candidate_fleet_models = [
             f for f in candidate_fleet_models if f.id in fleet_id_to_instance_ids
@@ -854,12 +856,11 @@ async def _apply_assignment_result(
                     exit_stack=exit_stack,
                     session=session,
                     context=context,
-                    fleet_id=assignment.fleet_id,
-                    interrupt_jobs=assignment.interrupt_jobs,
+                    assignment=assignment,
                 )
                 if kept_blocks is None:
                     logger.debug(
-                        "%s: failed to lock fleet for existing instance assignment",
+                        "%s: failed to lock fleet or it no longer has room for the run",
                         fmt(context.job_model),
                     )
                     await _reset_job_lock_for_retry(session=session, item=item)
@@ -873,7 +874,7 @@ async def _apply_assignment_result(
                     assignment=assignment,
                     kept_blocks=kept_blocks,
                 )
-                # If jobs are interrupted, the fleet has already been checked for the whole run.
+                # If jobs may be interrupted, the fleet has already been checked for the whole run.
                 required_instance_offers = (
                     1
                     if assignment.interrupt_jobs
@@ -883,12 +884,11 @@ async def _apply_assignment_result(
                     await _reset_job_lock_for_retry(session=session, item=item)
                     return
 
+                instance_model, current_offer = current_instance_offers[0]
                 if assignment.interrupt_jobs:
                     instance_model, current_offer = await _interrupt_jobs(
                         session=session, context=context, instance_offers=current_instance_offers
                     )
-                else:
-                    instance_model, current_offer = current_instance_offers[0]
                 _assign_instance_to_job(
                     session=session,
                     job_model=job_model,
@@ -935,12 +935,11 @@ async def _apply_assignment_result(
                 await _reset_job_lock_for_retry(session=session, item=item)
                 return
 
+            instance_model, current_offer = current_instance_offers[0]
             if assignment.interrupt_jobs:
                 instance_model, current_offer = await _interrupt_jobs(
                     session=session, context=context, instance_offers=current_instance_offers
                 )
-            else:
-                instance_model, current_offer = current_instance_offers[0]
             _assign_instance_to_job(
                 session=session,
                 job_model=job_model,
@@ -1004,7 +1003,9 @@ async def _load_submitted_job_context(
         fleet_model=run_model.fleet or job_model.fleet,
         multinode=job.job_spec.jobs_per_replica > 1,
         can_use_marketplace_fleets=can_run_use_marketplace_fleets(run_model, run.run_spec),
-        spot_fleet_ids=await get_spot_fleet_ids(session, [run_model.project_id]),
+        spot_fleet_ids=set()
+        if job_model.instance_assigned
+        else await get_spot_fleet_ids(session, run_model.project_id),
     )
 
 
@@ -1225,6 +1226,7 @@ async def _load_kept_blocks(
             session=session,
             fleet_models=fleet_models,
             run_model=context.run_model,
+            spot_fleet_ids=context.spot_fleet_ids,
         )
 
 
@@ -1261,6 +1263,7 @@ def _get_kept_instances_message(
 def _format_kept_instances_message(context: _SubmittedJobContext, kept_blocks: KeptBlocks) -> str:
     run_model = get_or_error(kept_blocks.first_run_model)
     if run_model.priority <= context.run_model.priority:
+        # Such a run goes before only in a fleet with a spot policy.
         if run_model.project_id == context.project.id:
             return f"Idle instances are kept for run {run_model.run_name} that is starting"
         return "Idle instances are kept for a run of the project that exports the fleet"
@@ -1344,8 +1347,8 @@ async def _lock_targeted_instance_offers_for_assignment(
         volumes=assignment.volumes,
         exclude_not_available=True,
         fleet_id=assignment.fleet_id,
-        # If jobs are interrupted, these may be fewer instances than the run has nodes, since some
-        # are left to its other jobs. No offers would be returned for so few.
+        # If jobs may be interrupted, these may be fewer instances than the run has nodes, and
+        # no offers are returned for so few. So they are filtered below.
         instance_ids=None if assignment.interrupt_jobs else instance_ids,
         lock_instances=True,
         kept_blocks=kept_blocks,
@@ -1411,23 +1414,25 @@ async def _lock_fleet_and_get_kept_blocks(
     exit_stack: AsyncExitStack,
     session: AsyncSession,
     context: _SubmittedJobContext,
-    fleet_id: uuid.UUID,
-    interrupt_jobs: bool,
+    assignment: _ExistingInstanceAssignment,
 ) -> Optional[dict[uuid.UUID, int]]:
     """
-    Returns `None` if the fleet cannot be locked or, if `interrupt_jobs`, it no longer has
-    room for the run. If `interrupt_jobs`, the instances that the job has to leave to the other
-    jobs of the run are kept too, so that no jobs are interrupted for a run that cannot start.
+    Returns `None` if the fleet cannot be locked or, if jobs may be interrupted, it no longer has
+    room for the run. If they may, these instances are kept too:
+        1. Those that the job has to leave to the other jobs of the run, so that no jobs are
+           interrupted for a run that cannot start.
+        2. All but the idle instances, if the job fits there, or else all but those that other
+           jobs are already releasing.
     """
     fleet_model = await _lock_fleet_with_instances(
         exit_stack=exit_stack,
         session=session,
-        fleet_id=fleet_id,
+        fleet_id=assignment.fleet_id,
     )
     if fleet_model is None:
         return None
     instance_id_to_state = {}
-    if interrupt_jobs:
+    if assignment.interrupt_jobs:
         instance_id_to_state = await get_instance_states_after_interruption(
             session, context.project, fleet_model.instances
         )
@@ -1436,21 +1441,48 @@ async def _lock_fleet_and_get_kept_blocks(
             session=session,
             fleet_models=[fleet_model],
             run_model=context.run_model,
+            spot_fleet_ids=context.spot_fleet_ids,
         )
-        if interrupt_jobs:
-            fleet_id_to_instance_ids = await get_instance_ids_for_run(
+        if assignment.interrupt_jobs:
+            fleet_id_to_instance_ids = await get_instance_ids_for_job(
                 session=session,
                 fleet_models=[fleet_model],
                 run_model=context.run_model,
                 job_model=context.job_model,
                 kept_blocks=kept_blocks.blocks,
+                spot_fleet_ids=context.spot_fleet_ids,
             )
             if fleet_model.id not in fleet_id_to_instance_ids:
                 return None
-            for instance in fleet_model.instances:
-                if instance.id not in fleet_id_to_instance_ids[fleet_model.id]:
-                    kept_blocks.blocks[instance.id] = instance.total_blocks or 0
+            _keep_other_instances(
+                fleet_model, kept_blocks, fleet_id_to_instance_ids[fleet_model.id]
+            )
+    if assignment.interrupt_jobs:
+        instance_id_to_released_state = await get_instance_states_after_interruption(
+            session, context.project, fleet_model.instances, stopping_only=True
+        )
+        for instance_id_to_state in ({}, instance_id_to_released_state):
+            with override_instance_states(fleet_model.instances, instance_id_to_state):
+                instance_offers = _get_current_reusable_instance_offers(
+                    context=context,
+                    assignment=assignment,
+                    fleet_model=fleet_model,
+                    kept_blocks=kept_blocks.blocks,
+                )
+            # These instances may be locked now, e.g. to check their health. Then the job waits
+            # for them rather than interrupting other jobs.
+            if instance_offers:
+                _keep_other_instances(fleet_model, kept_blocks, {i.id for i, _ in instance_offers})
+                break
     return kept_blocks.blocks
+
+
+def _keep_other_instances(
+    fleet_model: FleetModel, kept_blocks: KeptBlocks, instance_ids: set[uuid.UUID]
+) -> None:
+    for instance in fleet_model.instances:
+        if instance.id not in instance_ids:
+            kept_blocks.blocks[instance.id] = instance.total_blocks or 0
 
 
 async def _lock_fleet_with_instances(
@@ -1552,8 +1584,8 @@ async def _interrupt_jobs(
     instance_offers: list[tuple[InstanceModel, InstanceOfferWithAvailability]],
 ) -> tuple[InstanceModel, InstanceOfferWithAvailability]:
     """
-    Returns the offer for which the fewest running jobs have to release their instance,
-    and interrupts these jobs. The instances of `instance_offers` must be locked.
+    Interrupts as few running jobs as needed for one of the offers, and returns this offer.
+    The instances of `instance_offers` must be locked.
     """
     instance_id_to_job_models = await get_interruptible_job_models(
         session, context.project, [instance for instance, _ in instance_offers]
@@ -1570,7 +1602,7 @@ async def _interrupt_jobs(
             for instance, offer in instance_offers
         ),
         key=lambda o: (
-            sum(not _is_stopping(job_model) for job_model in o[0]),
+            sum(not is_job_stopping(job_model) for job_model in o[0]),
             [_get_interruption_order(job_model) for job_model in o[0]],
         ),
     )
@@ -1596,6 +1628,7 @@ def _select_jobs_to_interrupt(
     idle_blocks = get_or_error(instance_model.total_blocks) - instance_model.busy_blocks
     idle_blocks += sum(job_id_to_blocks.values())
     jobs_to_interrupt = []
+    # Spare the jobs whose blocks are not needed, starting with those to interrupt last.
     for job_model in sorted(job_models, key=_get_interruption_order, reverse=True):
         if idle_blocks - job_id_to_blocks[job_model.id] >= required_blocks:
             idle_blocks -= job_id_to_blocks[job_model.id]
@@ -1610,14 +1643,10 @@ def _get_interruption_order(job_model: JobModel) -> tuple[bool, int, float]:
     then the most recently submitted.
     """
     return (
-        not _is_stopping(job_model),
+        not is_job_stopping(job_model),
         job_model.run.priority,
         -job_model.submitted_at.timestamp(),
     )
-
-
-def _is_stopping(job_model: JobModel) -> bool:
-    return job_model.interrupt or job_model.status == JobStatus.TERMINATING
 
 
 def _assign_instance_to_job(

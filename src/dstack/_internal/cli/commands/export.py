@@ -355,8 +355,7 @@ class ExportCommand(APIBaseCommand):
             self._set_fleet_policy(args)
         else:
             if args.marketplace or args.spot:
-                option = "--marketplace" if args.marketplace else "--spot"
-                raise CLIError(f"{option} can only be set with --fleet")
+                raise CLIError("--marketplace and --spot can only be set with --fleet")
             if not has_prices_or_quotas:
                 raise CLIError("No prices or quotas specified")
             self._set_model_policy(args)

@@ -50,7 +50,10 @@ export const useColumnsDefinitions = () => {
             id: 'status',
             header: t('fleets.instances.status'),
             cell: (item) => (
-                <StatusIndicator type={getStatusIconType(item)} colorOverride={getStatusIconColor(item.status)}>
+                <StatusIndicator
+                    type={getStatusIconType(item.status, item.drain)}
+                    colorOverride={getStatusIconColor(item.status)}
+                >
                     {formatInstanceStatusText(item)}
                 </StatusIndicator>
             ),

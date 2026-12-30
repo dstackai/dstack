@@ -214,12 +214,13 @@ class FleetCommand(APIBaseCommand):
                 console.print("\nExiting...")
                 return
 
-        try:
-            self.api.client.fleets.drain_instances(
-                project_name=self.api.project, name=fleet.name, instance_nums=instance_nums
-            )
-        except (URLNotFoundError, MethodNotAllowedError):
-            raise CLIError(_DRAIN_NOT_SUPPORTED_MESSAGE)
+        with console.status("Draining fleet instances..."):
+            try:
+                self.api.client.fleets.drain_instances(
+                    project_name=self.api.project, name=fleet.name, instance_nums=instance_nums
+                )
+            except (URLNotFoundError, MethodNotAllowedError):
+                raise CLIError(_DRAIN_NOT_SUPPORTED_MESSAGE)
 
         for nums, status in [
             (busy_nums, "draining"),
@@ -233,12 +234,13 @@ class FleetCommand(APIBaseCommand):
     def _resume(self, args: argparse.Namespace):
         fleet = self._get_own_fleet(args, action="resume")
         instance_nums = args.instances or [i.instance_num for i in fleet.instances]
-        try:
-            self.api.client.fleets.resume_instances(
-                project_name=self.api.project, name=fleet.name, instance_nums=instance_nums
-            )
-        except (URLNotFoundError, MethodNotAllowedError):
-            raise CLIError(_DRAIN_NOT_SUPPORTED_MESSAGE)
+        with console.status("Resuming fleet instances..."):
+            try:
+                self.api.client.fleets.resume_instances(
+                    project_name=self.api.project, name=fleet.name, instance_nums=instance_nums
+                )
+            except (URLNotFoundError, MethodNotAllowedError):
+                raise CLIError(_DRAIN_NOT_SUPPORTED_MESSAGE)
         if instance_nums:
             console.print(f"{_format_instances(instance_nums)} resumed")
 

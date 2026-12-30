@@ -1464,7 +1464,6 @@ class ExportedFleetModel(BaseModel):
     )
     fleet: Mapped["FleetModel"] = relationship()
     marketplace: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    """`True` if the fleet is exported with a `marketplace` policy."""
     spot: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     """`True` if the instances of the fleet are spot for the importers."""
 

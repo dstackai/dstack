@@ -45,6 +45,7 @@ from dstack._internal.server.models import (
 from dstack._internal.server.services.fleets import get_fleet_spec
 from dstack._internal.server.services.instances import (
     InstanceDataCache,
+    get_projects_spot_fleet_ids,
     get_spot_fleet_ids,
     select_instances_by_selectors,
 )
@@ -84,26 +85,22 @@ async def get_blocks_kept_for_runs_before(
     session: AsyncSession,
     fleet_models: list[FleetModel],
     run_model: RunModel,
+    spot_fleet_ids: set[uuid.UUID],
     include_same_priority: bool = False,
 ) -> KeptBlocks:
     """
     Hands out the idle blocks of `fleet_models` to the runs that wait for capacity and go
-    before `run_model`: those with a higher priority and, if `include_same_priority`,
-    those with the same priority submitted earlier. In a fleet imported with a `spot` policy,
-    all the runs of the fleet's project go before those of the importer. In a fleet exported
-    with a `spot` policy, a starting run of the fleet's project that already has some of its
-    instances there goes before those with the same priority that have none or were submitted later.
+    before `run_model`, see `_goes_before_in_fleet()`.
     In every fleet, each replica of such a run gets the blocks its jobs without an instance
     can use, if the fleet's instances can fit all these jobs.
     Only the instances loaded in `fleet_models` are counted.
+    `spot_fleet_ids` are the fleets whose instances are spot for the project of `run_model`.
     """
     kept_blocks: dict[uuid.UUID, int] = defaultdict(int)
     fleet_ids: set[uuid.UUID] = set()
     first_run_model: Optional[RunModel] = None
     waiting_runs: list[_RunWaitingForCapacity] = []
-    spot_fleet_ids: set[uuid.UUID] = set()
     if _have_idle_blocks(fleet_models, kept_blocks):
-        spot_fleet_ids = await get_spot_fleet_ids(session, [run_model.project_id])
         waiting_runs = await _load_runs_waiting_for_capacity(
             session=session,
             fleet_models=fleet_models,
@@ -177,11 +174,12 @@ async def can_retrying_run_get_released_instances(
     `run_model` must have its project and latest job submissions loaded.
     Returns `False` if the run does not retry on no capacity.
     """
+    spot_fleet_ids = await get_spot_fleet_ids(session, run_model.project_id)
     waiting_run = await _get_run_waiting_for_capacity(
         session=session,
         run_model=run_model,
         latest_job_models=run_model.jobs,
-        spot_fleet_ids=await get_spot_fleet_ids(session, [run_model.project_id]),
+        spot_fleet_ids=spot_fleet_ids,
     )
     if waiting_run is None:
         return False
@@ -238,17 +236,19 @@ async def can_retrying_run_get_released_instances(
         session=session,
         fleet_models=fleet_models,
         run_model=run_model,
+        spot_fleet_ids=spot_fleet_ids,
         include_same_priority=True,
     )
     return _can_get_idle_blocks_in_fleet(fleets_replicas_jobs_offers, kept_blocks.blocks)
 
 
-async def get_instance_ids_for_run(
+async def get_instance_ids_for_job(
     session: AsyncSession,
     fleet_models: list[FleetModel],
     run_model: RunModel,
     job_model: JobModel,
     kept_blocks: dict[uuid.UUID, int],
+    spot_fleet_ids: set[uuid.UUID],
 ) -> dict[uuid.UUID, set[uuid.UUID]]:
     """
     Returns the instances that can be assigned to `job_model` so that the fleet still has idle
@@ -281,7 +281,7 @@ async def get_instance_ids_for_run(
         session=session,
         run_model=run_model,
         latest_job_models=job_models,
-        spot_fleet_ids=await get_spot_fleet_ids(session, [run_model.project_id]),
+        spot_fleet_ids=spot_fleet_ids,
     )
     if waiting_run is None:
         return {}
@@ -432,6 +432,12 @@ def _goes_before_in_fleet(
     include_same_priority: bool,
 ) -> bool:
     """
+    Returns `True` if `waiting_run` gets idle blocks of the fleet before `run_model`:
+        1. In a fleet exported with a `spot` policy, the exporter's runs go before the importers'.
+        2. Otherwise, the run with the higher priority goes first.
+        3. With the same priority, `waiting_run` goes first if it was submitted earlier and
+           `include_same_priority`, or if it is starting in this fleet and `run_model` has
+           no fleet yet or was submitted later.
     `spot_fleet_ids` are the fleets whose instances are spot for the project of `run_model`.
     """
     waiting_run_model = waiting_run.run_model
@@ -462,7 +468,7 @@ async def _load_runs_waiting_for_capacity(
     ordered by priority and then by submission time. All waiting runs of `exporter_project_ids`
     are included, since their order depends on the fleet, see `_goes_before_in_fleet()`.
     """
-    starting_fleet_id = (
+    starting_fleet_id_sq = (
         select(InstanceModel.fleet_id)
         .join(JobModel, JobModel.instance_id == InstanceModel.id)
         .join(ExportedFleetModel, ExportedFleetModel.fleet_id == InstanceModel.fleet_id)
@@ -476,11 +482,8 @@ async def _load_runs_waiting_for_capacity(
         .limit(1)
         .scalar_subquery()
     )
-    same_priority_condition = starting_fleet_id.is_not(None)
-    if run_model.fleet_id is not None:
-        same_priority_condition = and_(
-            same_priority_condition, RunModel.submitted_at < run_model.submitted_at
-        )
+    # This only preselects the runs, `_goes_before_in_fleet()` decides.
+    same_priority_condition = starting_fleet_id_sq.is_not(None)
     if include_same_priority:
         same_priority_condition = or_(
             same_priority_condition, RunModel.submitted_at < run_model.submitted_at
@@ -496,7 +499,7 @@ async def _load_runs_waiting_for_capacity(
         .where(ExportedFleetModel.fleet_id.in_([f.id for f in fleet_models]))
     )
     res = await session.execute(
-        select(RunModel, starting_fleet_id)
+        select(RunModel, starting_fleet_id_sq)
         .where(
             RunModel.id != run_model.id,
             RunModel.deleted == False,
@@ -536,10 +539,9 @@ async def _load_runs_waiting_for_capacity(
         session=session, run_ids=[r.id for r in run_models]
     )
 
-    project_id_to_spot_fleet_ids = {
-        project_id: await get_spot_fleet_ids(session, [project_id])
-        for project_id in {r.project_id for r in run_models}
-    }
+    project_id_to_spot_fleet_ids = await get_projects_spot_fleet_ids(
+        session, {r.project_id for r in run_models}
+    )
     waiting_runs = []
     for waiting_run_model, starting_fleet_id in run_models_with_fleet_ids:
         waiting_run = await _get_run_waiting_for_capacity(

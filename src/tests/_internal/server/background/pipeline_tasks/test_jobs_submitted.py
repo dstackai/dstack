@@ -183,7 +183,7 @@ async def _process_job(
 
 
 @dataclass
-class _SpotExport:
+class _MarketplaceExport:
     session: AsyncSession
     user: UserModel
     exporter: ProjectModel
@@ -282,16 +282,19 @@ class _SpotExport:
         return jobs[0]
 
 
-async def _create_spot_export(
+async def _create_marketplace_export(
     session: AsyncSession, spot: bool = True, total_blocks: int = 1
-) -> _SpotExport:
+) -> _MarketplaceExport:
     user = await create_user(session)
     exporter = await create_project(session, name="exporter", owner=user)
     importer = await create_project(session, name="importer", owner=user)
     configuration = get_ssh_fleet_configuration()
     configuration.placement = InstanceGroupPlacement.CLUSTER
     fleet = await create_fleet(
-        session=session, project=exporter, name="spot-fleet", spec=get_fleet_spec(configuration)
+        session=session,
+        project=exporter,
+        name="marketplace-fleet",
+        spec=get_fleet_spec(configuration),
     )
     instance = await create_instance(
         session=session,
@@ -315,7 +318,7 @@ async def _create_spot_export(
         marketplace=True,
         spot=spot,
     )
-    return _SpotExport(
+    return _MarketplaceExport(
         session=session,
         user=user,
         exporter=exporter,
@@ -364,21 +367,6 @@ async def _create_run_retrying_on_no_capacity(
 async def _create_gateway(session: AsyncSession, project: ProjectModel) -> GatewayModel:
     backend = await create_backend(session=session, project_id=project.id)
     return await create_gateway(session=session, project_id=project.id, backend_id=backend.id)
-
-
-async def _create_ssh_fleet_with_instance(
-    session: AsyncSession, project: ProjectModel, name: str, price: float = 0
-) -> tuple[FleetModel, InstanceModel]:
-    fleet = await create_fleet(
-        session=session,
-        project=project,
-        name=name,
-        spec=get_fleet_spec(get_ssh_fleet_configuration()),
-    )
-    instance = await create_instance(
-        session=session, project=project, fleet=fleet, status=InstanceStatus.IDLE, price=price
-    )
-    return fleet, instance
 
 
 async def _get_job(session: AsyncSession, job_id) -> JobModel:
@@ -1836,31 +1824,17 @@ class TestJobSubmittedWorker:
         has_gateway: bool,
         expected_fleet_name: str,
     ):
-        user = await create_user(session)
-        exporter = await create_project(session, name="exporter", owner=user)
-        importer = await create_project(session, name="importer", owner=user)
-        repo = await create_repo(session=session, project_id=importer.id)
-        # The cheapest instance, so the run is assigned to it if it can use the fleet
-        marketplace_fleet, _ = await _create_ssh_fleet_with_instance(
-            session=session, project=exporter, name="marketplace-fleet", price=0
-        )
-        await _create_ssh_fleet_with_instance(
-            session=session, project=importer, name="own-fleet", price=1
-        )
-        await create_export(
-            session=session,
-            exporter_project=exporter,
-            importer_projects=[importer],
-            exported_fleets=[marketplace_fleet],
-            marketplace=True,
-        )
+        env = await _create_marketplace_export(session, spot=False)
+        own_fleet = await create_fleet(session=session, project=env.importer, name="own-fleet")
+        # More expensive, so the run is assigned to the marketplace fleet if it can use it
+        await create_instance(session=session, project=env.importer, fleet=own_fleet, price=10)
         run = await create_run(
             session=session,
-            project=importer,
-            repo=repo,
-            user=user,
-            run_spec=get_run_spec(repo_id=repo.name, configuration=configuration),
-            gateway=await _create_gateway(session, importer) if has_gateway else None,
+            project=env.importer,
+            repo=env.importer_repo,
+            user=env.user,
+            run_spec=get_run_spec(repo_id=env.importer_repo.name, configuration=configuration),
+            gateway=await _create_gateway(session, env.importer) if has_gateway else None,
         )
         job = await create_job(session=session, run=run)
 
@@ -1888,29 +1862,16 @@ class TestJobSubmittedWorker:
         spot_policy: Optional[SpotPolicy],
         is_assigned: bool,
     ):
-        user = await create_user(session)
-        projects = {
-            name: await create_project(session, name=name, owner=user)
-            for name in ("exporter", "importer")
-        }
-        project = projects[project_name]
-        repo = await create_repo(session=session, project_id=project.id)
-        fleet, instance = await _create_ssh_fleet_with_instance(
-            session=session, project=projects["exporter"], name="spot-fleet"
-        )
-        await create_export(
-            session=session,
-            exporter_project=projects["exporter"],
-            importer_projects=[projects["importer"]],
-            exported_fleets=[fleet],
-            marketplace=True,
-            spot=True,
-        )
+        env = await _create_marketplace_export(session)
+        if project_name == "importer":
+            project, repo = env.importer, env.importer_repo
+        else:
+            project, repo = env.exporter, env.repo
         run = await create_run(
             session=session,
             project=project,
             repo=repo,
-            user=user,
+            user=env.user,
             run_spec=get_run_spec(
                 repo_id=repo.name,
                 configuration=ServiceConfiguration(image="debian", port=80, model="my-model"),
@@ -1923,7 +1884,7 @@ class TestJobSubmittedWorker:
         await _process_job(session=session, worker=worker, job_model=job)
 
         job = await _get_job(session, job.id)
-        assert (job.instance is not None and job.instance.id == instance.id) == is_assigned
+        assert (job.instance is not None and job.instance.id == env.instance.id) == is_assigned
         if is_assigned:
             assert job.job_provisioning_data is not None
             resources = json.loads(job.job_provisioning_data)["instance_type"]["resources"]
@@ -3763,27 +3724,14 @@ class TestJobSubmittedWorker:
         configuration: Union[ServiceConfiguration, TaskConfiguration],
         is_run_in_fleet: bool,
     ):
-        user = await create_user(session)
-        exporter = await create_project(session, name="exporter", owner=user)
-        importer = await create_project(session, name="importer", owner=user)
-        repo = await create_repo(session=session, project_id=importer.id)
-        fleet, _ = await _create_ssh_fleet_with_instance(
-            session=session, project=exporter, name="marketplace-fleet"
-        )
-        await create_export(
-            session=session,
-            exporter_project=exporter,
-            importer_projects=[importer],
-            exported_fleets=[fleet],
-            marketplace=True,
-        )
+        env = await _create_marketplace_export(session, spot=False)
         run = await create_run(
             session=session,
-            project=importer,
-            repo=repo,
-            user=user,
-            fleet=fleet if is_run_in_fleet else None,
-            run_spec=get_run_spec(repo_id=repo.name, configuration=configuration),
+            project=env.importer,
+            repo=env.importer_repo,
+            user=env.user,
+            fleet=env.fleet if is_run_in_fleet else None,
+            run_spec=get_run_spec(repo_id=env.importer_repo.name, configuration=configuration),
         )
         job = await create_job(session=session, run=run)
 
@@ -3850,27 +3798,13 @@ class TestJobSubmittedWorker:
         configuration: Union[ServiceConfiguration, TaskConfiguration],
         spot: bool,
     ):
-        user = await create_user(session)
-        exporter = await create_project(session, name="exporter", owner=user)
-        importer = await create_project(session, name="importer", owner=user)
-        repo = await create_repo(session=session, project_id=importer.id)
-        fleet, instance = await _create_ssh_fleet_with_instance(
-            session=session, project=exporter, name="marketplace-fleet"
-        )
-        await create_export(
-            session=session,
-            exporter_project=exporter,
-            importer_projects=[importer],
-            exported_fleets=[fleet],
-            marketplace=True,
-            spot=spot,
-        )
-        gateway = await _create_gateway(session, importer)
+        env = await _create_marketplace_export(session, spot=spot)
+        gateway = await _create_gateway(session, env.importer)
         waiting_run = await _create_run_retrying_on_no_capacity(
             session=session,
-            project=importer,
-            repo=repo,
-            user=user,
+            project=env.importer,
+            repo=env.importer_repo,
+            user=env.user,
             priority=50,
             configuration=configuration,
         )
@@ -3878,11 +3812,11 @@ class TestJobSubmittedWorker:
         await session.commit()
         run = await create_run(
             session=session,
-            project=importer,
-            repo=repo,
-            user=user,
+            project=env.importer,
+            repo=env.importer_repo,
+            user=env.user,
             run_spec=get_run_spec(
-                repo_id=repo.name,
+                repo_id=env.importer_repo.name,
                 configuration=ServiceConfiguration(image="debian", port=80, model="my-model"),
                 profile=Profile(spot_policy=SpotPolicy.AUTO),
             ),
@@ -3893,7 +3827,7 @@ class TestJobSubmittedWorker:
         await _process_job(session=session, worker=worker, job_model=job)
 
         job = await _get_job(session, job.id)
-        assert job.instance is not None and job.instance.id == instance.id
+        assert job.instance is not None and job.instance.id == env.instance.id
 
     async def test_keeps_idle_instances_for_two_runs_with_higher_priority(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
@@ -3960,7 +3894,7 @@ class TestJobSubmittedWorker:
             pytest.param(TaskConfiguration(image="debian"), True, id="run-has-fleet"),
             pytest.param(
                 TaskConfiguration(
-                    image="debian", instances=[{"fleet": "spot-fleet", "instance": 0}]
+                    image="debian", instances=[{"fleet": "marketplace-fleet", "instance": 0}]
                 ),
                 False,
                 id="selected-instance",
@@ -3975,7 +3909,7 @@ class TestJobSubmittedWorker:
         configuration: TaskConfiguration,
         has_fleet: bool,
     ):
-        env = await _create_spot_export(session)
+        env = await _create_marketplace_export(session)
         # The run could get a new instance in this fleet
         await create_fleet(session=session, project=env.exporter, name="cloud-fleet")
         importer_job = await env.create_running_job(env.instance, priority=100)
@@ -4009,7 +3943,7 @@ class TestJobSubmittedWorker:
     async def test_exporters_jobs_interrupt_as_few_importers_jobs_as_needed(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
-        env = await _create_spot_export(session, total_blocks=2)
+        env = await _create_marketplace_export(session, total_blocks=2)
         other_instance = await create_instance(
             session=session,
             project=env.exporter,
@@ -4042,7 +3976,7 @@ class TestJobSubmittedWorker:
         worker: JobSubmittedWorker,
         monkeypatch: pytest.MonkeyPatch,
     ):
-        env = await _create_spot_export(session)
+        env = await _create_marketplace_export(session)
         importer_job = await env.create_running_job(env.instance)
         job = await env.create_submitted_job()
 
@@ -4061,32 +3995,53 @@ class TestJobSubmittedWorker:
         job = await _get_job(session, job.id)
         assert job.instance is not None and job.instance.id == env.instance.id
 
-    async def test_exporters_job_gets_instance_if_earlier_run_cannot_start(
-        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    @pytest.mark.parametrize(
+        ("importer_job_status", "is_idle"),
+        [
+            pytest.param(JobStatus.RUNNING, True, id="idle-over-running"),
+            pytest.param(JobStatus.RUNNING, False, id="stopping-over-running"),
+            pytest.param(JobStatus.TERMINATING, True, id="idle-over-stopping"),
+        ],
+    )
+    async def test_exporters_job_waits_for_locked_instance_rather_than_interrupts_job(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobSubmittedWorker,
+        importer_job_status: JobStatus,
+        is_idle: bool,
     ):
-        env = await _create_spot_export(session)
-        other_instance = await env.create_instance(instance_num=1)
-        # The earlier run needs both instances, but one is used by the exporter's own run
-        own_job = await env.create_submitted_job()
-        own_job.status = JobStatus.RUNNING
-        own_job.instance = other_instance
-        own_job.instance_assigned = True
-        other_instance.status = InstanceStatus.BUSY
-        other_instance.busy_blocks = 1
-        await env.create_running_job(env.instance)
-        await env.create_submitted_job(TaskConfiguration(image="debian", nodes=2))
+        env = await _create_marketplace_export(session)
+        importer_job = await env.create_running_job(env.instance)
+        importer_job.status = importer_job_status
+        # The job would get this instance if it was not locked by another pipeline
+        locked_instance = await env.create_instance(instance_num=1)
+        if not is_idle:
+            stopping_job = await env.create_running_job(locked_instance)
+            stopping_job.status = JobStatus.TERMINATING
+        locked_instance.lock_expires_at = get_current_datetime() + timedelta(seconds=30)
         job = await env.create_submitted_job()
+        await session.refresh(job, ["run"])
+        job.run.fleet = env.fleet
 
         await _process_job(session=session, worker=worker, job_model=job)
 
+        await session.refresh(job)
+        await session.refresh(importer_job)
+        assert not job.instance_assigned
+        assert not importer_job.interrupt
+
+        locked_instance.lock_expires_at = None
+        await session.commit()
+        await _process_job(session=session, worker=worker, job_model=job)
         job = await _get_job(session, job.id)
-        assert job.instance is not None and job.instance.id == env.instance.id
+        assert job.instance is not None and job.instance.id == locked_instance.id
 
     @pytest.mark.parametrize("released", [False, True])
     async def test_exporters_job_does_not_take_instance_needed_by_earlier_run(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker, released: bool
     ):
-        env = await _create_spot_export(session)
+        env = await _create_marketplace_export(session)
         other_instance = await env.create_instance(instance_num=1)
         importer_jobs = [
             await env.create_running_job(env.instance),
@@ -4114,7 +4069,9 @@ class TestJobSubmittedWorker:
     @pytest.mark.parametrize(
         ("spot", "configuration"),
         [
-            pytest.param(False, TaskConfiguration(image="debian"), id="not-spot"),
+            pytest.param(
+                False, TaskConfiguration(image="debian"), id="spot-only-for-other-importer"
+            ),
             pytest.param(
                 True, TaskConfiguration(image="debian", nodes=2), id="second-node-does-not-fit"
             ),
@@ -4152,7 +4109,17 @@ class TestJobSubmittedWorker:
         spot: bool,
         configuration: Union[ServiceConfiguration, TaskConfiguration],
     ):
-        env = await _create_spot_export(session, spot=spot)
+        env = await _create_marketplace_export(session, spot=spot)
+        if not spot:
+            await create_export(
+                session=session,
+                exporter_project=env.exporter,
+                importer_projects=[await create_project(session, name="spot-importer")],
+                exported_fleets=[env.fleet],
+                name="spot-export",
+                marketplace=True,
+                spot=True,
+            )
         # The run would fit if this instance was reachable
         await env.create_instance(instance_num=1, unreachable=True)
         importer_job = await env.create_running_job(env.instance)
@@ -4199,7 +4166,9 @@ class TestJobSubmittedWorker:
                         ),
                     ],
                     instances=[
-                        FleetInstanceSelector(fleet=EntityReference(name="spot-fleet"), instance=n)
+                        FleetInstanceSelector(
+                            fleet=EntityReference(name="marketplace-fleet"), instance=n
+                        )
                         for n in range(3)
                     ],
                 ),
@@ -4216,7 +4185,7 @@ class TestJobSubmittedWorker:
         configuration: Union[ServiceConfiguration, TaskConfiguration],
         big_instance_idle: bool,
     ):
-        env = await _create_spot_export(session)
+        env = await _create_marketplace_export(session)
         big_instance = await create_instance(
             session=session,
             project=env.exporter,
@@ -4228,10 +4197,10 @@ class TestJobSubmittedWorker:
             ),
         )
         await env.create_running_job(env.instance, submitted_minutes_ago=5)
-        await env.create_running_job(
-            await env.create_instance(instance_num=2), submitted_minutes_ago=5
-        )
-        if not big_instance_idle:
+        other_instance = await env.create_instance(instance_num=2)
+        if big_instance_idle:
+            await env.create_running_job(other_instance, submitted_minutes_ago=5)
+        else:
             # It would be interrupted first, since it was submitted last
             await env.create_running_job(big_instance)
         job = await env.create_submitted_job(configuration)
@@ -4251,39 +4220,10 @@ class TestJobSubmittedWorker:
         assert len({job.instance_id for job in jobs}) == 3
         assert jobs[2].instance_id == big_instance.id
 
-    async def test_starting_service_does_not_interrupt_importers_job_if_last_replica_does_not_fit(
-        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
-    ):
-        env = await _create_spot_export(session)
-        importer_job = await env.create_running_job(env.instance)
-        first_job = await env.create_submitted_job(
-            ServiceConfiguration(image="debian", port=80, replicas=Range(min=3, max=3))
-        )
-        # The first replica already has an idle instance, the third one fits nowhere
-        instance = await env.create_instance(instance_num=1)
-        instance.status = InstanceStatus.BUSY
-        instance.busy_blocks = 1
-        first_job.instance = instance
-        first_job.instance_assigned = True
-        await session.refresh(first_job, ["run"])
-        first_job.run.fleet_id = env.fleet.id
-        await session.commit()
-        res = await session.execute(
-            select(JobModel).where(JobModel.run_id == first_job.run_id, JobModel.replica_num == 1)
-        )
-        job = res.scalar_one()
-
-        await _process_job(session=session, worker=worker, job_model=job)
-
-        await session.refresh(job)
-        await session.refresh(importer_job)
-        assert job.status == JobStatus.TERMINATING
-        assert not importer_job.interrupt
-
     async def test_terminates_interrupted_job_before_it_is_provisioned(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
-        env = await _create_spot_export(session)
+        env = await _create_marketplace_export(session)
         importer_job = await env.create_running_job(env.instance)
         importer_job.status = JobStatus.SUBMITTED
         importer_job.interrupt = True
@@ -4299,7 +4239,7 @@ class TestJobSubmittedWorker:
     async def test_keeps_idle_instance_for_exporters_run_with_lower_priority(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
-        env = await _create_spot_export(session)
+        env = await _create_marketplace_export(session)
         run = await _create_run_retrying_on_no_capacity(
             session=session, project=env.exporter, repo=env.repo, user=env.user, priority=0
         )

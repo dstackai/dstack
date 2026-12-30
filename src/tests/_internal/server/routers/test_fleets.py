@@ -2330,6 +2330,8 @@ class TestDrainFleetInstances:
             for instance in instances:
                 await session.refresh(instance)
             assert [i.drain for i in instances] == [False, drain]
+            # Resuming makes the runs waiting for capacity retry
+            assert [i.last_job_processed_at is None for i in instances] == [True, drain]
             events = await list_events(session)
             assert [e.message for e in events].count(message) == 1
             assert events[-1].actor_user_id == user.id

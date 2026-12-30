@@ -81,17 +81,12 @@ export const InstanceDetailsPage: React.FC = () => {
                         title={data?.name}
                         actionButtons={
                             <>
-                                {canDrain && data?.drain && (
-                                    <Button onClick={() => setDrain(false)} disabled={isDrainChanging}>
-                                        {t('fleets.instances.resume')}
+                                {canDrain && data && (data.drain || data.status !== 'busy') && (
+                                    <Button onClick={() => setDrain(!data.drain)} disabled={isDrainChanging}>
+                                        {data.drain ? t('fleets.instances.resume') : t('fleets.instances.drain')}
                                     </Button>
                                 )}
-                                {canDrain && !data?.drain && data?.status !== 'busy' && (
-                                    <Button onClick={() => setDrain(true)} disabled={isDrainChanging}>
-                                        {t('fleets.instances.drain')}
-                                    </Button>
-                                )}
-                                {canDrain && !data?.drain && data?.status === 'busy' && (
+                                {canDrain && data && !data.drain && data.status === 'busy' && (
                                     <ButtonWithConfirmation
                                         onClick={() => setDrain(true)}
                                         disabled={isDrainChanging}

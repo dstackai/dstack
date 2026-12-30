@@ -406,10 +406,11 @@ async def get_fleet(
     await instances_services.set_instances_users(
         session=session, user=user, instances=fleet.instances
     )
-    projects = await list_user_project_models(session=session, user=user, only_names=True)
-    await instances_services.set_instances_spot(
-        session=session, projects=projects, instances=fleet.instances
-    )
+    if user.global_role != GlobalRole.ADMIN:
+        projects = await list_user_project_models(session=session, user=user, only_names=True)
+        await instances_services.set_instances_spot(
+            session=session, projects=projects, instances=fleet.instances
+        )
     return fleet
 
 

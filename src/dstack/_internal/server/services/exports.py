@@ -340,8 +340,7 @@ async def set_exported_fleet_policy(
     policy: ExportedFleetPolicy,
 ) -> ExportedFleetPolicy:
     """
-    dstack does not call this function. dstack Factory uses it in its API,
-    since only dstack Factory meters the tokens.
+    dstack does not call this function. dstack Factory uses it in its API.
     """
     async with get_export_model_by_name_for_update(session, project, export_name) as export:
         if export is None:
@@ -367,7 +366,10 @@ async def set_exported_fleet_policy(
         ):
             raise ServerClientError("Only SSH fleets can be exported with a 'marketplace' policy")
         if export.is_global or export.imports:
-            raise ServerClientError("Set the policy before adding importers")
+            raise ServerClientError(
+                "Cannot change the policy of a fleet that is already imported."
+                " Remove the importers first or create another export"
+            )
         exported_fleet.marketplace = policy.marketplace
         exported_fleet.spot = policy.spot
         await session.commit()
@@ -665,6 +667,7 @@ def export_model_to_export(export_model: ExportModel) -> Export:
 
 
 def _exports_only_marketplace_fleets(export: ExportModel) -> bool:
+    """Also `True` if the export has no resources."""
     return (
         all(ef.marketplace for ef in export.exported_fleets)
         and not export.exported_gateways

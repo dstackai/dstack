@@ -31,7 +31,7 @@ Currently, [fleets](fleets.md), [gateways](gateways.md), and [models](services.m
     The user creating or updating an export must have the project admin role on both the exporter project and
     any importer project they add. Alternatively, a global admin can add any project as an importer.
 
-    Exception: if the export sets the [`--marketplace`](#marketplace) policy and the importer project has marketplace fleets allowed in its settings, the role on the importer project isn't required.
+    Exception: if the export has only fleets with the [`--marketplace`](#marketplace) policy and the importer project has marketplace fleets allowed in its settings, the role on the importer project isn't required.
 
 ## Create exports
 

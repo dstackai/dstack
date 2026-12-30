@@ -1,7 +1,7 @@
 """Add JobModel.interrupt
 
 Revision ID: c27d5e0b94f1
-Revises: 8f41c6a0d27e
+Revises: 3ef1b219120b
 Create Date: 2026-12-30 11:30:42.618204+00:00
 
 """
@@ -11,7 +11,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "c27d5e0b94f1"
-down_revision = "8f41c6a0d27e"
+down_revision = "3ef1b219120b"
 branch_labels = None
 depends_on = None
 

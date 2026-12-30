@@ -64,7 +64,10 @@ export const InstanceDetails = () => {
                         <div>
                             <Box variant="awsui-key-label">{t('fleets.instances.status')}</Box>
                             <div>
-                                <StatusIndicator type={getStatusIconType(data)} colorOverride={getStatusIconColor(data.status)}>
+                                <StatusIndicator
+                                    type={getStatusIconType(data.status, data.drain)}
+                                    colorOverride={getStatusIconColor(data.status)}
+                                >
                                     {formatInstanceStatusText(data)}
                                 </StatusIndicator>
                             </div>

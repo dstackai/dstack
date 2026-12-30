@@ -230,8 +230,9 @@ async def get_instance(
         return None
     instance = instance_model_to_instance(instance_model)
     await set_instances_users(session=session, user=user, instances=[instance])
-    projects = await list_user_project_models(session=session, user=user, only_names=True)
-    await set_instances_spot(session=session, projects=projects, instances=[instance])
+    if user.global_role != GlobalRole.ADMIN:
+        projects = await list_user_project_models(session=session, user=user, only_names=True)
+        await set_instances_spot(session=session, projects=projects, instances=[instance])
     return instance
 
 
@@ -241,8 +242,9 @@ async def set_instances_users(
     instances: Iterable[Instance],
 ) -> None:
     """
-    Sets `Instance.users`. Members of the instance's project see all the users. Members of
-    a project that imports the fleet see only the users whose runs belong to their projects.
+    Sets `Instance.users`. Global admins and members of the instance's project see all the users.
+    Members of a project that imports the fleet see only the users whose runs belong to their
+    projects.
     """
     instances_by_id = {i.id: i for i in instances}
     if not instances_by_id:
@@ -285,7 +287,10 @@ async def set_instances_spot(
     imported_instances = [i for i in instances if i.project_name not in project_ids_by_name]
     if not imported_instances:
         return
-    spot_fleet_ids = await get_spot_fleet_ids(session, project_ids_by_name.values())
+    project_id_to_fleet_ids = await get_projects_spot_fleet_ids(
+        session, project_ids_by_name.values()
+    )
+    spot_fleet_ids = set().union(*project_id_to_fleet_ids.values())
     for instance in imported_instances:
         if instance.fleet_id in spot_fleet_ids and instance.instance_type is not None:
             instance.instance_type.resources.spot = True
@@ -468,19 +473,29 @@ def get_effective_offer_for_project(
     return offer.model_copy(update={"instance": instance_type})
 
 
-async def get_spot_fleet_ids(
-    session: AsyncSession, project_ids: Iterable[uuid.UUID]
-) -> set[uuid.UUID]:
+async def get_spot_fleet_ids(session: AsyncSession, project_id: uuid.UUID) -> set[uuid.UUID]:
     """
-    Returns the fleets that the projects import with a `spot` policy. Their instances are
-    spot for these projects only, so this is not stored in the instances.
+    Returns the fleets that the project imports with a `spot` policy. Their instances are
+    spot for this project only, so this is not stored in the instances.
+    """
+    return (await get_projects_spot_fleet_ids(session, [project_id]))[project_id]
+
+
+async def get_projects_spot_fleet_ids(
+    session: AsyncSession, project_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """
+    Returns the same as `get_spot_fleet_ids()` for each of the projects.
     """
     res = await session.execute(
-        select(ExportedFleetModel.fleet_id)
-        .join(ImportModel, ImportModel.export_id == ExportedFleetModel.export_id)
+        select(ImportModel.project_id, ExportedFleetModel.fleet_id)
+        .join(ExportedFleetModel, ExportedFleetModel.export_id == ImportModel.export_id)
         .where(ImportModel.project_id.in_(project_ids), ExportedFleetModel.spot == True)
     )
-    return set(res.scalars().all())
+    project_id_to_fleet_ids: dict[uuid.UUID, set[uuid.UUID]] = {i: set() for i in project_ids}
+    for project_id, fleet_id in res.all():
+        project_id_to_fleet_ids[project_id].add(fleet_id)
+    return project_id_to_fleet_ids
 
 
 def get_instance_configuration(instance_model: InstanceModel) -> InstanceConfiguration:
@@ -887,11 +902,11 @@ def get_shared_instances_with_offers(
     profile: Profile,
     requirements: Requirements,
     *,
+    spot_fleet_ids: Container[uuid.UUID],
     idle_only: bool = False,
     multinode: bool = False,
     volumes: Optional[List[List[Volume]]] = None,
     instance_data_cache: Optional[InstanceDataCache] = None,
-    spot_fleet_ids: Container[uuid.UUID] = (),
 ) -> list[tuple[InstanceModel, InstanceOfferWithAvailability]]:
     instances_with_offers: list[tuple[InstanceModel, InstanceOfferWithAvailability]] = []
     offer_matcher = OfferMatcher(requirements)

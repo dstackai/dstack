@@ -68,7 +68,7 @@ Services' run lifecycle has some modifications:
   - Assignment: claim an existing instance or reserve a *placeholder* `InstanceModel`. Placeholders are `PENDING` instances that reserve an `instance_num` and a `nodes.max` slot. `InstancePipeline` ignores them.
   - Provisioning: reuse the existing instance, or cloud-provision and promote the placeholder to `PROVISIONING`.
   - On success, the job becomes `PROVISIONING`.
-  - If all matching instances are busy, but some run jobs of projects that import the project's fleet with a `spot` policy, the job is assigned to an instance right away and stays `SUBMITTED` until the jobs with `JobModel.interrupt` release it.
+  - If not enough matching instances are idle, but some run jobs of projects that import the project's fleet with a `spot` policy, the pipeline sets `JobModel.interrupt` on as few of these jobs as needed and assigns the instance right away. Its `busy_blocks` then exceeds `total_blocks`, and the job stays `SUBMITTED` until they release it.
   - On failure, the job becomes `TERMINATING`. `JobTerminatingPipeline` later assigns the final failed status.
 - STEP 3: `JobRunningPipeline` processes `PROVISIONING`, `PULLING`, and `RUNNING` jobs.
   - While `dstack-shim` / `dstack-runner` is not responding, the job stays `PROVISIONING`.

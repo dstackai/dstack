@@ -31,8 +31,7 @@ class Project(CoreModel):
     is_public: bool = False
     templates_repo: Optional[str] = None
     allow_marketplace_fleet_imports: bool = False
-    """
-    `True` if any project can export fleets with a `marketplace` policy to this project,
+    """`True` if any project can export fleets with a `marketplace` policy to this project,
     also if the exporter is not an admin of this project.
     """
 

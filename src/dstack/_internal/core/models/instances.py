@@ -371,4 +371,5 @@ class Instance(CoreModel):
     """`gpu_driver` is the accelerator driver installed on the host, when known."""
     users: List[InstanceUser] = []
     """`users` are the users whose runs use the instance. If the user who requests the instance is
-    not a member of its project, only the users from the user's own projects are included."""
+    not a global admin or a member of its project, only the users from the user's own projects
+    are included."""

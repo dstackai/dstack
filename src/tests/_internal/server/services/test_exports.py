@@ -69,7 +69,7 @@ class TestSetExportedFleetPolicy:
             name="export",
         )
 
-        with pytest.raises(ServerClientError, match="Set the policy before adding importers"):
+        with pytest.raises(ServerClientError, match="already imported"):
             await set_exported_fleet_policy(
                 session, project, "export", "fleet", MARKETPLACE_POLICY
             )

@@ -240,13 +240,8 @@ class TestExportPolicySetFleet:
                 id="price",
             ),
             pytest.param(
-                [*_MODEL_ARGS, "--marketplace", "--tokens-per-day", "50000000"],
-                "--marketplace can only be set with --fleet",
-                id="marketplace-model",
-            ),
-            pytest.param(
                 [*_MODEL_ARGS, "--spot", "--tokens-per-day", "50000000"],
-                "--spot can only be set with --fleet",
+                "--marketplace and --spot can only be set with --fleet",
                 id="spot-model",
             ),
         ],

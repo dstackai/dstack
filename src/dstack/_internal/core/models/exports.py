@@ -17,13 +17,11 @@ class ExportedFleetPolicy(CoreModel):
     """The terms on which the importer projects of an export use an exported fleet."""
 
     marketplace: bool
-    """
-    `dstack` meters the tokens that the importer's models serve on the fleet, and the exporter
+    """`dstack` meters the tokens that the importer's models serve on the fleet, and the exporter
     is paid for the used compute per agreement with the importer project's owner.
     """
     spot: bool = False
-    """
-    The exporter's runs interrupt the importers' jobs, so the instances are spot for the importer.
+    """The exporter's runs interrupt the importers' jobs, so the instances are spot for the importer.
     Can be set only with `marketplace`.
     """
 
