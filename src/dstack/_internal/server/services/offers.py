@@ -43,6 +43,23 @@ from dstack._internal.utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+@dataclass(frozen=True)
+class _OfferFilters:
+    backend_types: Optional[tuple[BackendType, ...]]
+    regions: Optional[tuple[str, ...]]
+    availability_zones: Optional[tuple[str, ...]]
+    instance_types: Optional[tuple[str, ...]]
+    volumes_locations: Optional[frozenset[tuple[BackendType, Optional[str]]]]
+    """(BackendType, region.lower() | None). None means any region."""
+
+
+@dataclass
+class _OffersResult:
+    offers: List[Tuple[Backend, InstanceOfferWithAvailability]]
+    complete: bool
+    """`False` if some backends failed to return offers and their offers are missing."""
+
+
 async def get_offers_by_requirements(
     backends: List[Backend],
     profile: Profile,
@@ -88,16 +105,9 @@ async def get_offers_by_requirements(
     return result.offers
 
 
-@dataclass
-class _OffersResult:
-    offers: List[Tuple[Backend, InstanceOfferWithAvailability]]
-    complete: bool
-    """`False` if some backends failed to return offers and their offers are missing."""
-
-
 async def _get_offers_by_requirements(
     backends: List[Backend],
-    filters: "_OfferFilters",
+    filters: _OfferFilters,
     requirements: Requirements,
     exclude_not_available: bool = False,
     placement_group: Optional[PlacementGroup] = None,
@@ -210,7 +220,6 @@ async def get_plan_offers_by_requirements(
 
     if cache is not None:
         entry = _PlanOffersCacheEntry(offers=offers, complete=result.complete)
-        # The cache raises on entries larger than its limit.
         if _get_plan_offers_cache_entry_size(entry) <= cache.maxsize:
             cache[key] = entry
     return offers
@@ -219,8 +228,7 @@ async def get_plan_offers_by_requirements(
 _PLAN_OFFERS_TTL = 60
 _PLAN_OFFERS_INCOMPLETE_TTL = 10
 """
-Incomplete results are cached briefly: a transient backend failure stops showing soon,
-and a persistent one still does not make every plan process all offers again.
+Incomplete results are cached briefly to handle transient backend failures.
 """
 
 
@@ -416,22 +424,6 @@ def get_instance_offer_with_restricted_az(
             if z == master_job_provisioning_data.availability_zone
         ]
     return instance_offer
-
-
-@dataclass(frozen=True)
-class _OfferFilters:
-    """
-    Effective filters for offers, derived from the profile and the job's needs.
-    `None` means no filter. Collections are sorted and deduplicated, so equal filters compare
-    and hash equal regardless of the order they were specified in.
-    """
-
-    backend_types: Optional[tuple[BackendType, ...]]
-    regions: Optional[tuple[str, ...]]
-    availability_zones: Optional[tuple[str, ...]]
-    instance_types: Optional[tuple[str, ...]]
-    volumes_locations: Optional[frozenset[tuple[BackendType, Optional[str]]]]
-    """(BackendType, region.lower() | None). None means any region."""
 
 
 def _get_offer_filters(
