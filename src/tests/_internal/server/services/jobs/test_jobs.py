@@ -1,3 +1,4 @@
+from typing import Optional, Union
 from unittest.mock import patch
 
 import gpuhunt
@@ -6,8 +7,8 @@ import pytest
 import dstack._internal.server.settings as server_settings
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import RegistryAuth
-from dstack._internal.core.models.configurations import TaskConfiguration
-from dstack._internal.core.models.profiles import Profile
+from dstack._internal.core.models.configurations import ServiceConfiguration, TaskConfiguration
+from dstack._internal.core.models.profiles import DEFAULT_STOP_DURATION, Profile
 from dstack._internal.core.models.repos.local import LocalRunRepoData
 from dstack._internal.core.models.resources import ResourcesSpec
 from dstack._internal.core.models.runs import JobSpec, Requirements, RunSpec
@@ -16,10 +17,12 @@ from dstack._internal.server.services.docker import ImageConfig
 from dstack._internal.server.services.jobs import (
     _get_job_mount_point_attached_volume,
     get_job_specs_from_run_spec,
+    get_job_stop_duration,
     job_spec_updatable_in_place,
 )
 from dstack._internal.server.testing.common import (
     get_job_provisioning_data,
+    get_run_spec,
     get_volume,
     get_volume_configuration,
     get_volume_provisioning_data,
@@ -202,6 +205,81 @@ class TestJobSpecUpdatableInPlace:
         job_spec_updatable_in_place(old_job_spec, new_job_spec)
 
         assert new_job_spec.requirements.resources.cpu.arch is None
+
+
+class TestGetJobStopDuration:
+    @pytest.mark.parametrize(
+        ("run_stop_duration", "group_stop_duration", "expected"),
+        [
+            pytest.param(None, None, DEFAULT_STOP_DURATION, id="default"),
+            pytest.param(60, None, 60, id="run"),
+            pytest.param(60, 30, 30, id="group"),
+            pytest.param(60, "off", None, id="group-off"),
+            pytest.param("off", 30, 30, id="group-limits-run-off"),
+        ],
+    )
+    def test_service_replica_group(
+        self,
+        run_stop_duration: Optional[Union[int, str]],
+        group_stop_duration: Optional[Union[int, str]],
+        expected: Optional[int],
+    ):
+        run_spec = self._service_run_spec(
+            stop_duration=run_stop_duration,
+            groups=[
+                {"name": "prefill", "stop_duration": group_stop_duration},
+                {"name": "decode", "stop_duration": 5},
+            ],
+        )
+
+        assert get_job_stop_duration(run_spec, self._job_spec(replica_group="prefill")) == expected
+
+    def test_task_node_group(self):
+        configuration = TaskConfiguration.model_validate(
+            {
+                "image": "debian",
+                "stop_duration": 60,
+                "groups": [
+                    {"name": "head", "commands": ["x"]},
+                    {"name": "workers", "nodes": 2, "commands": ["x"], "stop_duration": 30},
+                ],
+            }
+        )
+        run_spec = get_run_spec(repo_id="test-repo", configuration=configuration)
+
+        assert get_job_stop_duration(run_spec, self._job_spec(node_group_name="head")) == 60
+        assert get_job_stop_duration(run_spec, self._job_spec(node_group_name="workers")) == 30
+
+    def test_group_missing_from_run_spec_gets_run_stop_duration(self):
+        # The replicas of a group removed or renamed in place are stopped after the update
+        run_spec = self._service_run_spec(
+            stop_duration=60, groups=[{"name": "decode", "stop_duration": 5}]
+        )
+
+        assert get_job_stop_duration(run_spec, self._job_spec(replica_group="prefill")) == 60
+
+    def _service_run_spec(
+        self, stop_duration: Optional[Union[int, str]], groups: list[dict]
+    ) -> RunSpec:
+        configuration = ServiceConfiguration.model_validate(
+            {
+                "port": 8000,
+                "stop_duration": stop_duration,
+                "groups": [{"replicas": 1, "commands": ["x"], **group} for group in groups],
+            }
+        )
+        return get_run_spec(repo_id="test-repo", configuration=configuration)
+
+    def _job_spec(self, **kwargs) -> JobSpec:
+        return JobSpec(
+            job_num=0,
+            job_name="test-run-0-0",
+            commands=["x"],
+            env={},
+            image_name="ubuntu",
+            requirements=Requirements(resources=ResourcesSpec()),
+            **kwargs,
+        )
 
 
 class TestGetJobMountPointAttachedVolume:

@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload
 
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.configurations import (
+    ServiceConfiguration,
     TaskConfiguration,
     parse_run_configuration,
 )
@@ -636,6 +637,56 @@ class TestJobTerminatingWorker:
         assert any(
             event.message == f"Graceful job stop requested. {expected_event}" for event in events
         )
+
+    async def test_gives_job_its_group_stop_duration(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobTerminatingWorker,
+        ssh_tunnel_mock: Mock,
+        runner_client_mock: Mock,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            status=InstanceStatus.BUSY,
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        configuration = ServiceConfiguration.model_validate(
+            {
+                "port": 8000,
+                "stop_duration": 60,
+                "groups": [
+                    {"name": "prefill", "replicas": 1, "commands": ["x"]},
+                    {"name": "decode", "replicas": 1, "commands": ["x"], "stop_duration": 30},
+                ],
+            }
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(repo_id=repo.name, configuration=configuration),
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.TERMINATING,
+            termination_reason=JobTerminationReason.SCALED_DOWN,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            replica_group_name="decode",
+        )
+        job.graceful_termination_attempts = 0
+        _lock_job(job)
+        await session.commit()
+
+        await worker.process(_job_to_pipeline_item(job))
+
+        runner_client_mock.stop.assert_called_once_with(job.id, 30)
 
     async def test_gives_finished_job_time_to_hand_over_logs(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker
