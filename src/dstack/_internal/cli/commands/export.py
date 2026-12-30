@@ -229,19 +229,28 @@ class ExportCommand(APIBaseCommand):
             "--tokens-per-minute",
             type=_quota,
             metavar="N",
-            help="The quota of input and output tokens per minute, per importer project",
+            help=(
+                "The quota of input and output tokens per minute, per importer project."
+                " Cached input tokens are not counted"
+            ),
         )
         policy_set_parser.add_argument(
             "--tokens-per-hour",
             type=_quota,
             metavar="N",
-            help="The quota of input and output tokens per clock hour, per importer project",
+            help=(
+                "The quota of input and output tokens per clock hour, per importer project."
+                " Cached input tokens are not counted"
+            ),
         )
         policy_set_parser.add_argument(
             "--tokens-per-day",
             type=_quota,
             metavar="N",
-            help="The quota of input and output tokens per UTC day, per importer project",
+            help=(
+                "The quota of input and output tokens per UTC day, per importer project."
+                " Cached input tokens are not counted"
+            ),
         )
         policy_set_parser.set_defaults(subfunc=self._set_policy)
 
