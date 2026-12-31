@@ -1,3 +1,5 @@
+@use '@cloudscape-design/design-tokens/index' as awsui;
+
 .noFleetAlert {
     margin-bottom: 12px;
 }
@@ -40,4 +42,8 @@
             right: 4px;
         }
     }
+}
+
+.secondary {
+    color: awsui.$color-text-breadcrumb-current;
 }

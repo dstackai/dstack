@@ -65,6 +65,31 @@ export const getDateAgoSting = (time: number): string => {
     }
 };
 
+/** Same wording as `pretty_date` of the CLI: "now", "5 mins ago", "yesterday", "3 weeks ago". */
+export const prettyDate = (time: number | string): string => {
+    // A time slightly in the future is a clock difference between the server and the browser.
+    const seconds = Math.max(0, Math.floor((Date.now() - new Date(time).getTime()) / 1000));
+    const days = Math.floor(seconds / (60 * 60 * 24));
+    const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'} ago`;
+
+    if (days === 0) {
+        if (seconds < 10) return 'now';
+        if (seconds < 60) return `${seconds} sec ago`;
+        if (seconds < 120) return '1 min ago';
+        if (seconds < 60 * 60) return `${Math.round(seconds / 60)} mins ago`;
+        if (seconds < 60 * 60 * 2) return '1 hour ago';
+
+        return `${Math.round(seconds / (60 * 60))} hours ago`;
+    }
+
+    if (days === 1) return 'yesterday';
+    if (days < 7) return `${days} days ago`;
+    if (days < 31) return plural(Math.round(days / 7), 'week');
+    if (days < 365) return plural(Math.round(days / 30), 'month');
+
+    return plural(Math.round(days / 365), 'year');
+};
+
 export const getUid = (a?: string): string => {
     return a ? (0 | (Math.random() * 16)).toString(16) : ('' + 1e11 + 1e11).replace(/1|0/g, getUid);
 };

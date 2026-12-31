@@ -98,3 +98,7 @@ export const getJobImagePullProgress = (job: IJob): IImagePullProgress | null =>
 export const getJobError = (job: IJob): string | null => {
     return job.job_submissions?.[job.job_submissions.length - 1]?.error ?? null;
 };
+
+export const getLatestJobSubmission = (job: IJob): IJobSubmission | undefined => {
+    return job.job_submissions?.[job.job_submissions.length - 1];
+};
