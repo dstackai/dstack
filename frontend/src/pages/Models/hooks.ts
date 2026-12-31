@@ -1,43 +1,8 @@
-import { useMemo } from 'react';
 import { product } from 'product';
 
 import { useGetProjectsImportsQuery } from 'services/import';
-import { useGetModelsQuery } from 'services/run';
 
-import { IModelExtended, TModelsFilters } from './List/types';
-
-/**
- * Loads the models of the runs of the filter's project: of every active run and, where `needsLatestRuns` says so,
- * of the latest runs too. The latest runs have the models that no active run has, the stopped ones.
- * `needsLatestRuns` gets the models of the active runs once they are loaded.
- */
-export const useRunModels = (filters: TModelsFilters, needsLatestRuns: (activeModels?: IModelExtended[]) => boolean) => {
-    const skip = !filters.project_name;
-    const activeQuery = useGetModelsQuery({ ...filters, only_active: true }, { skip });
-    const activeModels = activeQuery.isFetching ? undefined : activeQuery.currentData;
-    const latestQuery = useGetModelsQuery(filters, { skip: skip || !needsLatestRuns(activeModels) });
-
-    const models = useMemo(
-        () => [...(activeQuery.currentData ?? []), ...(latestQuery.currentData ?? [])],
-        [activeQuery.currentData, latestQuery.currentData],
-    );
-
-    const refetch = () => {
-        activeQuery.refetch();
-
-        // A skipped query can't be refetched
-        if (!latestQuery.isUninitialized) {
-            latestQuery.refetch();
-        }
-    };
-
-    return {
-        models,
-        isFetching: activeQuery.isFetching || latestQuery.isFetching,
-        error: activeQuery.error ?? latestQuery.error,
-        refetch,
-    } as const;
-};
+import { TModelsFilters } from './List/types';
 
 /**
  * Loads the import list of the filter's project.

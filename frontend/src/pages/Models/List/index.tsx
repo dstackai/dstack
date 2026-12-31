@@ -2,31 +2,21 @@ import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { product } from 'product';
 
-import {
-    Alert,
-    Box,
-    Button,
-    CardLink,
-    Cards,
-    Header,
-    ListEmptyMessage,
-    PropertyFilter,
-    SpaceBetween,
-    Toggle,
-} from 'components';
+import { Alert, Box, Button, CardLink, Cards, Header, ListEmptyMessage, PropertyFilter, SpaceBetween } from 'components';
 
 import { useBreadcrumbs, useCollection } from 'hooks';
 import { getServerError } from 'libs';
 import { ROUTES } from 'routes';
 import { useGetProjectGatewaysQuery } from 'services/gateway';
 import { useGetProjectImportPoliciesQuery } from 'services/import';
+import { useGetModelsQuery } from 'services/run';
 
 import { NoProjectsMessage, useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
 
 import { ModelStatus } from '../components/ModelStatus';
 import { formatPrice, PRICES } from '../Details/Exports/helpers';
-import { getModelRegion, getModelStatus, getProjectModels } from '../helpers';
-import { useProjectImports, useRunModels } from '../hooks';
+import { getModelRegion, getProjectModels } from '../helpers';
+import { useProjectImports } from '../hooks';
 import { useEmptyMessages, useFilters } from './hooks';
 
 import { IModelExtended } from './types';
@@ -45,8 +35,6 @@ export const List: React.FC = () => {
         filteringOptions,
         filteringProperties,
         filteringRequestParams,
-        onlyActive,
-        onChangeOnlyActive,
         filteringStatusType,
         handleLoadItems,
     } = useFilters();
@@ -62,13 +50,12 @@ export const List: React.FC = () => {
     const projectName = filteringRequestParams.project_name;
     const hasNoProjects = useHasNoProjects();
 
-    // With `Active models` off, the list also has the models of the latest runs
     const {
-        models: runModels,
+        currentData: runModels,
         isFetching: isFetchingRuns,
         error,
         refetch: refetchRuns,
-    } = useRunModels(filteringRequestParams, () => !onlyActive);
+    } = useGetModelsQuery({ ...filteringRequestParams, only_active: true }, { skip: !projectName });
 
     const { imports, isFetching: isFetchingImports, refetch: refetchImports } = useProjectImports(filteringRequestParams);
 
@@ -89,10 +76,8 @@ export const List: React.FC = () => {
             return [];
         }
 
-        return getProjectModels(runModels, imports, projectName).filter(
-            (model) => !onlyActive || getModelStatus(model) === 'active',
-        );
-    }, [error, projectName, runModels, imports, onlyActive]);
+        return getProjectModels(runModels ?? [], imports, projectName);
+    }, [error, projectName, runModels, imports]);
 
     const isLoading = isFetchingRuns || isFetchingImports || isFetchingGateways || isFetchingPolicies;
 
@@ -208,12 +193,6 @@ export const List: React.FC = () => {
                             filteringStatusType={filteringStatusType}
                             onLoadItems={handleLoadItems}
                         />
-                    </div>
-
-                    <div className={styles.activeOnly}>
-                        <Toggle onChange={onChangeOnlyActive} checked={onlyActive}>
-                            {t('models.active_only')}
-                        </Toggle>
                     </div>
                 </div>
             }

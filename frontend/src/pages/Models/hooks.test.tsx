@@ -73,6 +73,8 @@ describe('Models hooks', () => {
     let requests: [string, unknown?][];
     // What the server answers
     let runs: unknown[];
+    let latestRuns: unknown[];
+    let imports: unknown[];
     let runsStatus: number;
 
     const renderHook = async <Result,>(useHook: () => Result) => {
@@ -120,6 +122,8 @@ describe('Models hooks', () => {
         store = createStore();
         requests = [];
         runs = [];
+        latestRuns = [];
+        imports = [];
         runsStatus = 200;
         fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
             const request = input as Request;
@@ -135,10 +139,13 @@ describe('Models hooks', () => {
             }
 
             if (pathname === '/api/runs/list') {
-                return jsonResponse(runsStatus === 200 ? runs : { detail: 'error' }, runsStatus);
+                const { only_active } = JSON.parse(body);
+                const answer = only_active ? runs : [...runs, ...latestRuns];
+
+                return jsonResponse(runsStatus === 200 ? answer : { detail: 'error' }, runsStatus);
             }
 
-            return jsonResponse({ imports: [], warnings: [] });
+            return jsonResponse({ imports, warnings: [] });
         });
     });
 
@@ -176,6 +183,35 @@ describe('Models hooks', () => {
         expect(result.current.isLoading).toBe(false);
         expect(result.current.isNotFound).toBe(isNotFound);
         expect(!!result.current.error).toBe(!isNotFound);
+    });
+
+    const getRunsRequests = () => requests.filter(([path]) => path === '/api/runs/list').map(([, body]) => body);
+
+    test('an imported model is found without requesting the latest runs', async () => {
+        mockHasExports = true;
+        imports = [
+            {
+                export: {
+                    project_name: 'exporter-proj',
+                    exported_models: [{ name: QWEN, base_url: 'https://gateway.example.com/importer-proj' }],
+                },
+            },
+        ];
+
+        const result = await renderHook(() => useModel('importer-proj', QWEN));
+
+        expect(result.current.model?.name).toBe(QWEN);
+        expect(getRunsRequests()).toEqual([expect.objectContaining({ only_active: true })]);
+    });
+
+    test('a stopped model is found in the latest runs', async () => {
+        mockHasExports = true;
+        latestRuns = [{ ...qwenRun, status: 'terminated' }];
+
+        const result = await renderHook(() => useModel('exporter-proj', QWEN));
+
+        expect(result.current.model?.run?.status).toBe('terminated');
+        expect(getRunsRequests()).toHaveLength(2);
     });
 
     test('a model that has started since a visit to its page is not "not found" in any render of the next visit', async () => {

@@ -3,11 +3,12 @@ import { product } from 'product';
 
 import { useAppSelector } from 'hooks';
 import { useGetProjectQuery } from 'services/project';
+import { useGetModelsQuery } from 'services/run';
 
 import { selectUserData } from 'App/slice';
 
 import { getProjectModels } from '../helpers';
-import { useProjectImports, useRunModels } from '../hooks';
+import { useProjectImports } from '../hooks';
 import { hasModelMetering } from './helpers';
 
 /**
@@ -16,26 +17,37 @@ import { hasModelMetering } from './helpers';
 export const useModel = (projectName: IProject['project_name'], modelName: IModel['name']) => {
     const userData = useAppSelector(selectUserData);
 
-    // A project's own model comes from an active run or, when no active run has it, from the project's latest runs
-    const runModels = useRunModels(
-        { project_name: projectName },
-        (activeModels) => !!activeModels && !activeModels.some(({ name }) => name === modelName),
+    const activeQuery = useGetModelsQuery({ project_name: projectName, only_active: true });
+    const { imports, isFetching: isFetchingImports } = useProjectImports({ project_name: projectName });
+
+    const currentModel = useMemo(
+        () => getProjectModels(activeQuery.currentData ?? [], imports, projectName).find(({ name }) => name === modelName),
+        [activeQuery.currentData, imports, projectName, modelName],
     );
 
-    const { imports, isFetching: isFetchingImports } = useProjectImports({ project_name: projectName });
+    // A stopped model is only in the project's latest runs. They are slow to load, so they are requested
+    // only once neither the active runs nor the imports have the model
+    const latestQuery = useGetModelsQuery(
+        { project_name: projectName },
+        { skip: activeQuery.isFetching || isFetchingImports || !!activeQuery.error || !!currentModel },
+    );
+
     // The user's role in the project tells whether the user gets the Metering tab
     const projectQuery = useGetProjectQuery({ name: projectName }, { skip: !product.hasBilling });
 
-    const isLoading = runModels.isFetching || isFetchingImports || projectQuery.isFetching;
-    const error = isLoading ? undefined : runModels.error;
+    const isLoading = activeQuery.isFetching || isFetchingImports || latestQuery.isFetching || projectQuery.isFetching;
+    const error = isLoading ? undefined : (activeQuery.error ?? latestQuery.error);
 
     const model = useMemo(() => {
         if (isLoading || error) {
             return;
         }
 
-        return getProjectModels(runModels.models, imports, projectName).find(({ name }) => name === modelName);
-    }, [isLoading, error, runModels.models, imports, projectName, modelName]);
+        return (
+            currentModel ??
+            getProjectModels(latestQuery.currentData ?? [], [], projectName).find(({ name }) => name === modelName)
+        );
+    }, [isLoading, error, currentModel, latestQuery.currentData, projectName, modelName]);
 
     return {
         model,
