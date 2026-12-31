@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Iterable, Optional, Sequence
 
-from sqlalchemy import and_, exists, false, func, or_, select, true, update
+from sqlalchemy import and_, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, contains_eager, joinedload, load_only, selectinload
 
@@ -124,6 +124,7 @@ from dstack._internal.server.services.repos import (
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
 from dstack._internal.server.services.runs import run_model_to_run
+from dstack._internal.server.services.runs.plan import can_run_use_marketplace_fleets
 from dstack._internal.server.services.runs.spec import run_spec_has_replica_ip_refs
 from dstack._internal.server.services.secrets import get_project_secrets_mapping
 from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
@@ -373,7 +374,7 @@ class _ProcessContext:
     job: Job
     job_submission: JobSubmission
     job_provisioning_data: Optional[JobProvisioningData]
-    instance_access_revoked: bool
+    instance_access_revoked_message: Optional[str]
     server_ssh_private_keys: Optional[tuple[str, Optional[str]]] = None
 
     @property
@@ -437,7 +438,9 @@ async def _load_process_context(item: JobRunningPipelineItem) -> Optional[_Proce
             )
             run = run_model_to_run(run_model, include_sensitive=True)
             job = find_job(run.jobs, job_model.replica_num, job_model.job_num)
-        instance_access_revoked = await _is_instance_access_revoked(session, job_model)
+        instance_access_revoked_message = await _get_instance_access_revoked_message(
+            session=session, job_model=job_model, run_model=run_model, run_spec=run.run_spec
+        )
         job_submission = job_model_to_job_submission(job_model)
         server_ssh_private_keys = get_instance_ssh_private_keys(get_or_error(job_model.instance))
         return _ProcessContext(
@@ -447,21 +450,19 @@ async def _load_process_context(item: JobRunningPipelineItem) -> Optional[_Proce
             job=job,
             job_submission=job_submission,
             job_provisioning_data=job_submission.job_provisioning_data,
-            instance_access_revoked=instance_access_revoked,
+            instance_access_revoked_message=instance_access_revoked_message,
             server_ssh_private_keys=server_ssh_private_keys,
         )
 
 
 async def _process_running_job(context: _ProcessContext) -> _ProcessResult:
     result = _ProcessResult()
-    if context.instance_access_revoked:
+    if context.instance_access_revoked_message is not None:
         _terminate_job(
             job_model=context.job_model,
             job_update_map=result.job_update_map,
             termination_reason=JobTerminationReason.INSTANCE_ACCESS_REVOKED,
-            termination_reason_message=(
-                "The instance is no longer imported into the job's project"
-            ),
+            termination_reason_message=context.instance_access_revoked_message,
         )
         return result
 
@@ -634,20 +635,33 @@ async def _fetch_run_model(
     return res.unique().scalar_one()
 
 
-async def _is_instance_access_revoked(session: AsyncSession, job_model: JobModel) -> bool:
+async def _get_instance_access_revoked_message(
+    session: AsyncSession, job_model: JobModel, run_model: RunModel, run_spec: RunSpec
+) -> Optional[str]:
+    """
+    Returns why the job can no longer use its instance, or `None` if it can.
+    """
     if job_model.instance is None or job_model.instance.project_id == job_model.project_id:
-        return False
-    return not (
-        await session.execute(
-            select(
-                exists().where(
-                    ImportModel.project_id == job_model.project_id,
-                    ImportModel.export_id == ExportedFleetModel.export_id,
-                    ExportedFleetModel.fleet_id == job_model.instance.fleet_id,
-                )
-            )
+        return None
+    res = await session.execute(
+        select(ExportedFleetModel.marketplace)
+        .join(ImportModel, ImportModel.export_id == ExportedFleetModel.export_id)
+        .where(
+            ImportModel.project_id == job_model.project_id,
+            ExportedFleetModel.fleet_id == job_model.instance.fleet_id,
         )
-    ).scalar()
+    )
+    # The fleet can be imported through several exports, each with its own policy.
+    marketplace_policies = res.scalars().all()
+    if not marketplace_policies:
+        return "The instance is no longer imported into the job's project"
+    # E.g., the gateway was deleted, or the service was updated to `gateway: false`.
+    if all(marketplace_policies) and not can_run_use_marketplace_fleets(run_model, run_spec):
+        return (
+            "The fleet can only be used by services that have a model"
+            " in the `openai` format and a gateway"
+        )
+    return None
 
 
 async def _process_provisioning_status(

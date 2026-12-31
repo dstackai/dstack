@@ -3120,6 +3120,79 @@ class TestJobRunningWorker:
             " (The instance is no longer imported into the job's project)"
         )
 
+    @pytest.mark.parametrize("job_status", [JobStatus.RUNNING, JobStatus.PULLING])
+    async def test_terminates_job_on_marketplace_fleet_when_service_loses_gateway(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+        ssh_tunnel_mock: Mock,
+        runner_client_mock: Mock,
+        job_status: JobStatus,
+    ):
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, name="exporter", owner=user)
+        importer_project = await create_project(session=session, name="importer", owner=user)
+        fleet = await create_fleet(session=session, project=exporter_project)
+        instance = await create_instance(
+            session=session,
+            project=exporter_project,
+            status=InstanceStatus.BUSY,
+            fleet=fleet,
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[fleet],
+            marketplace=True,
+        )
+        backend = await create_backend(session=session, project_id=importer_project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=importer_project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        repo = await create_repo(session=session, project_id=importer_project.id)
+        run = await create_run(
+            session=session,
+            project=importer_project,
+            repo=repo,
+            user=user,
+            gateway=gateway,
+            run_spec=get_run_spec(
+                run_name="test-run",
+                repo_id=repo.name,
+                configuration=ServiceConfiguration(port=80, image="ubuntu", model="my-model"),
+            ),
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=job_status,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+        )
+        runner_client_mock.pull.return_value = PullResponse(
+            job_states=[], job_logs=[], runner_logs=[], last_updated=0
+        )
+
+        await _process_job(session, worker, job)
+        await session.refresh(job)
+        assert job.status == job_status
+
+        run.gateway = None
+        await _process_job(session, worker, job)
+        await session.refresh(job)
+        assert job.status == JobStatus.TERMINATING
+        assert job.termination_reason == JobTerminationReason.INSTANCE_ACCESS_REVOKED
+        assert job.termination_reason_message == (
+            "The fleet can only be used by services that have a model"
+            " in the `openai` format and a gateway"
+        )
+
     @pytest.mark.parametrize(
         "job_status", [JobStatus.PROVISIONING, JobStatus.PULLING, JobStatus.RUNNING]
     )
@@ -3714,7 +3787,7 @@ class TestPrepareRunnerSubmissionClusterWait:
             job=job,
             job_submission=MagicMock(job_runtime_data=None),
             job_provisioning_data=MagicMock(),
-            instance_access_revoked=False,
+            instance_access_revoked_message=None,
         )
 
     @time_machine.travel(datetime(2023, 1, 1, 12, tzinfo=timezone.utc), tick=False)
@@ -3753,7 +3826,7 @@ class TestPrepareRunnerSubmissionGroupsIpWait:
             job=job,
             job_submission=MagicMock(job_runtime_data=None),
             job_provisioning_data=MagicMock(),
-            instance_access_revoked=False,
+            instance_access_revoked_message=None,
         )
 
     def _patches(self):
@@ -3838,7 +3911,7 @@ class TestShouldWaitForReplicaProvisioning:
             job=job,
             job_submission=MagicMock(job_runtime_data=None),
             job_provisioning_data=MagicMock(),
-            instance_access_revoked=False,
+            instance_access_revoked_message=None,
         )
 
     def test_waits_for_submitted_job_in_replica(self):
@@ -3941,7 +4014,7 @@ class TestPrepareRunnerSubmissionReplicaIpWait:
             job=job,
             job_submission=MagicMock(job_runtime_data=None),
             job_provisioning_data=MagicMock(),
-            instance_access_revoked=False,
+            instance_access_revoked_message=None,
         )
 
     def _patches(self):
