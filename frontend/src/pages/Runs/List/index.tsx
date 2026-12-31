@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
-import { Button, Header, Loader, PropertyFilter, SpaceBetween, Table, Toggle } from 'components';
+import { Button, ButtonWithConfirmation, Header, Loader, PropertyFilter, SpaceBetween, Table, Toggle } from 'components';
 
 import { DEFAULT_TABLE_PAGE_SIZE } from 'consts';
 import { useBreadcrumbs, useCollection, useInfiniteScroll } from 'hooks';
@@ -14,6 +14,7 @@ import { NoFleetProjectAlert } from 'pages/Project/components/NoFleetProjectAler
 import { useHasNoProjects } from 'pages/Project/components/NoProjectsMessage';
 
 import { useRunListPreferences } from './Preferences/useRunListPreferences';
+import { getRunListItemId, getRunListJobs, isRunListJob } from './helpers';
 import {
     useAbortRuns,
     useColumnsDefinitions,
@@ -25,6 +26,8 @@ import {
 } from './hooks';
 import { Preferences } from './Preferences';
 
+import { TRunListItem } from './types';
+
 import styles from './styles.module.scss';
 
 export const RunList: React.FC = () => {
@@ -32,6 +35,7 @@ export const RunList: React.FC = () => {
     const [preferences] = useRunListPreferences();
     const navigate = useNavigate();
     const hasNoProjects = useHasNoProjects();
+    const [expandedRunIds, setExpandedRunIds] = useState<string[]>([]);
 
     useBreadcrumbs([
         {
@@ -85,7 +89,7 @@ export const RunList: React.FC = () => {
         isDisabledClearFilter,
     });
 
-    const { items, actions, collectionProps } = useCollection(data ?? [], {
+    const { items, actions, collectionProps } = useCollection<TRunListItem>(data ?? [], {
         filtering: {
             empty: renderEmptyMessage(),
             noMatch: renderNoMatchMessage(),
@@ -93,7 +97,8 @@ export const RunList: React.FC = () => {
         selection: {},
     });
 
-    const { selectedItems } = collectionProps;
+    // Job rows can't be selected.
+    const selectedItems = (collectionProps.selectedItems ?? []).filter((item): item is IRun => !isRunListJob(item));
 
     const {
         isDisabledAbortButton,
@@ -107,15 +112,15 @@ export const RunList: React.FC = () => {
     });
 
     const abortClickHandle = () => {
-        if (!selectedItems?.length) return;
+        if (!selectedItems.length) return;
 
-        abortRuns([...selectedItems]).then(() => actions.setSelectedItems([]));
+        abortRuns(selectedItems).then(() => actions.setSelectedItems([]));
     };
 
     const stopClickHandle = () => {
-        if (!selectedItems?.length) return;
+        if (!selectedItems.length) return;
 
-        stopRuns([...selectedItems]).then(() => actions.setSelectedItems([]));
+        stopRuns(selectedItems).then(() => actions.setSelectedItems([]));
     };
 
     // const deleteClickHandle = () => {
@@ -139,10 +144,24 @@ export const RunList: React.FC = () => {
             variant="full-page"
             columnDefinitions={columns}
             items={items}
+            trackBy={getRunListItemId}
             loading={isLoading}
             loadingText={t('common.loading')}
             selectionType="multi"
+            isItemDisabled={isRunListJob}
+            expandableRows={{
+                getItemChildren: (item) => (isRunListJob(item) ? [] : getRunListJobs(item)),
+                isItemExpandable: (item) => !isRunListJob(item) && item.jobs.length > 1,
+                expandedItems: items.filter((item) => expandedRunIds.includes(getRunListItemId(item))),
+                onExpandableItemToggle: ({ detail }) =>
+                    setExpandedRunIds((currentIds) =>
+                        detail.expanded
+                            ? [...currentIds, getRunListItemId(detail.item)]
+                            : currentIds.filter((id) => id !== getRunListItemId(detail.item)),
+                    ),
+            }}
             stickyHeader={true}
+            stickyColumns={{ first: 1 }}
             columnDisplay={preferences.contentDisplay}
             preferences={<Preferences />}
             header={
@@ -166,23 +185,35 @@ export const RunList: React.FC = () => {
                                     {t('runs.launch_button')}
                                 </Button>
 
-                                <Button
+                                <ButtonWithConfirmation
                                     variant="danger-normal"
                                     formAction="none"
                                     onClick={abortClickHandle}
                                     disabled={isDisabledAbortButton}
+                                    confirmTitle={t('projects.run.abort_confirm_title', { count: selectedItems.length })}
+                                    confirmContent={t('projects.run.abort_confirm_message', {
+                                        count: selectedItems.length,
+                                        name: selectedItems[0]?.run_spec.run_name,
+                                    })}
+                                    confirmButtonLabel={t('common.abort')}
                                 >
                                     {t('common.abort')}
-                                </Button>
+                                </ButtonWithConfirmation>
 
-                                <Button
+                                <ButtonWithConfirmation
                                     variant="danger-normal"
                                     formAction="none"
                                     onClick={stopClickHandle}
                                     disabled={isDisabledStopButton}
+                                    confirmTitle={t('projects.run.stop_confirm_title', { count: selectedItems.length })}
+                                    confirmContent={t('projects.run.stop_confirm_message', {
+                                        count: selectedItems.length,
+                                        name: selectedItems[0]?.run_spec.run_name,
+                                    })}
+                                    confirmButtonLabel={t('common.stop')}
                                 >
                                     {t('common.stop')}
-                                </Button>
+                                </ButtonWithConfirmation>
 
                                 {/*<Button formAction="none" onClick={deleteClickHandle} disabled={isDisabledDeleteButton}>*/}
                                 {/*    {t('common.delete')}*/}
@@ -209,6 +240,7 @@ export const RunList: React.FC = () => {
                             onChange={onChangePropertyFilter}
                             expandToViewport
                             hideOperations
+                            disableFreeTextFiltering
                             i18nStrings={{
                                 clearFiltersText: t('common.clearFilter'),
                                 filteringAriaLabel: t('projects.run.filter_property_placeholder'),

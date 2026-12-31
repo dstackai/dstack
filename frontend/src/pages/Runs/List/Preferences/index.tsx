@@ -19,6 +19,7 @@ export const Preferences: React.FC = () => {
                 title: t('common.select_visible_columns'),
                 options: [
                     { id: 'run_name', label: t('projects.run.run_name'), alwaysVisible: true },
+                    { id: 'gpu', label: t('projects.run.gpu') },
                     { id: 'resources', label: t('projects.run.resources') },
                     { id: 'spot', label: t('projects.run.spot') },
                     { id: 'price', label: t('projects.run.price') },

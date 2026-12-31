@@ -1,7 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useMatch, useNavigate } from 'react-router-dom';
 import { product } from 'product';
 import { SideNavigationProps } from '@cloudscape-design/components/side-navigation';
 import { Mode } from '@cloudscape-design/global-styles';
@@ -70,6 +70,8 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const userName = useAppSelector(selectUserName) ?? '';
     const systemMode = useAppSelector(selectSystemMode) ?? '';
     const breadcrumbs = useAppSelector(selectBreadcrumbs);
+    // The runs list takes the whole width of the window.
+    const isRunList = Boolean(useMatch(ROUTES.RUNS.LIST));
     const { isOpen: toolsIsOpen, tab: toolsActiveTab } = useAppSelector(selectToolsPanelState);
     const helpPanelContent = useAppSelector(selectHelpPanelContent);
     const dispatch = useAppDispatch();
@@ -203,7 +205,7 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
             <GenericAppLayout
                 headerSelector="#header"
-                contentType="default"
+                contentType={isRunList ? 'table' : 'default'}
                 content={children}
                 splitPanelOpen
                 breadcrumbs={renderBreadcrumbs()}

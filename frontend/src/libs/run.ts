@@ -76,16 +76,17 @@ export const getRunStatus = (run: IRun) => {
     };
 };
 
+/** The job submission a finished run takes its status message from, if any. */
+export const getRunStatusSubmission = (run: IRun): IJobSubmission | null => {
+    const submission = run.latest_job_submission;
+
+    return finishedRunStatuses.includes(run.status) && !run.termination_reason_message && submission?.status_message
+        ? submission
+        : null;
+};
+
 export const getRunStatusMessage = (run: IRun): string => {
-    if (
-        finishedRunStatuses.includes(run.status) &&
-        !run.termination_reason_message &&
-        run.latest_job_submission?.status_message
-    ) {
-        return capitalize(run.latest_job_submission.status_message);
-    } else {
-        return capitalize(run.status_message || run.status);
-    }
+    return capitalize(getRunStatusSubmission(run)?.status_message || run.status_message || run.status);
 };
 
 export const getRunError = (run: IRun): string | null => {
@@ -154,6 +155,6 @@ export const getExtendedModelFromRun = (run: IRun): IModelExtended | null => {
     };
 };
 
-export const getRepoNameFromRun = (run: IRun): string => {
-    return _get(run.run_spec.repo_data, 'repo_name', _get(run.run_spec.repo_data, 'repo_dir', '-'));
+export const getRepoNameFromRun = (run: IRun): string | null => {
+    return _get(run.run_spec.repo_data, 'repo_name', _get(run.run_spec.repo_data, 'repo_dir', null));
 };

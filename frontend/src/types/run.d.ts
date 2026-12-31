@@ -251,6 +251,7 @@ declare interface IJobSpec {
     job_name: string;
     job_num: number;
     replica_num: number;
+    replica_group?: string;
     max_duration?: number;
     working_dir: string;
     probes?: IJobProbe[];
@@ -313,6 +314,7 @@ declare interface IJobSubmission {
     job_runtime_data?: IJobRuntimeData | null;
     error_code?: TJobErrorCode | null;
     submission_num: number;
+    deployment_num?: number;
     status: TJobStatus;
     submitted_at: number;
     finished_at: string | null;
@@ -367,6 +369,7 @@ declare interface IServiceConfiguration {
     type: 'service';
     gateway: string | null;
     priority?: number | null;
+    groups?: { name: string }[] | null;
 }
 
 declare interface IRunSpec {
@@ -401,6 +404,7 @@ declare interface IRun {
     termination_reason_message?: string | null;
     jobs: IJob[];
     run_spec: IRunSpec;
+    deployment_num?: number;
     latest_job_submission?: IJobSubmission;
     cost: number;
     service: IRunService | null;
