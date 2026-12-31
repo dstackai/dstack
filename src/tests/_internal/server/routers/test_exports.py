@@ -1762,6 +1762,73 @@ class TestUpdateExport:
             assert "only allow marketplace fleet imports" in response.json()["detail"][0]["msg"]
 
 
+class TestExportsOfSameFleet:
+    @pytest.mark.parametrize(
+        ("path", "body", "marketplace", "status_code"),
+        [
+            pytest.param(
+                "create",
+                {"name": "new", "importer_projects": ["Importer"], "exported_fleets": ["fleet"]},
+                False,
+                400,
+                id="create",
+            ),
+            pytest.param(
+                "create",
+                {"name": "new", "is_global": True, "exported_fleets": ["fleet"]},
+                False,
+                400,
+                id="create-global",
+            ),
+            pytest.param(
+                "update",
+                {"name": "other", "add_importer_projects": ["Importer"]},
+                False,
+                400,
+                id="update",
+            ),
+            pytest.param(
+                "update",
+                {"name": "other", "add_importer_projects": ["Importer"]},
+                True,
+                200,
+                id="update-same-policy",
+            ),
+        ],
+    )
+    async def test_project_can_import_them_only_with_same_policy(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        path: str,
+        body: dict,
+        marketplace: bool,
+        status_code: int,
+    ):
+        user = await create_user(session=session, global_role=GlobalRole.ADMIN)
+        project = await create_project(session=session, name="Exporter", owner=user)
+        importer = await create_project(session=session, name="Importer", owner=user)
+        fleet = await create_fleet(session=session, project=project, name="fleet")
+        await create_export(
+            session, project, [importer], [fleet], name="marketplace-export", marketplace=True
+        )
+        await create_export(session, project, [], [fleet], name="other", marketplace=marketplace)
+
+        response = await client.post(
+            f"/api/project/{project.name}/exports/{path}",
+            headers=get_auth_headers(user.token),
+            json=body,
+        )
+
+        assert response.status_code == status_code, response.json()
+        if status_code == 400:
+            assert response.json()["detail"][0]["msg"] == (
+                "Project 'Importer' already imports fleet 'fleet'"
+                " through export 'marketplace-export' with a different policy."
+                " Remove the project or the fleet from that export first"
+            )
+
+
 class TestDeleteExport:
     async def test_returns_403_if_not_authenticated(self, client: AsyncClient):
         response = await client.post(

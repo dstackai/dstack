@@ -201,6 +201,7 @@ async def create_export(
         await add_exported_models(session, export, exported_model_names)
         if is_global:
             await set_as_global(session, export, user)
+        await _check_importers_have_same_policies(session, export)
         session.add(export)
         await session.commit()
     return export_model_to_export(export)
@@ -328,6 +329,7 @@ async def update_export(
             await unset_as_global(export)
         if set_global:
             await set_as_global(session, export, user)
+        await _check_importers_have_same_policies(session, export)
         await session.commit()
     return export_model_to_export(export)
 
@@ -368,7 +370,7 @@ async def set_exported_fleet_policy(
         if export.is_global or export.imports:
             raise ServerClientError(
                 "Cannot change the policy of a fleet that is already imported."
-                " Remove the importers first or create another export"
+                " Remove the importers first, or move the fleet to another export"
             )
         exported_fleet.marketplace = policy.marketplace
         exported_fleet.spot = policy.spot
@@ -684,3 +686,30 @@ def _check_importers_allow_resources(export: ExportModel) -> None:
             f"Projects {marketplace_importers} only allow marketplace fleet imports."
             " Create another export for other fleets, gateways, and models"
         )
+
+
+async def _check_importers_have_same_policies(session: AsyncSession, export: ExportModel) -> None:
+    """
+    A project can import a fleet through several exports only with the same policy, so that
+    it's clear which policy applies to the project's runs.
+    """
+    importers = {imp.project.id: imp.project for imp in export.imports}
+    exported_fleets = {ef.fleet.id: ef for ef in export.exported_fleets}
+    res = await session.execute(
+        select(ImportModel.project_id, ExportModel.name, ExportedFleetModel)
+        .join(ImportModel.export)
+        .join(ExportModel.exported_fleets)
+        .where(ExportedFleetModel.fleet_id.in_(exported_fleets))
+    )
+    for project_id, export_name, other_exported_fleet in res.all():
+        exported_fleet = exported_fleets[other_exported_fleet.fleet_id]
+        if project_id in importers and (
+            get_exported_fleet_policy(other_exported_fleet)
+            != get_exported_fleet_policy(exported_fleet)
+        ):
+            raise ServerClientError(
+                f"Project {importers[project_id].name!r} already imports fleet"
+                f" {exported_fleet.fleet.name!r} through export {export_name!r}"
+                " with a different policy."
+                " Remove the project or the fleet from that export first"
+            )

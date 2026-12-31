@@ -22,6 +22,9 @@ _POLICIES_NOT_SUPPORTED_ERROR = (
     "This dstack server does not support export policies."
     " Export policies are available in dstack Sky and dstack Factory."
 )
+_FLEET_POLICIES_NOT_SUPPORTED_ERROR = (
+    "This dstack server does not support export policies for fleets."
+)
 
 # The CLI takes and shows prices in USD per million tokens.
 # The API has them as integers in 1/10,000 USD per million tokens.
@@ -362,15 +365,27 @@ class ExportCommand(APIBaseCommand):
 
     def _set_fleet_policy(self, args: argparse.Namespace):
         with console.status("Setting export policy..."):
+            exports = self.api.client.exports.list_exports(self.api.project).exports
+            policy = next(
+                (
+                    fleet.policy
+                    for export in exports
+                    for fleet in export.exported_fleets
+                    if export.name == args.name and fleet.name == args.fleet
+                ),
+                None,
+            )
+            # The API sets the whole policy, so what is not given is taken from the current one.
+            spot = args.spot or (policy is not None and policy.spot)
             try:
                 policy = self.api.client.exports.set_fleet_policy(
                     project_name=self.api.project,
                     export_name=args.name,
                     fleet_name=args.fleet,
-                    policy=ExportedFleetPolicy(marketplace=args.marketplace, spot=args.spot),
+                    policy=ExportedFleetPolicy(marketplace=args.marketplace, spot=spot),
                 )
             except (URLNotFoundError, MethodNotAllowedError):
-                raise CLIError(_POLICIES_NOT_SUPPORTED_ERROR)
+                raise CLIError(_FLEET_POLICIES_NOT_SUPPORTED_ERROR)
         print_export_fleet_policy_table(args.name, args.fleet, policy)
 
     def _set_model_policy(self, args: argparse.Namespace):

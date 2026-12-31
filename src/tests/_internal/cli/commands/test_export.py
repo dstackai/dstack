@@ -12,6 +12,7 @@ from dstack._internal.cli.commands.export import _price
 from dstack._internal.core.errors import ClientError, MethodNotAllowedError, URLNotFoundError
 from dstack._internal.core.models.exports import (
     Export,
+    ExportedFleet,
     ExportedFleetPolicy,
     ExportedModel,
     ExportedModelPolicy,
@@ -228,6 +229,21 @@ class TestExportPolicySetFleet:
             "",
         ]
 
+    def test_keeps_spot(self, exports_client: MagicMock, tmp_path: Path):
+        policy = ExportedFleetPolicy(marketplace=True, spot=True)
+        fleet = ExportedFleet(id=uuid.uuid4(), name="my-fleet", policy=policy)
+        exports_client.list_exports.return_value = ListExportsResponse(
+            exports=[_EXPORT.model_copy(update={"exported_fleets": [fleet]})]
+        )
+        exports_client.set_fleet_policy.return_value = policy
+
+        exit_code = run_dstack_cli(
+            [*_POLICY_SET_ARGS, "--fleet", "my-fleet", "--marketplace"], home_dir=tmp_path
+        )
+
+        assert exit_code == 0
+        assert exports_client.set_fleet_policy.call_args.kwargs["policy"] == policy
+
     @pytest.mark.parametrize(
         ("args", "error"),
         [
@@ -271,7 +287,7 @@ class TestExportPolicySetFleet:
         )
 
         assert exit_code == 1
-        assert "does not support export policies" in capsys.readouterr().err
+        assert "does not support export policies for fleets" in capsys.readouterr().err
 
 
 class TestPrice:

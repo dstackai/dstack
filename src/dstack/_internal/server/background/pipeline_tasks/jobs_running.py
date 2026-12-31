@@ -651,7 +651,7 @@ async def _get_instance_access_revoked_message(
             ExportedFleetModel.fleet_id == job_model.instance.fleet_id,
         )
     )
-    # The fleet can be imported through several exports, each with its own policy.
+    # The fleet can be imported through several exports, all with the same policy.
     marketplace_policies = res.scalars().all()
     if not marketplace_policies:
         return "The instance is no longer imported into the job's project"

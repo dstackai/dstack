@@ -2321,7 +2321,7 @@ class TestDrainFleetInstances:
     async def test_drains_and_resumes(self, test_db, session: AsyncSession, client: AsyncClient):
         user, project, _, instances = await self._create_fleet(session)
         for action, drain, message in [
-            ("drain_instances", True, "Instance drained"),
+            ("drain_instances", True, "Instance marked for draining"),
             ("resume_instances", False, "Instance resumed"),
         ]:
             for _ in range(2):  # Repeating changes nothing

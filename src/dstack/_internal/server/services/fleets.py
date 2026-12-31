@@ -967,7 +967,7 @@ async def set_fleet_instances_drain(
             instance_model.last_job_processed_at = get_current_datetime()
         events.emit(
             session,
-            "Instance drained" if drain else "Instance resumed",
+            "Instance marked for draining" if drain else "Instance resumed",
             actor=events.UserActor.from_user(user),
             targets=[events.Target.from_model(instance_model)],
         )
