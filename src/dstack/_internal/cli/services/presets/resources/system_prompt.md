@@ -547,6 +547,8 @@ Make sure the service reports cached tokens in `usage`
 `--enable-cache-report` to SGLang or `--enable-prompt-tokens-details` to vLLM,
 because `dstack` gateways meter them.
 
+The `resources` in the final service must specify `disk` big enough to fit the model and the image, even if the trials didn't specify it. If the final service has no `disk` specified, the preset will be deployed with `dstack`'s default disk size, which may not fit the model and the image.
+
 Record every attempt in its own directory `service/<k>/`, where `<k>` is
 the attempt number: attempts are numbered from 1 in the order they are
 submitted. Immediately after submitting the service, create `service/<k>/`
