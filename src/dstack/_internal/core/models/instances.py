@@ -330,6 +330,11 @@ class InstanceTerminationReason(str, Enum):
         return cls.ERROR
 
 
+class InstanceUser(CoreModel):
+    project_name: str
+    user: str
+
+
 class Instance(CoreModel):
     id: UUID
     project_name: str
@@ -344,6 +349,11 @@ class Instance(CoreModel):
     hostname: Optional[str] = None
     status: InstanceStatus
     unreachable: bool = False
+    drain: bool = False
+    """If `drain` is `True`, the instance gets no new jobs, and its running jobs are interrupted.
+    `BUSY` is shown as `draining` and `IDLE` as `drained`. These are not new statuses,
+    since old clients would fail to parse them.
+    """
     health_status: HealthStatus = HealthStatus.HEALTHY
     termination_reason: Optional[str] = None
     """`termination_reason` stores `InstanceTerminationReason`.
@@ -359,3 +369,7 @@ class Instance(CoreModel):
     busy_blocks: int = 0
     gpu_driver: Optional[GpuDriverInfo] = None
     """`gpu_driver` is the accelerator driver installed on the host, when known."""
+    users: List[InstanceUser] = []
+    """`users` are the users whose runs use the instance. If the user who requests the instance is
+    not a global admin or a member of its project, only the users from the user's own projects
+    are included."""

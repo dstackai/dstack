@@ -64,7 +64,7 @@ $ dstack export delete --help
 
 ## dstack export policy set
 
-The `dstack export policy set` command sets the prices and quotas of an exported model.
+The `dstack export policy set` command sets the prices and quotas of an exported model, or the policy of an exported fleet.
 
 ##### Usage
 

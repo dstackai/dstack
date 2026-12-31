@@ -2,6 +2,19 @@ declare interface IExportImport {
     project_name: IProject['project_name'];
 }
 
+declare interface IExportedFleetPolicy {
+    // Whether the tokens that the importer's models serve on the fleet are metered, to pay the exporter per agreement
+    marketplace: boolean;
+    spot?: boolean;
+}
+
+declare interface IExportedFleet {
+    id: string;
+    name: string;
+    // `null` if the fleet is exported without a policy. Not set by an older server
+    policy?: IExportedFleetPolicy | null;
+}
+
 declare interface IExportedModel {
     name: string;
 }
@@ -12,6 +25,7 @@ declare interface IExport {
     // A global export has every project as an importer
     is_global: boolean;
     imports: IExportImport[];
+    exported_fleets: IExportedFleet[];
     exported_models: IExportedModel[];
 }
 

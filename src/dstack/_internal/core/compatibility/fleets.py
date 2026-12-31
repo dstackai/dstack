@@ -29,8 +29,13 @@ def get_apply_plan_excludes(plan_input: ApplyFleetPlanInput) -> IncludeExcludeSt
             current_resource_excludes["spec"] = current_resource_spec_excludes
         # `Resources.description` is deprecated and never set since 0.21. Not sending it lets 0.22
         # drop the field without breaking 0.21 clients.
+        # The server does not use `drain` and `users` here, and older servers do not know them.
         current_resource_excludes["instances"] = {
-            "__all__": {"instance_type": {"resources": {"description": True}}}
+            "__all__": {
+                "instance_type": {"resources": {"description": True}},
+                "drain": True,
+                "users": True,
+            }
         }
         apply_plan_excludes["current_resource"] = current_resource_excludes
     return {"plan": apply_plan_excludes}

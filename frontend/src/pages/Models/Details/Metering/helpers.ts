@@ -65,7 +65,7 @@ const getMonthBounds = (timeRange: DateRangePickerProps.Value, today: Date): [Da
 /**
  * Metering sums tokens by UTC day, so a time range covers whole days, and by month whole months.
  */
-const getTimeRangeBounds = (
+export const getTimeRangeBounds = (
     timeRange: DateRangePickerProps.Value,
     period: TMeteringPeriod,
     now: Date,

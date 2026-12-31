@@ -5,6 +5,7 @@ from rich.table import Table
 from dstack._internal.cli.commands import APIBaseCommand
 from dstack._internal.cli.services.completion import ImportNameCompleter, set_completer
 from dstack._internal.cli.utils.common import add_row_from_dict, confirm_ask, console, warn
+from dstack._internal.cli.utils.fleet import format_exported_fleet
 from dstack._internal.core.models.imports import Import
 
 
@@ -88,7 +89,7 @@ def print_imports_table(imports: list[Import], verbose: bool = False):
     for imp in imports:
         name = f"{imp.export.project_name}/{imp.export.name}"
         fleets = (
-            ", ".join([f.name for f in imp.export.exported_fleets])
+            ", ".join([format_exported_fleet(f) for f in imp.export.exported_fleets])
             if imp.export.exported_fleets
             else "-"
         )

@@ -15,10 +15,12 @@ from dstack._internal.server.schemas.fleets import (
     ApplyFleetPlanRequest,
     DeleteFleetInstancesRequest,
     DeleteFleetsRequest,
+    DrainFleetInstancesRequest,
     GetFleetPlanRequest,
     GetFleetRequest,
     ListFleetsRequest,
     ListProjectFleetsRequest,
+    ResumeFleetInstancesRequest,
 )
 from dstack._internal.server.security.permissions import (
     Authenticated,
@@ -86,11 +88,12 @@ async def list_project_fleets(
     Returns all fleets in the project.
     Includes only active fleet instances. To list all fleet instances, use `/api/instances/list`.
     """
-    _, project = user_project
+    user, project = user_project
     if body is None:
         body = ListProjectFleetsRequest()
     fleet_list = await fleets_services.list_project_fleets(
         session=session,
+        user=user,
         project=project,
         include_imported=body.include_imported,
     )
@@ -116,7 +119,7 @@ async def get_fleet(
         session=session, user=user, fleet_project=project, fleet_name_or_id=body.get_name_or_id()
     )
     fleet = await fleets_services.get_fleet(
-        session=session, project=project, name_or_id=body.get_name_or_id()
+        session=session, user=user, project=project, name_or_id=body.get_name_or_id()
     )
     if fleet is None:
         raise ResourceNotExistsError()
@@ -209,4 +212,45 @@ async def delete_fleet_instances(
         names=[body.name],
         instance_nums=body.instance_nums,
         pipeline_hinter=pipeline_hinter,
+    )
+
+
+@project_router.post("/drain_instances", summary="Drain fleet instances")
+async def drain_fleet_instances(
+    body: DrainFleetInstancesRequest,
+    session: AsyncSession = Depends(get_session),
+    user_project: Tuple[UserModel, ProjectModel] = Depends(ProjectMember()),
+):
+    """
+    Drains one or more instances of an SSH fleet: interrupts their jobs and assigns no new ones
+    until the instances are resumed. An instance with `drain: true` is drained once its status is `idle`.
+    """
+    user, project = user_project
+    await fleets_services.set_fleet_instances_drain(
+        session=session,
+        project=project,
+        user=user,
+        name=body.name,
+        instance_nums=body.instance_nums,
+        drain=True,
+    )
+
+
+@project_router.post("/resume_instances", summary="Resume fleet instances")
+async def resume_fleet_instances(
+    body: ResumeFleetInstancesRequest,
+    session: AsyncSession = Depends(get_session),
+    user_project: Tuple[UserModel, ProjectModel] = Depends(ProjectMember()),
+):
+    """
+    Resumes one or more drained instances of an SSH fleet, so that they get jobs again.
+    """
+    user, project = user_project
+    await fleets_services.set_fleet_instances_drain(
+        session=session,
+        project=project,
+        user=user,
+        name=body.name,
+        instance_nums=body.instance_nums,
+        drain=False,
     )

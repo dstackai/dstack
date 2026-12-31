@@ -541,6 +541,27 @@ If approved, `dstack` updates the fleet without re-creating it. For example, if 
 ??? info "SSH key rotation"
     Updating `identity_file` and `proxy_jump.identity_file` does not require stopping runs. Allow about 20 seconds for changes to propagate before removing the old public key from the host.
 
+### Drain instances
+
+To work on a host of an SSH fleet, for example to update its driver, drain the instance. `dstack` interrupts its jobs and runs no new ones there until you resume it:
+
+<div class="termy">
+
+```shell
+$ dstack fleet drain my-fleet -i 0
+Instance 0 is busy. Its jobs will be interrupted. Continue? [y/n]: y
+Instance 0 is draining
+
+$ dstack fleet resume my-fleet -i 0
+Instance 0 resumed
+```
+
+</div>
+
+Once `dstack fleet` shows the instance as `drained`, no jobs run on it. If the host can't be reached, its jobs may still run there until `(unreachable)` disappears. Without `-i`, the commands apply to all instances of the fleet.
+
+The jobs are interrupted at once, without `stop_commands` or `stop_duration`. With [`retry: true`](tasks.md#retry-policy), the run is resubmitted when an instance is free. Otherwise, it fails, including services that have other replicas.
+
 ### Delete fleets
 
 When a fleet isn't used by a run, you can delete it by passing the fleet configuration to `dstack delete`:

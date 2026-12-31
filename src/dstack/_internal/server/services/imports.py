@@ -34,6 +34,7 @@ from dstack._internal.server.services.exports import (
     EXPORTS_PHASE_OUT_MESSAGE,
     are_exports_enabled,
     get_export_model_by_name_for_update,
+    get_exported_fleet_policy,
 )
 from dstack._internal.server.services.gateways import get_gateway_configuration
 from dstack._internal.server.services.projects import get_project_model_by_name
@@ -135,6 +136,7 @@ def import_model_to_import(
                 ImportExportedFleet(
                     id=ef.fleet.id,
                     name=ef.fleet.name,
+                    policy=get_exported_fleet_policy(ef),
                 )
                 for ef in import_model.export.exported_fleets
             ],

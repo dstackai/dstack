@@ -32,6 +32,7 @@ declare interface IProject {
     created_at: string;
     isPublic: boolean;
     public_presets?: boolean;
+    allow_marketplace_fleet_imports?: boolean;
     templates_repo?: string | null;
 }
 

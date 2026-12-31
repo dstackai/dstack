@@ -263,6 +263,9 @@ class ProjectModel(BaseModel):
     created_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
     is_public: Mapped[bool] = mapped_column(Boolean, default=False)
     templates_repo: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    allow_marketplace_fleet_imports: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     deleted: Mapped[bool] = mapped_column(Boolean, default=False)
     original_name: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     """`original_name` stores the deleted project's original name while `name` is changed to a unique
@@ -600,6 +603,10 @@ class JobModel(PipelineModelMixin, BaseModel):
     )
     instance: Mapped[Optional["InstanceModel"]] = relationship(back_populates="jobs")
     used_instance_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUIDType(binary=False))
+    interrupt: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """`interrupt` is set when the instance was assigned to a job of the project that exports the
+    fleet with a `spot` policy, so this job has to release it.
+    """
     replica_num: Mapped[int] = mapped_column(Integer)
     deployment_num: Mapped[int] = mapped_column(Integer)
     job_runtime_data: Mapped[Optional[str]] = mapped_column(Text)
@@ -980,6 +987,10 @@ class InstanceModel(PipelineModelMixin, BaseModel):
     status: Mapped[InstanceStatus] = mapped_column(EnumAsString(InstanceStatus, 100), index=True)
     """`status` must be changed only via `switch_instance_status()`."""
     unreachable: Mapped[bool] = mapped_column(Boolean)
+    drain: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """`drain` is changed only by users. Pipelines interrupt the jobs of such an instance and
+    do not assign new ones, but keep switching `status` between `BUSY` and `IDLE`.
+    """
 
     started_at: Mapped[Optional[datetime]] = mapped_column(
         NaiveDateTime, default=get_current_datetime
@@ -1049,9 +1060,16 @@ class InstanceModel(PipelineModelMixin, BaseModel):
     total_blocks: Mapped[Optional[int]] = mapped_column(Integer)
     """`total_blocks` uses `NULL` to mean `auto` during provisioning; once ready it is not `NULL`."""
     busy_blocks: Mapped[int] = mapped_column(Integer, default=0)
+    """`busy_blocks` can exceed `total_blocks` while jobs with `JobModel.interrupt` release
+    the instance for a job that was already assigned to it.
+    """
 
     jobs: Mapped[list["JobModel"]] = relationship(back_populates="instance")
     last_job_processed_at: Mapped[Optional[datetime]] = mapped_column(NaiveDateTime)
+    """`last_job_processed_at` records the last time the instance became available for new jobs:
+    a job released it, or a user resumed it after `drain`. Used for `idle_duration` and to retry
+    the runs waiting for capacity.
+    """
 
     volume_attachments: Mapped[List["VolumeAttachmentModel"]] = relationship(
         back_populates="instance",
@@ -1421,6 +1439,11 @@ class ImportModel(BaseModel):
     )
     export: Mapped["ExportModel"] = relationship()
     created_at: Mapped[datetime] = mapped_column(NaiveDateTime, default=get_current_datetime)
+    marketplace_fleets_only: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    """`True` if the project was added because it allows marketplace fleet imports. The export can
+    only have fleets with a `marketplace` policy then."""
 
 
 class ExportedFleetModel(BaseModel):
@@ -1440,6 +1463,9 @@ class ExportedFleetModel(BaseModel):
         ForeignKey("fleets.id", ondelete="CASCADE"), index=True
     )
     fleet: Mapped["FleetModel"] = relationship()
+    marketplace: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    spot: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """`True` if the instances of the fleet are spot for the importers."""
 
 
 class ExportedGatewayModel(BaseModel):

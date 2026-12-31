@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 import time_machine
-from httpx2 import AsyncClient
+from httpx2 import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +16,7 @@ from dstack._internal.core.models.envs import Env
 from dstack._internal.core.models.fleets import (
     FleetConfiguration,
     FleetNodesSpec,
+    FleetSpec,
     FleetStatus,
     InstanceGroupPlacement,
     SSHHostParams,
@@ -32,7 +33,7 @@ from dstack._internal.core.models.instances import (
 from dstack._internal.core.models.profiles import Profile
 from dstack._internal.core.models.users import GlobalRole, ProjectRole
 from dstack._internal.server import settings
-from dstack._internal.server.models import FleetModel, InstanceModel
+from dstack._internal.server.models import FleetModel, InstanceModel, ProjectModel, UserModel
 from dstack._internal.server.services import fleets as fleets_services
 from dstack._internal.server.services.fleets import fleet_model_to_fleet
 from dstack._internal.server.services.permissions import DefaultPermissions
@@ -55,6 +56,7 @@ from dstack._internal.server.testing.common import (
     get_private_key_string,
     get_remote_connection_info,
     get_ssh_fleet_configuration,
+    list_events,
     mock_lease,
 )
 from dstack._internal.server.testing.matchers import SomeUUID4Str
@@ -1022,6 +1024,7 @@ class TestApplyFleetPlan:
                     "hostname": None,
                     "status": "pending",
                     "unreachable": False,
+                    "drain": False,
                     "health_status": "healthy",
                     "termination_reason": None,
                     "termination_reason_message": None,
@@ -1035,6 +1038,7 @@ class TestApplyFleetPlan:
                     "total_blocks": 1,
                     "busy_blocks": 0,
                     "gpu_driver": None,
+                    "users": [],
                 }
             ],
         }
@@ -1158,6 +1162,7 @@ class TestApplyFleetPlan:
                     "hostname": "1.1.1.1",
                     "status": "pending",
                     "unreachable": False,
+                    "drain": False,
                     "health_status": "healthy",
                     "termination_reason": None,
                     "termination_reason_message": None,
@@ -1169,6 +1174,7 @@ class TestApplyFleetPlan:
                     "total_blocks": 1,
                     "busy_blocks": 0,
                     "gpu_driver": None,
+                    "users": [],
                 }
             ],
         }
@@ -1384,6 +1390,7 @@ class TestApplyFleetPlan:
                     "hostname": "10.0.0.100",
                     "status": "terminating",
                     "unreachable": False,
+                    "drain": False,
                     "health_status": "healthy",
                     "termination_reason": "terminated_by_user",
                     "termination_reason_message": None,
@@ -1395,6 +1402,7 @@ class TestApplyFleetPlan:
                     "total_blocks": 1,
                     "busy_blocks": 0,
                     "gpu_driver": None,
+                    "users": [],
                 },
                 {
                     "id": SomeUUID4Str(),
@@ -1420,6 +1428,7 @@ class TestApplyFleetPlan:
                     "hostname": "10.0.0.101",
                     "status": "pending",
                     "unreachable": False,
+                    "drain": False,
                     "health_status": "healthy",
                     "termination_reason": None,
                     "termination_reason_message": None,
@@ -1431,6 +1440,7 @@ class TestApplyFleetPlan:
                     "total_blocks": 1,
                     "busy_blocks": 0,
                     "gpu_driver": None,
+                    "users": [],
                 },
             ],
         }
@@ -2270,6 +2280,115 @@ class TestDeleteFleetInstances:
         )
         assert response.status_code == 400
         assert "provisioning" in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("test_db", ["sqlite", "postgres"], indirect=True)
+class TestDrainFleetInstances:
+    async def _create_fleet(
+        self, session: AsyncSession, spec: Optional[FleetSpec] = None
+    ) -> tuple[UserModel, ProjectModel, FleetModel, list[InstanceModel]]:
+        user = await create_user(session, global_role=GlobalRole.USER)
+        project = await create_project(session)
+        await add_project_member(
+            session=session, project=project, user=user, project_role=ProjectRole.USER
+        )
+        fleet = await create_fleet(
+            session=session,
+            project=project,
+            spec=spec or get_fleet_spec(get_ssh_fleet_configuration()),
+        )
+        instances = [
+            await create_instance(session=session, project=project, fleet=fleet, instance_num=num)
+            for num in range(2)
+        ]
+        return user, project, fleet, instances
+
+    async def _post(
+        self,
+        client: AsyncClient,
+        user: UserModel,
+        project: ProjectModel,
+        action: str,
+        instance_nums: list[int],
+    ) -> Response:
+        return await client.post(
+            f"/api/project/{project.name}/fleets/{action}",
+            headers=get_auth_headers(user.token),
+            json={"name": "test-fleet", "instance_nums": instance_nums},
+        )
+
+    async def test_drains_and_resumes(self, test_db, session: AsyncSession, client: AsyncClient):
+        user, project, _, instances = await self._create_fleet(session)
+        for action, drain, message in [
+            ("drain_instances", True, "Instance marked for draining"),
+            ("resume_instances", False, "Instance resumed"),
+        ]:
+            for _ in range(2):  # Repeating changes nothing
+                response = await self._post(client, user, project, action, [1])
+                assert response.status_code == 200
+            for instance in instances:
+                await session.refresh(instance)
+            assert [i.drain for i in instances] == [False, drain]
+            # Resuming makes the runs waiting for capacity retry
+            assert [i.last_job_processed_at is None for i in instances] == [True, drain]
+            events = await list_events(session)
+            assert [e.message for e in events].count(message) == 1
+            assert events[-1].actor_user_id == user.id
+
+    async def test_changes_nothing_if_instance_does_not_exist(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user, project, _, instances = await self._create_fleet(session)
+        response = await self._post(client, user, project, "drain_instances", [0, 7])
+        assert response.status_code == 400
+        assert response.json()["detail"][0]["msg"] == "Fleet test-fleet has no instances [7]"
+        await session.refresh(instances[0])
+        assert not instances[0].drain
+
+    async def test_returns_400_if_not_ssh_fleet(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user, project, _, _ = await self._create_fleet(session, spec=get_fleet_spec())
+        response = await self._post(client, user, project, "drain_instances", [0])
+        assert response.status_code == 400
+        assert "Only instances of SSH fleets" in response.json()["detail"][0]["msg"]
+
+    async def test_member_cannot_drain_if_only_admins_manage_ssh_fleets(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        user, project, _, instances = await self._create_fleet(session)
+        with default_permissions_context(
+            DefaultPermissions(allow_non_admins_manage_ssh_fleets=False)
+        ):
+            response = await self._post(client, user, project, "drain_instances", [0])
+        assert response.status_code == 403
+        await session.refresh(instances[0])
+        assert not instances[0].drain
+
+    async def test_importer_cannot_drain(
+        self, test_db, session: AsyncSession, client: AsyncClient
+    ):
+        _, exporter_project, fleet, instances = await self._create_fleet(session)
+        importer = await create_user(session, name="importer", global_role=GlobalRole.USER)
+        importer_project = await create_project(session, name="importer-project", owner=importer)
+        await add_project_member(
+            session=session,
+            project=importer_project,
+            user=importer,
+            project_role=ProjectRole.ADMIN,
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[fleet],
+        )
+        for project, status_code in [(exporter_project, 403), (importer_project, 400)]:
+            response = await self._post(client, importer, project, "drain_instances", [0])
+            assert response.status_code == status_code
+        await session.refresh(instances[0])
+        assert not instances[0].drain
 
 
 class TestGetPlan:

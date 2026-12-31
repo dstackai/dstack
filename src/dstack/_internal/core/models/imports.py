@@ -2,11 +2,14 @@ import uuid
 from typing import Optional
 
 from dstack._internal.core.models.common import CoreModel
+from dstack._internal.core.models.exports import ExportedFleetPolicy
 
 
 class ImportExportedFleet(CoreModel):
     id: uuid.UUID
     name: str
+    policy: Optional[ExportedFleetPolicy] = None
+    """`None` if the fleet is exported without a policy."""
 
 
 class ImportExportedGateway(CoreModel):

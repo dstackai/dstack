@@ -723,9 +723,14 @@ async def _process_terminating_job(
         result.job_update_map["status"] = _get_job_termination_status(job_model)
         return result
 
-    if _is_aborted(job_model):
-        # An aborted job is not asked to stop, so it keeps running and the runner never runs out
-        # of logs to hand over. Collect what it has buffered so far, but do not wait for more.
+    is_interrupted = not _is_aborted(job_model) and _is_interrupted(job_model, instance_model)
+    if is_interrupted and not _is_termination_started(job_model):
+        if await _should_wait_for_unregistration(job_model=job_model, result=result):
+            return result
+
+    if _is_aborted(job_model) or is_interrupted:
+        # Such a job is not given time to stop, so the runner may never run out of logs to hand
+        # over. Collect what it has buffered so far, but do not wait for more.
         if _has_logs_to_drain(job_model):
             await _drain_job_logs(
                 job_model=job_model,
@@ -870,6 +875,18 @@ def _is_aborted(job_model: JobModel) -> bool:
     return (
         job_model.termination_reason == JobTerminationReason.ABORTED_BY_USER
         or job_model.run.termination_reason == RunTerminationReason.ABORTED_BY_USER
+    )
+
+
+def _is_interrupted(job_model: JobModel, instance_model: InstanceModel) -> bool:
+    """
+    Whether the instance was drained, or assigned to a job of the project that exports it, while
+    the job was running or being stopped. Such a job is not given `stop_duration`, since it could
+    then hold the instance for as long as it wants.
+    """
+    return (instance_model.drain or job_model.interrupt) and (
+        job_model.termination_reason == JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY
+        or job_model.graceful_termination_attempts is not None
     )
 
 

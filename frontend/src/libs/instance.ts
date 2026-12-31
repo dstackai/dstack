@@ -17,12 +17,21 @@ export const getHealthStatusIconType = (healthStatus: THealthStatus): StatusIndi
     }
 };
 
+export const formatInstanceUsers = (instance: IInstance): string =>
+    (instance.users ?? [])
+        .map(({ project_name, user }) => (project_name === instance.project_name ? user : `${project_name}/${user}`))
+        .join(', ') || '-';
+
 export const formatInstanceStatusText = (instance: IInstance): string => {
     const status = instance.status;
 
+    if (instance.drain && status === 'idle') return 'Drained';
+
     if ((status === 'idle' || status === 'busy') && instance.total_blocks !== null && instance.total_blocks > 1) {
-        return `${instance.busy_blocks}/${instance.total_blocks} Busy`;
+        return `${instance.busy_blocks}/${instance.total_blocks} ${instance.drain ? 'Draining' : 'Busy'}`;
     }
+
+    if (instance.drain && status === 'busy') return 'Draining';
 
     return prettyEnumValue(status);
 };

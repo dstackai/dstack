@@ -1,22 +1,34 @@
 import { IModelExtended } from '../../List/types';
 
-export type TModelExportProject = {
+export type TExportProject = {
     export_name: IExport['name'];
-    // The project that imports the model. `null` for all projects, under a global export
+    // The project that imports through the export. `null` for all projects, under a global export
     project_name: IProject['project_name'] | null;
 };
 
-export type TModelExport = {
+export type TExportWithProjects = {
     export_name: IExport['name'];
+    projects: TExportProject[];
+};
+
+export type TModelExport = TExportWithProjects & {
     // The model's prices and quotas in the export. `null` if the export sets none. Not set if they are not loaded
     policy?: IExportedModelPolicy | null;
-    // The projects that import the model through the export
-    projects: TModelExportProject[];
 };
 
 /**
+ * The projects that import through the export. A global export has all projects in place of a row for each.
+ */
+export const getExportProjects = ({ name, is_global, imports }: IExport): TExportProject[] =>
+    is_global
+        ? [{ export_name: name, project_name: null }]
+        : imports
+              .map(({ project_name }) => ({ export_name: name, project_name }))
+              .sort((a, b) => a.project_name.localeCompare(b.project_name));
+
+/**
  * The exports of a model that the project deploys, each with the projects that import the model through it.
- * A global export has all projects in place of a row for each. With `policies`, each export has the model's policy in it.
+ * With `policies`, each export has the model's policy in it.
  */
 export const getModelExports = (
     model: IModelExtended,
@@ -25,15 +37,13 @@ export const getModelExports = (
 ): TModelExport[] =>
     exports
         .filter(({ exported_models }) => exported_models.some(({ name }) => name === model.name))
-        .map(({ id, name, is_global, imports }) => ({
-            export_name: name,
+        .map((item) => ({
+            export_name: item.name,
             policy:
-                policies && (policies.find((item) => item.export_id === id && item.model_name === model.name)?.policy ?? null),
-            projects: is_global
-                ? [{ export_name: name, project_name: null }]
-                : imports
-                      .map(({ project_name }) => ({ export_name: name, project_name }))
-                      .sort((a, b) => a.project_name.localeCompare(b.project_name)),
+                policies &&
+                (policies.find(({ export_id, model_name }) => export_id === item.id && model_name === model.name)?.policy ??
+                    null),
+            projects: getExportProjects(item),
         }))
         .sort((a, b) => a.export_name.localeCompare(b.export_name));
 

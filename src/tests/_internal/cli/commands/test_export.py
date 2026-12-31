@@ -12,6 +12,8 @@ from dstack._internal.cli.commands.export import _price
 from dstack._internal.core.errors import ClientError, MethodNotAllowedError, URLNotFoundError
 from dstack._internal.core.models.exports import (
     Export,
+    ExportedFleet,
+    ExportedFleetPolicy,
     ExportedModel,
     ExportedModelPolicy,
     ExportedModelPolicyListItem,
@@ -201,6 +203,91 @@ class TestExportPolicySet:
             " Export policies are available in dstack Sky and dstack Factory."
         )
         exports_client.set_policy.assert_not_called()
+
+
+class TestExportPolicySetFleet:
+    def test_sets_policy_and_prints_it(self, exports_client: MagicMock, tmp_path: Path):
+        policy = ExportedFleetPolicy(marketplace=True, spot=True)
+        exports_client.set_fleet_policy.return_value = policy
+        output = StringIO()
+        with patch.object(export_command, "console", plain_console(output)):
+            exit_code = run_dstack_cli(
+                [*_POLICY_SET_ARGS, "--fleet", "my-fleet", "--marketplace", "--spot"],
+                home_dir=tmp_path,
+            )
+
+        assert exit_code == 0
+        exports_client.set_fleet_policy.assert_called_once_with(
+            project_name="exporter-proj",
+            export_name="importer-models",
+            fleet_name="my-fleet",
+            policy=policy,
+        )
+        assert [line.rstrip() for line in output.getvalue().splitlines()] == [
+            " EXPORT           FLEET     MARKETPLACE  SPOT",
+            " importer-models  my-fleet  ✓            ✓",
+            "",
+        ]
+
+    def test_keeps_spot(self, exports_client: MagicMock, tmp_path: Path):
+        policy = ExportedFleetPolicy(marketplace=True, spot=True)
+        fleet = ExportedFleet(id=uuid.uuid4(), name="my-fleet", policy=policy)
+        exports_client.list_exports.return_value = ListExportsResponse(
+            exports=[_EXPORT.model_copy(update={"exported_fleets": [fleet]})]
+        )
+        exports_client.set_fleet_policy.return_value = policy
+
+        exit_code = run_dstack_cli(
+            [*_POLICY_SET_ARGS, "--fleet", "my-fleet", "--marketplace"], home_dir=tmp_path
+        )
+
+        assert exit_code == 0
+        assert exports_client.set_fleet_policy.call_args.kwargs["policy"] == policy
+
+    @pytest.mark.parametrize(
+        ("args", "error"),
+        [
+            pytest.param(
+                ["--fleet", "my-fleet"], "--fleet requires --marketplace", id="no-marketplace"
+            ),
+            pytest.param(
+                ["--fleet", "my-fleet", "--marketplace", "--price-input", "0.15"],
+                "Prices and quotas can only be set with --model",
+                id="price",
+            ),
+            pytest.param(
+                [*_MODEL_ARGS, "--spot", "--tokens-per-day", "50000000"],
+                "--marketplace and --spot can only be set with --fleet",
+                id="spot-model",
+            ),
+        ],
+    )
+    def test_rejects_options_of_other_policy(
+        self,
+        exports_client: MagicMock,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture,
+        args: list[str],
+        error: str,
+    ):
+        exit_code = run_dstack_cli([*_POLICY_SET_ARGS, *args], home_dir=tmp_path)
+
+        assert exit_code == 1
+        assert capsys.readouterr().err.strip() == error
+        exports_client.set_fleet_policy.assert_not_called()
+        exports_client.set_policy.assert_not_called()
+
+    def test_reports_server_without_export_policies(
+        self, exports_client: MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture
+    ):
+        exports_client.set_fleet_policy.side_effect = MethodNotAllowedError("no such route")
+
+        exit_code = run_dstack_cli(
+            [*_POLICY_SET_ARGS, "--fleet", "my-fleet", "--marketplace"], home_dir=tmp_path
+        )
+
+        assert exit_code == 1
+        assert "does not support export policies for fleets" in capsys.readouterr().err
 
 
 class TestPrice:

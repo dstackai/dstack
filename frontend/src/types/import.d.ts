@@ -13,6 +13,7 @@ declare interface IImportExport {
     name: string;
     // The project that exports
     project_name: IProject['project_name'];
+    exported_fleets: IExportedFleet[];
     exported_models: IImportExportedModel[];
 }
 

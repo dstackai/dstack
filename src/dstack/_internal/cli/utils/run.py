@@ -14,6 +14,7 @@ from dstack._internal.cli.utils.common import (
     format_backend,
 )
 from dstack._internal.cli.utils.offers import print_offers_table
+from dstack._internal.core.models.common import ApplyAction
 from dstack._internal.core.models.configurations import DevEnvironmentConfiguration
 from dstack._internal.core.models.instances import InstanceType
 from dstack._internal.core.models.profiles import (
@@ -152,6 +153,15 @@ def print_run_plan(
         console.print()
     else:
         console.print(NO_FLEETS_WARNING if no_fleets else NO_OFFERS_WARNING)
+
+    # An update may not need new instances at all
+    if run_plan.action == ApplyAction.CREATE and any(
+        job_plan.interrupts_jobs for job_plan in run_plan.job_plans
+    ):
+        console.print(
+            "[warning]If not enough instances are idle,"
+            " the run will interrupt jobs of other projects.[/]\n"
+        )
 
 
 def get_run_wait_status(run: CoreRun) -> Optional[RunWaitStatus]:

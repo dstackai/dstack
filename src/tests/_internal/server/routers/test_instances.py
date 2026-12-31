@@ -18,7 +18,10 @@ from dstack._internal.server.testing.common import (
     create_fleet,
     create_instance,
     create_instance_health_check,
+    create_job,
     create_project,
+    create_repo,
+    create_run,
     create_user,
     get_auth_headers,
     get_fleet_configuration,
@@ -456,6 +459,125 @@ class TestListInstances:
         assert response_json[2]["name"] == "shared-fleet-0"
         assert response_json[2]["project_name"] == "exporter-project"
         assert response_json[2]["fleet_name"] == "shared-fleet"
+
+    async def test_returns_users_of_instances(self, session: AsyncSession, client: AsyncClient):
+        alice = await create_user(session, name="alice", global_role=GlobalRole.USER)
+        bob = await create_user(session, name="bob", global_role=GlobalRole.USER)
+        carol = await create_user(session, name="carol", global_role=GlobalRole.USER)
+        exporter_project = await create_project(session, name="exporter-project", owner=alice)
+        bob_project = await create_project(session, name="bob-project", owner=bob)
+        carol_project = await create_project(session, name="carol-project", owner=carol)
+        fleet = await create_fleet(
+            session=session,
+            project=exporter_project,
+            spec=get_fleet_spec(get_ssh_fleet_configuration()),
+        )
+        shared = await create_instance(
+            session=session, project=exporter_project, fleet=fleet, instance_num=0
+        )
+        await create_instance(
+            session=session, project=exporter_project, fleet=fleet, instance_num=1
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[bob_project, carol_project],
+            exported_fleets=[fleet],
+        )
+        repo = await create_repo(session=session, project_id=exporter_project.id)
+        for user, project, jobs in [
+            (alice, exporter_project, 1),
+            (bob, bob_project, 2),
+            (carol, carol_project, 1),
+        ]:
+            await add_project_member(
+                session=session, project=project, user=user, project_role=ProjectRole.USER
+            )
+            run = await create_run(
+                session=session, project=project, repo=repo, user=user, run_name=f"{user.name}-run"
+            )
+            for job_num in range(jobs):
+                await create_job(session=session, run=run, job_num=job_num, instance=shared)
+
+        async def get_users(user: UserModel) -> dict[int, list]:
+            response = await client.post(
+                "/api/instances/list",
+                headers=get_auth_headers(user.token),
+                json={"include_imported": True},
+            )
+            assert response.status_code == 200
+            return {i["instance_num"]: i["users"] for i in response.json()}
+
+        bob_user = {"project_name": "bob-project", "user": "bob"}
+        carol_user = {"project_name": "carol-project", "user": "carol"}
+        alice_user = {"project_name": "exporter-project", "user": "alice"}
+        assert await get_users(alice) == {0: [bob_user, carol_user, alice_user], 1: []}
+        assert await get_users(bob) == {0: [bob_user], 1: []}
+
+        for project_name, user, users in [
+            ("exporter-project", alice, [bob_user, carol_user, alice_user]),
+            ("bob-project", bob, [bob_user]),
+        ]:
+            response = await client.post(
+                f"/api/project/{project_name}/fleets/list",
+                headers=get_auth_headers(user.token),
+                json={"include_imported": True},
+            )
+            assert response.status_code == 200
+            assert [i["users"] for i in response.json()[0]["instances"]] == [users, []]
+
+    async def test_instances_are_spot_only_for_importer_if_exported_as_spot(
+        self, session: AsyncSession, client: AsyncClient
+    ):
+        alice = await create_user(session, name="alice", global_role=GlobalRole.USER)
+        bob = await create_user(session, name="bob", global_role=GlobalRole.USER)
+        exporter_project = await create_project(session, name="exporter-project", owner=alice)
+        importer_project = await create_project(session, name="importer-project", owner=bob)
+        # Alice is a member of both projects.
+        for project, user in [
+            (exporter_project, alice),
+            (importer_project, alice),
+            (importer_project, bob),
+        ]:
+            await add_project_member(
+                session=session, project=project, user=user, project_role=ProjectRole.USER
+            )
+        fleet = await create_fleet(
+            session=session,
+            project=exporter_project,
+            spec=get_fleet_spec(get_ssh_fleet_configuration()),
+        )
+        instance = await create_instance(session=session, project=exporter_project, fleet=fleet)
+        await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[fleet],
+            marketplace=True,
+            spot=True,
+        )
+
+        async def get_spot(user: UserModel, path: str, body: dict) -> bool:
+            response = await client.post(
+                f"/api/{path}", headers=get_auth_headers(user.token), json=body
+            )
+            assert response.status_code == 200, response.json()
+            [res] = response.json() if isinstance(response.json(), list) else [response.json()]
+            [res] = res.get("instances", [res])
+            return res["instance_type"]["resources"]["spot"]
+
+        imported = {"include_imported": True}
+        exporter_url, importer_url = "project/exporter-project", "project/importer-project"
+        for user, is_spot in [(alice, False), (bob, True)]:
+            assert await get_spot(user, "instances/list", imported) == is_spot
+            assert await get_spot(user, "fleets/list", imported) == is_spot
+            body = {"id": str(instance.id)}
+            assert await get_spot(user, f"{exporter_url}/instances/get", body) == is_spot
+            body = {"id": str(fleet.id)}
+            assert await get_spot(user, f"{exporter_url}/fleets/get", body) == is_spot
+        # What a project's list shows depends on the project.
+        assert await get_spot(alice, f"{importer_url}/fleets/list", imported)
+        assert not await get_spot(alice, f"{exporter_url}/fleets/list", imported)
 
     async def test_returns_instance_once_if_imported_twice(
         self, session: AsyncSession, client: AsyncClient

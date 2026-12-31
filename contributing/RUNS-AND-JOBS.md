@@ -68,16 +68,18 @@ Services' run lifecycle has some modifications:
   - Assignment: claim an existing instance or reserve a *placeholder* `InstanceModel`. Placeholders are `PENDING` instances that reserve an `instance_num` and a `nodes.max` slot. `InstancePipeline` ignores them.
   - Provisioning: reuse the existing instance, or cloud-provision and promote the placeholder to `PROVISIONING`.
   - On success, the job becomes `PROVISIONING`.
+  - If not enough matching instances are idle, but some run jobs of projects that import the project's fleet with a `spot` policy, the pipeline sets `JobModel.interrupt` on as few of these jobs as needed and assigns the instance right away. Its `busy_blocks` then exceeds `total_blocks`, and the job stays `SUBMITTED` until they release it.
   - On failure, the job becomes `TERMINATING`. `JobTerminatingPipeline` later assigns the final failed status.
 - STEP 3: `JobRunningPipeline` processes `PROVISIONING`, `PULLING`, and `RUNNING` jobs.
   - While `dstack-shim` / `dstack-runner` is not responding, the job stays `PROVISIONING`.
   - Once `dstack-shim` (for VM-featured backends) becomes available, the pipeline submits the image and the job becomes `PULLING`.
   - Once `dstack-runner` inside the container becomes available, the pipeline uploads the code and job spec, and the job becomes `RUNNING`.
   - While the job is `RUNNING`, the pipeline keeps collecting logs and runner status.
+  - If the job's instance is drained, or was assigned to a job of the project that exports it (`JobModel.interrupt`), the job becomes `TERMINATING` with `INTERRUPTED_BY_NO_CAPACITY`.
   - If startup, runner communication, or replica registration fails, the job becomes `TERMINATING`.
 - STEP 4: Once the job is actually ready, `JobRunningPipeline` initializes probes.
 - STEP 5: `JobTerminatingPipeline` processes `TERMINATING` jobs.
-  - If the job has `remove_at` in the future, it waits. This gives the job time for a graceful stop.
+  - If the job has `remove_at` in the future, it waits. This gives the job time for a graceful stop. A job interrupted for one of the two reasons above is not given this time, even if it was already being stopped.
   - Once `remove_at` is in the past, it stops the container, detaches volumes, unregisters service replicas if needed, and releases the instance assignment.
   - If some volumes are not detached yet, the job stays `TERMINATING` and is retried.
   - When cleanup is complete, the job becomes `TERMINATED`, `DONE`, `FAILED`, or `ABORTED` based on `JobTerminationReason`.

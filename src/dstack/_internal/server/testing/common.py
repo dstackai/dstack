@@ -694,13 +694,18 @@ async def create_export(
     name: str = "test-export",
     is_global: bool = False,
     exported_models: Optional[list[str]] = None,
+    marketplace: bool = False,
+    spot: bool = False,
 ) -> ExportModel:
     export = ExportModel(
         name=name,
         project=exporter_project,
         is_global=is_global,
         imports=[ImportModel(project=project) for project in importer_projects],
-        exported_fleets=[ExportedFleetModel(fleet=fleet) for fleet in exported_fleets],
+        exported_fleets=[
+            ExportedFleetModel(fleet=fleet, marketplace=marketplace, spot=spot)
+            for fleet in exported_fleets
+        ],
         exported_gateways=[
             ExportedGatewayModel(gateway=gateway) for gateway in (exported_gateways or [])
         ],
@@ -974,6 +979,7 @@ async def create_instance(
     fleet: Optional[FleetModel] = None,
     status: InstanceStatus = InstanceStatus.IDLE,
     unreachable: bool = False,
+    drain: bool = False,
     health_status: HealthStatus = HealthStatus.HEALTHY,
     created_at: datetime = datetime(2023, 1, 2, 3, 4, tzinfo=timezone.utc),
     finished_at: Optional[datetime] = None,
@@ -1045,6 +1051,7 @@ async def create_instance(
         status=status,
         last_processed_at=last_processed_at,
         unreachable=unreachable,
+        drain=drain,
         health=health_status,
         created_at=created_at,
         started_at=created_at,

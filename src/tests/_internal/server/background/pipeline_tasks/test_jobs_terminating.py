@@ -1331,6 +1331,69 @@ class TestJobTerminatingWorker:
         assert job.lock_owner is None
         assert job.lock_token is None
 
+    @pytest.mark.parametrize(
+        "termination_reason,graceful_termination_attempts",
+        [
+            pytest.param(JobTerminationReason.INTERRUPTED_BY_NO_CAPACITY, None, id="interrupted"),
+            pytest.param(JobTerminationReason.TERMINATED_BY_USER, 0, id="before-stop-request"),
+            pytest.param(JobTerminationReason.TERMINATED_BY_USER, 1, id="after-stop-request"),
+        ],
+    )
+    @pytest.mark.parametrize("drain", [True, False])
+    async def test_does_not_wait_for_interrupted_job_to_exit(
+        self,
+        test_db,
+        session: AsyncSession,
+        worker: JobTerminatingWorker,
+        termination_reason: JobTerminationReason,
+        graceful_termination_attempts: Optional[int],
+        drain: bool,
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        instance = await create_instance(
+            session=session, project=project, status=InstanceStatus.BUSY, drain=drain
+        )
+        repo = await create_repo(session=session, project_id=project.id)
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=get_run_spec(
+                repo_id=repo.name,
+                configuration=TaskConfiguration(commands=["sleep infinity"], stop_duration="off"),
+            ),
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.TERMINATING,
+            termination_reason=termination_reason,
+            running_at=get_current_datetime(),
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+        )
+        job.graceful_termination_attempts = graceful_termination_attempts
+        job.interrupt = not drain
+        _lock_job(job)
+        await session.commit()
+
+        module = "dstack._internal.server.background.pipeline_tasks.jobs_terminating"
+        with (
+            patch(f"{module}.stop_runner", new=AsyncMock()) as stop_runner,
+            patch(f"{module}._drain_job_logs", new=AsyncMock(return_value=False)),
+            patch(f"{module}._stop_container", new=AsyncMock(return_value=True)) as stop_container,
+        ):
+            await worker.process(_job_to_pipeline_item(job))
+
+        stop_runner.assert_not_awaited()
+        stop_container.assert_awaited_once()
+        await session.refresh(job)
+        await session.refresh(instance)
+        assert job.instance_id is None
+        assert instance.status == InstanceStatus.IDLE
+
     async def test_terminates_gracefully_stopped_job_after_remove_at(
         self, test_db, session: AsyncSession, worker: JobTerminatingWorker
     ):

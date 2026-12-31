@@ -7,6 +7,7 @@ from dstack._internal.core.compatibility.exports import (
 from dstack._internal.core.models.common import validate_extra_ignore
 from dstack._internal.core.models.exports import (
     Export,
+    ExportedFleetPolicy,
     ExportedModelPolicy,
     ExportedModelPolicyListItem,
     ListExportedModelPoliciesResponse,
@@ -15,6 +16,7 @@ from dstack._internal.core.models.exports import (
 from dstack._internal.server.schemas.exports import (
     CreateExportRequest,
     DeleteExportRequest,
+    SetExportedFleetPolicyRequest,
     SetExportedModelPolicyRequest,
     UpdateExportRequest,
 )
@@ -130,3 +132,22 @@ class ExportsAPIClient(APIClientGroup):
             f"/api/project/{project_name}/exports/policies/set", body=body.model_dump_json()
         )
         return validate_extra_ignore(ExportedModelPolicy, resp.json())
+
+    def set_fleet_policy(
+        self,
+        project_name: str,
+        export_name: str,
+        fleet_name: str,
+        policy: ExportedFleetPolicy,
+    ) -> ExportedFleetPolicy:
+        """
+        Sets the policy of the fleet in the export and returns the stored policy.
+        Only dstack Sky and dstack Factory serve export policies.
+        """
+        body = SetExportedFleetPolicyRequest(
+            export_name=export_name, fleet_name=fleet_name, policy=policy
+        )
+        resp = self._request(
+            f"/api/project/{project_name}/exports/fleet_policies/set", body=body.model_dump_json()
+        )
+        return validate_extra_ignore(ExportedFleetPolicy, resp.json())

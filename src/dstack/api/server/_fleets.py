@@ -12,9 +12,11 @@ from dstack._internal.server.schemas.fleets import (
     ApplyFleetPlanRequest,
     DeleteFleetInstancesRequest,
     DeleteFleetsRequest,
+    DrainFleetInstancesRequest,
     GetFleetPlanRequest,
     GetFleetRequest,
     ListProjectFleetsRequest,
+    ResumeFleetInstancesRequest,
 )
 from dstack.api.server._group import APIClientGroup
 
@@ -73,4 +75,16 @@ class FleetsAPIClient(APIClientGroup):
         body = DeleteFleetInstancesRequest(name=name, instance_nums=instance_nums)
         self._request(
             f"/api/project/{project_name}/fleets/delete_instances", body=body.model_dump_json()
+        )
+
+    def drain_instances(self, project_name: str, name: str, instance_nums: List[int]) -> None:
+        body = DrainFleetInstancesRequest(name=name, instance_nums=instance_nums)
+        self._request(
+            f"/api/project/{project_name}/fleets/drain_instances", body=body.model_dump_json()
+        )
+
+    def resume_instances(self, project_name: str, name: str, instance_nums: List[int]) -> None:
+        body = ResumeFleetInstancesRequest(name=name, instance_nums=instance_nums)
+        self._request(
+            f"/api/project/{project_name}/fleets/resume_instances", body=body.model_dump_json()
         )

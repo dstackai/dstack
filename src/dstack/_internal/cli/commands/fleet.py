@@ -1,6 +1,7 @@
 import argparse
 import sys
 import time
+from collections.abc import Sequence
 from uuid import UUID
 
 from rich.live import Live
@@ -15,8 +16,17 @@ from dstack._internal.cli.utils.common import (
     error_console,
 )
 from dstack._internal.cli.utils.fleet import get_fleets_table, print_fleets_table
-from dstack._internal.core.errors import CLIError, ResourceNotExistsError
+from dstack._internal.core.errors import (
+    CLIError,
+    MethodNotAllowedError,
+    ResourceNotExistsError,
+    URLNotFoundError,
+)
 from dstack._internal.core.models.common import EntityReference
+from dstack._internal.core.models.fleets import Fleet
+from dstack._internal.core.models.instances import InstanceStatus
+
+_DRAIN_NOT_SUPPORTED_MESSAGE = "This dstack server does not support draining instances."
 
 
 class FleetCommand(APIBaseCommand):
@@ -71,6 +81,46 @@ class FleetCommand(APIBaseCommand):
         )
         delete_parser.set_defaults(subfunc=self._delete)
 
+        drain_parser = subparsers.add_parser(
+            "drain",
+            help="Drain instances of an SSH fleet",
+            description=(
+                "Interrupt the jobs on instances of an SSH fleet,"
+                " and don't run new ones there until the instances are resumed"
+            ),
+            formatter_class=self._parser.formatter_class,
+        )
+        drain_parser.add_argument(
+            "-y", "--yes", help="Don't ask for confirmation", action="store_true"
+        )
+        drain_parser.set_defaults(subfunc=self._drain)
+
+        resume_parser = subparsers.add_parser(
+            "resume",
+            help="Resume drained instances of an SSH fleet",
+            formatter_class=self._parser.formatter_class,
+        )
+        resume_parser.set_defaults(subfunc=self._resume)
+
+        for parser, action in [(drain_parser, "drain"), (resume_parser, "resume")]:
+            set_completer(
+                parser.add_argument(
+                    "name",
+                    type=EntityReference.parse,
+                    help="The name of the fleet",
+                ),
+                FleetNameCompleter(),
+            )
+            parser.add_argument(
+                "-i",
+                "--instance",
+                action="append",
+                metavar="INSTANCE_NUM",
+                dest="instances",
+                help=f"The instances to {action}. By default, all instances of the fleet",
+                type=int,
+            )
+
         get_parser = subparsers.add_parser(
             "get", help="Get a fleet", formatter_class=self._parser.formatter_class
         )
@@ -122,19 +172,7 @@ class FleetCommand(APIBaseCommand):
             pass
 
     def _delete(self, args: argparse.Namespace):
-        if args.name.project is not None:
-            console.print(
-                "The [code]<project>/<fleet>[/] format is not supported for fleet names."
-                " Can only delete fleets or instances owned by the current project"
-            )
-            sys.exit(1)
-        name = args.name.name
-
-        try:
-            self.api.client.fleets.get(project_name=self.api.project, name=name)
-        except ResourceNotExistsError:
-            console.print(f"Fleet [code]{name}[/] does not exist")
-            sys.exit(1)
+        name = self._get_own_fleet(args, action="delete").name
 
         if not args.instances:
             if not args.yes and not confirm_ask(f"Delete the fleet [code]{name}[/]?"):
@@ -160,6 +198,65 @@ class FleetCommand(APIBaseCommand):
 
         console.print(f"Fleet [code]{name}[/] instances deleted")
 
+    def _drain(self, args: argparse.Namespace):
+        fleet = self._get_own_fleet(args, action="drain")
+        instance_nums = args.instances or [i.instance_num for i in fleet.instances]
+        busy_nums = [
+            i.instance_num
+            for i in fleet.instances
+            if i.instance_num in instance_nums and i.status == InstanceStatus.BUSY
+        ]
+        if busy_nums and not args.yes:
+            question = (
+                "is busy. Its jobs" if len(busy_nums) == 1 else "are busy. Their jobs"
+            ) + " will be interrupted. Continue?"
+            if not confirm_ask(f"{_format_instances(busy_nums)} {question}"):
+                console.print("\nExiting...")
+                return
+
+        with console.status("Draining fleet instances..."):
+            try:
+                self.api.client.fleets.drain_instances(
+                    project_name=self.api.project, name=fleet.name, instance_nums=instance_nums
+                )
+            except (URLNotFoundError, MethodNotAllowedError):
+                raise CLIError(_DRAIN_NOT_SUPPORTED_MESSAGE)
+
+        for nums, status in [
+            (busy_nums, "draining"),
+            ([n for n in instance_nums if n not in busy_nums], "drained"),
+        ]:
+            if nums:
+                console.print(
+                    f"{_format_instances(nums)} {'is' if len(nums) == 1 else 'are'} {status}"
+                )
+
+    def _resume(self, args: argparse.Namespace):
+        fleet = self._get_own_fleet(args, action="resume")
+        instance_nums = args.instances or [i.instance_num for i in fleet.instances]
+        with console.status("Resuming fleet instances..."):
+            try:
+                self.api.client.fleets.resume_instances(
+                    project_name=self.api.project, name=fleet.name, instance_nums=instance_nums
+                )
+            except (URLNotFoundError, MethodNotAllowedError):
+                raise CLIError(_DRAIN_NOT_SUPPORTED_MESSAGE)
+        if instance_nums:
+            console.print(f"{_format_instances(instance_nums)} resumed")
+
+    def _get_own_fleet(self, args: argparse.Namespace, action: str) -> Fleet:
+        if args.name.project is not None:
+            console.print(
+                "The [code]<project>/<fleet>[/] format is not supported for fleet names."
+                f" Can only {action} fleets or instances owned by the current project"
+            )
+            sys.exit(1)
+        try:
+            return self.api.client.fleets.get(project_name=self.api.project, name=args.name.name)
+        except ResourceNotExistsError:
+            console.print(f"Fleet [code]{args.name.name}[/] does not exist")
+            sys.exit(1)
+
     def _get(self, args: argparse.Namespace):
         # TODO: Implement non-json output format
         fleet_id = None
@@ -184,3 +281,9 @@ class FleetCommand(APIBaseCommand):
             sys.exit(1)
 
         print(fleet.model_dump_json(indent=2))
+
+
+def _format_instances(instance_nums: Sequence[int]) -> str:
+    """Formats as `Instance 0` or `Instances 0, 1`."""
+    nums = ", ".join(f"[code]{n}[/]" for n in instance_nums)
+    return f"{'Instance' if len(instance_nums) == 1 else 'Instances'} {nums}"

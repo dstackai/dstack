@@ -6,7 +6,7 @@ import { Icon, NavigateLink, StatusIndicator, TableProps } from 'components';
 
 import { DATE_TIME_FORMAT } from 'consts';
 import { formatBackend, getStatusIconColor, getStatusIconType } from 'libs/fleet';
-import { formatInstanceStatusText, getHealthStatusIconType, prettyEnumValue } from 'libs/instance';
+import { formatInstanceStatusText, formatInstanceUsers, getHealthStatusIconType, prettyEnumValue } from 'libs/instance';
 import { formatResources } from 'libs/resources';
 import { ROUTES } from 'routes';
 
@@ -50,10 +50,18 @@ export const useColumnsDefinitions = () => {
             id: 'status',
             header: t('fleets.instances.status'),
             cell: (item) => (
-                <StatusIndicator type={getStatusIconType(item.status)} colorOverride={getStatusIconColor(item.status)}>
+                <StatusIndicator
+                    type={getStatusIconType(item.status, item.drain)}
+                    colorOverride={getStatusIconColor(item.status)}
+                >
                     {formatInstanceStatusText(item)}
                 </StatusIndicator>
             ),
+        },
+        {
+            id: 'users',
+            header: t('fleets.instances.user'),
+            cell: formatInstanceUsers,
         },
         {
             id: 'error',

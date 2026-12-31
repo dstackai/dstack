@@ -2,7 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Outlet, useNavigate, useParams } from 'react-router-dom';
 
-import { Button, ContentLayout, DetailsHeader, Tabs } from 'components';
+import { Button, ButtonWithConfirmation, ContentLayout, DetailsHeader, Tabs } from 'components';
 
 enum InstanceTab {
     Details = 'details',
@@ -15,6 +15,7 @@ import { ROUTES } from 'routes';
 import { useGetInstanceDetailsQuery } from 'services/instance';
 
 import { useDeleteInstance } from './useDeleteInstance';
+import { useDrainInstance } from './useDrainInstance';
 
 import styles from './styles.module.scss';
 
@@ -38,6 +39,8 @@ export const InstanceDetailsPage: React.FC = () => {
     );
 
     useNotFoundPage(error);
+
+    const { canDrain, setDrain, isLoading: isDrainChanging } = useDrainInstance(data);
 
     useBreadcrumbs([
         {
@@ -77,9 +80,27 @@ export const InstanceDetailsPage: React.FC = () => {
                     <DetailsHeader
                         title={data?.name}
                         actionButtons={
-                            <Button variant="danger-normal" onClick={deleteClickHandle} disabled={isDisabledDeleteButton}>
-                                {t('common.delete')}
-                            </Button>
+                            <>
+                                {canDrain && data && (data.drain || data.status !== 'busy') && (
+                                    <Button onClick={() => setDrain(!data.drain)} disabled={isDrainChanging}>
+                                        {data.drain ? t('fleets.instances.resume') : t('fleets.instances.drain')}
+                                    </Button>
+                                )}
+                                {canDrain && data && !data.drain && data.status === 'busy' && (
+                                    <ButtonWithConfirmation
+                                        onClick={() => setDrain(true)}
+                                        disabled={isDrainChanging}
+                                        confirmTitle={t('fleets.instances.drain_confirm_title')}
+                                        confirmContent={t('fleets.instances.drain_confirm_message', { name: data.name })}
+                                        confirmButtonLabel={t('fleets.instances.drain')}
+                                    >
+                                        {t('fleets.instances.drain')}
+                                    </ButtonWithConfirmation>
+                                )}
+                                <Button variant="danger-normal" onClick={deleteClickHandle} disabled={isDisabledDeleteButton}>
+                                    {t('common.delete')}
+                                </Button>
+                            </>
                         }
                     />
                 }

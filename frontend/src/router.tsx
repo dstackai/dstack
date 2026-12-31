@@ -16,8 +16,10 @@ import { TokenLogin } from 'App/Login/TokenLogin';
 import { Logout } from 'App/Logout';
 import { FleetAdd, FleetDetails, FleetList } from 'pages/Fleets';
 import { EventsList as FleetEventsList } from 'pages/Fleets/Details/Events';
+import { FleetExports } from 'pages/Fleets/Details/Exports';
 import { FleetDetails as FleetDetailsGeneral } from 'pages/Fleets/Details/FleetDetails';
 import { FleetInspect } from 'pages/Fleets/Details/Inspect';
+import { FleetMetering } from 'pages/Fleets/Details/Metering';
 import { FleetOffers } from 'pages/Fleets/Details/Offers';
 import { InstanceDetailsPage, InstanceList } from 'pages/Instances';
 import { EventsList as InstanceEventsList } from 'pages/Instances/Details/Events';
@@ -288,6 +290,14 @@ export const router = createBrowserRouter([
                             {
                                 path: ROUTES.FLEETS.DETAILS.OFFERS.TEMPLATE,
                                 element: <FleetOffers />,
+                            },
+                            {
+                                path: ROUTES.FLEETS.DETAILS.EXPORTS.TEMPLATE,
+                                element: <FleetExports />,
+                            },
+                            {
+                                path: ROUTES.FLEETS.DETAILS.METERING.TEMPLATE,
+                                element: <FleetMetering />,
                             },
                             {
                                 path: ROUTES.FLEETS.DETAILS.EVENTS.TEMPLATE,

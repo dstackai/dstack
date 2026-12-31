@@ -25,6 +25,7 @@ from dstack._internal.core.models.instances import (
     Instance,
     InstanceStatus,
     InstanceType,
+    InstanceUser,
     Resources,
     SSHKey,
 )
@@ -443,6 +444,31 @@ class TestGetFleetsTable:
             == "[secondary]2/4[/] [bold deep_sky_blue1]busy[/]"
         )
 
+    def test_drained_instance_status(self):
+        busy = create_test_instance(status=InstanceStatus.BUSY)
+        idle = create_test_instance(status=InstanceStatus.IDLE)
+        shared_busy = create_test_instance(status=InstanceStatus.BUSY)
+        shared_busy.total_blocks, shared_busy.busy_blocks = 4, 1
+        shared_idle = create_test_instance(status=InstanceStatus.IDLE)
+        shared_idle.total_blocks = 4
+        unreachable = create_test_instance(status=InstanceStatus.IDLE)
+        unreachable.unreachable = True
+        provisioning = create_test_instance(status=InstanceStatus.PROVISIONING)
+        instances = [busy, idle, shared_busy, shared_idle, unreachable, provisioning]
+        for instance in instances:
+            instance.drain = True
+        table = get_fleets_table(
+            [create_ssh_fleet(instances=instances)], current_project="test-project"
+        )
+        assert [c["STATUS"] for c in get_table_cells(table)[1:]] == [
+            "draining",
+            "drained",
+            "1/4 draining",
+            "drained",
+            "drained (unreachable)",
+            "provisioning",
+        ]
+
     def test_instance_health_suffix(self):
         unreachable = create_test_instance(instance_num=0, status=InstanceStatus.IDLE)
         unreachable.unreachable = True
@@ -545,3 +571,28 @@ class TestGetFleetsTable:
         assert len(cells) == 2
         assert cells[0]["NAME"] == "current-fleet"
         assert cells[1]["NAME"] == "other-project/other-fleet"
+
+    def test_ssh_instance_is_spot_if_imported_with_spot_policy(self):
+        fleet = create_ssh_fleet(
+            instances=[create_test_instance(backend=BackendType.REMOTE, spot=True)],
+        )
+        table = get_fleets_table([fleet], current_project="importer-project")
+        assert [c["SPOT"] for c in get_table_cells(table)] == ["", "spot"]
+
+    def test_user_column_only_if_used_by_other_project(self):
+        fleet = create_ssh_fleet(
+            instances=[create_test_instance(instance_num=n) for n in range(2)],
+        )
+        alice = InstanceUser(project_name="test-project", user="alice")
+        bob = InstanceUser(project_name="importer-project", user="bob")
+        fleet.instances[0].users = [alice]
+        table = get_fleets_table([fleet], current_project="test-project")
+        assert "USER" not in get_table_cells(table)[0]
+
+        fleet.instances[0].users = [bob, alice]
+        table = get_fleets_table([fleet], current_project="test-project")
+        assert [c["USER"] for c in get_table_cells(table)] == [
+            "",
+            "importer-project/bob, alice",
+            "",
+        ]
