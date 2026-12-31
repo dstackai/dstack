@@ -227,7 +227,7 @@ def include_ssh_config(path: PathLike, ssh_config_path: PathLike = default_ssh_c
     :param ssh_config_path: ~/.ssh/config
     """
     ssh_config_path = os.path.expanduser(ssh_config_path)
-    Path(ssh_config_path).parent.mkdir(0o600, parents=True, exist_ok=True)
+    Path(ssh_config_path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # MSYS2 OpenSSH accepts only /c/Users/User/... format in the Include directive (although
     # it accepts C:/Users/User/... in other directives). We try to work around this issue
     # converting the path to ~/.dstack/... format.
