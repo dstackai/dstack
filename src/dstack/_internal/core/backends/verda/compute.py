@@ -295,6 +295,12 @@ def _deploy_instance(
     is_spot: bool,
     location: str,
 ) -> Instance:
+    os_volume = {"name": "OS volume", "size": disk_size}
+
+    if is_spot:
+        # Verda defaults to keeping the boot volume after a Spot eviction.
+        os_volume["on_spot_discontinue"] = "delete_permanently"
+
     try:
         instance = client.instances.create(
             instance_type=instance_type,
@@ -306,7 +312,7 @@ def _deploy_instance(
             pricing="FIXED_PRICE",
             is_spot=is_spot,
             location=location,
-            os_volume={"name": "OS volume", "size": disk_size},
+            os_volume=os_volume,
             wait_for_status=None,  # return asap
         )
     except APIException as e:
