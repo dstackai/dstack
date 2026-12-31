@@ -1,3 +1,4 @@
+import re
 from typing import List, Optional
 
 import gpuhunt
@@ -16,8 +17,8 @@ from dstack._internal.core.backends.base.compute import (
 )
 from dstack._internal.core.backends.base.offers import get_catalog_offers
 from dstack._internal.core.backends.crusoe.models import CrusoeConfig
-from dstack._internal.core.backends.crusoe.resources import CrusoeClient
-from dstack._internal.core.errors import BackendError, NotYetTerminated
+from dstack._internal.core.backends.crusoe.resources import CrusoeClient, CrusoeImage
+from dstack._internal.core.errors import BackendError, ComputeError, NotYetTerminated
 from dstack._internal.core.models.backends.base import BackendType
 from dstack._internal.core.models.common import CoreModel, validate_json_extra_ignore
 from dstack._internal.core.models.instances import (
@@ -84,21 +85,25 @@ STORAGE_SETUP_COMMANDS = [
     ),
 ]
 
-IMAGE_SXM_DOCKER = "ubuntu22.04-nvidia-sxm-docker:latest"
-IMAGE_PCIE_DOCKER = "ubuntu22.04-nvidia-pcie-docker:latest"
-IMAGE_ROCM = "ubuntu-rocm:latest"
+# Crusoe's 24.04 images for GPU types ship Docker, the images for CPU types don't.
+INSTALL_DOCKER_COMMAND = (
+    "if ! command -v docker >/dev/null 2>&1; then"
+    " curl --max-time 60 -fsSL https://get.docker.com -o /tmp/get-docker.sh"
+    " && sh /tmp/get-docker.sh"
+    "; fi"
+)
+
+# Images that Crusoe builds per instance type, e.g. `ubuntu24.04-nvidia-b.h100.1.0`.
+IMAGE_NAME_REGEX = re.compile(r"ubuntu24\.04-(\w+-)?b\.")
 
 
-def _get_image(instance_name: str, gpu_type: str) -> str:
-    # Check instance name for SXM -- gpu_type from gpuhunt is normalized (e.g. "A100")
-    # and doesn't contain "SXM", but instance names like "a100-80gb-sxm-ib.8x" do.
-    if "-sxm" in instance_name.lower():
-        return IMAGE_SXM_DOCKER
-    if "MI3" in gpu_type:
-        return IMAGE_ROCM
-    # Use PCIe docker image for both PCIe GPUs and CPU-only types.
-    # Crusoe has no CPU-specific Docker image; the base ubuntu image lacks Docker.
-    return IMAGE_PCIE_DOCKER
+def _select_image(images: List[CrusoeImage]) -> Optional[CrusoeImage]:
+    """
+    Returns the newest image built for the instance type, or `None` if there is none.
+    Other compatible images are skipped, since they may lack GPU drivers.
+    """
+    candidates = [i for i in images if IMAGE_NAME_REGEX.match(i.name) and "latest" in i.tags]
+    return max(candidates, key=lambda i: i.created_at, default=None)
 
 
 def _is_ib_type(instance_name: str) -> bool:
@@ -206,15 +211,22 @@ class CrusoeCompute(
             )
             ib_partition_id = pg_data.ib_partition_id
 
-        gpus = instance_offer.instance.resources.gpus
-        gpu_type = gpus[0].name if gpus else ""
         instance_type_name = instance_offer.instance.name
-        image = _get_image(instance_type_name, gpu_type)
+        image = _select_image(
+            self._client.list_images(product_line=_get_instance_family(instance_type_name))
+        )
+        if image is None:
+            raise ComputeError(f"No supported Crusoe image for instance type {instance_type_name}")
 
         needs_data_disk = not _has_ephemeral_disk(instance_offer)
         # Always include storage setup: it auto-detects /dev/vdb (data disk) or
         # /dev/nvme* (ephemeral NVMe) and moves containerd storage there.
-        commands = SETUP_COMMANDS + STORAGE_SETUP_COMMANDS + get_shim_commands(is_privileged=True)
+        commands = (
+            SETUP_COMMANDS
+            + [INSTALL_DOCKER_COMMAND]
+            + STORAGE_SETUP_COMMANDS
+            + get_shim_commands(is_privileged=True)
+        )
         startup_script = "#!/bin/bash\nset -e\n" + " && ".join(commands)
 
         data_disk_id = None
@@ -248,7 +260,7 @@ class CrusoeCompute(
                 vm_type=instance_type_name,
                 location=region,
                 ssh_public_key=instance_config.get_public_keys()[0],
-                image=image,
+                image=f"{image.name}:latest",
                 startup_script=startup_script,
                 disks=disks,
                 host_channel_adapters=host_channel_adapters,
