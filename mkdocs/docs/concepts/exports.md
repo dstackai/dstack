@@ -74,6 +74,8 @@ Use the `--marketplace` policy to export an [SSH fleet](fleets.md#ssh-fleets) so
 
 <!-- TODO: Expand on the token marketplace, including the `dstack` Sky token marketplace -->
 
+The server must use the [SSH proxy](../guides/server-deployment.md#ssh-proxy): users of importer projects can connect to their containers, but not to the hosts.
+
 Set the policy before adding importers:
 
 <div class="termy">

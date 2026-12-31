@@ -643,16 +643,7 @@ async def _get_instance_access_revoked_message(
     """
     if job_model.instance is None or job_model.instance.project_id == job_model.project_id:
         return None
-    res = await session.execute(
-        select(ExportedFleetModel.marketplace)
-        .join(ImportModel, ImportModel.export_id == ExportedFleetModel.export_id)
-        .where(
-            ImportModel.project_id == job_model.project_id,
-            ExportedFleetModel.fleet_id == job_model.instance.fleet_id,
-        )
-    )
-    # The fleet can be imported through several exports, all with the same policy.
-    marketplace_policies = res.scalars().all()
+    marketplace_policies = await _list_marketplace_policies(session, job_model, job_model.instance)
     if not marketplace_policies:
         return "The instance is no longer imported into the job's project"
     # E.g., the gateway was deleted, or the service was updated to `gateway: false`.
@@ -662,6 +653,36 @@ async def _get_instance_access_revoked_message(
             " in the `openai` format and a gateway"
         )
     return None
+
+
+async def _can_user_access_host(session: AsyncSession, job_model: JobModel) -> bool:
+    """
+    Returns whether the user can connect to the job's host, bypassing the SSH proxy.
+    """
+    if server_settings.SSHPROXY_ENFORCED:
+        return False
+    if job_model.instance is None or job_model.instance.project_id == job_model.project_id:
+        return True
+    marketplace_policies = await _list_marketplace_policies(session, job_model, job_model.instance)
+    return not any(marketplace_policies)
+
+
+async def _list_marketplace_policies(
+    session: AsyncSession, job_model: JobModel, instance_model: InstanceModel
+) -> Sequence[bool]:
+    """
+    Returns `marketplace` of each export through which the job's project imports the fleet.
+    The fleet can be imported through several exports, all with the same policy.
+    """
+    res = await session.execute(
+        select(ExportedFleetModel.marketplace)
+        .join(ImportModel, ImportModel.export_id == ExportedFleetModel.export_id)
+        .where(
+            ImportModel.project_id == job_model.project_id,
+            ExportedFleetModel.fleet_id == instance_model.fleet_id,
+        )
+    )
+    return res.scalars().all()
 
 
 async def _process_provisioning_status(
@@ -692,6 +713,7 @@ async def _process_provisioning_status(
                 job_provisioning_data=job_provisioning_data,
             )
             secrets = await get_project_secrets_mapping(session=session, project=context.project)
+            can_user_access_host = await _can_user_access_host(session, context.job_model)
         # The shim pulls the image with the interpolated `registry_auth`
         if not _interpolate_secrets_or_terminate(context, result, secrets):
             return
@@ -703,7 +725,7 @@ async def _process_provisioning_status(
         # the host only if they are allowed to bypass the SSH proxy
         ssh_user: Optional[str] = None
         user_ssh_key: Optional[str] = None
-        if not server_settings.SSHPROXY_ENFORCED:
+        if can_user_access_host:
             ssh_user = job_provisioning_data.username
             user_ssh_key = get_or_error(context.run.run_spec.ssh_key_pub).strip()
         try:

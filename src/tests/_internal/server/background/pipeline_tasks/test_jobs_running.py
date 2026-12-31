@@ -760,6 +760,70 @@ class TestJobRunningWorker:
         await session.refresh(job)
         assert job.status == JobStatus.PULLING
 
+    @pytest.mark.parametrize("marketplace", [False, True])
+    async def test_provisioning_shim_gives_no_access_to_marketplace_host(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        test_db,
+        session: AsyncSession,
+        worker: JobRunningWorker,
+        ssh_tunnel_mock: Mock,
+        shim_client_mock: Mock,
+        marketplace: bool,
+    ):
+        monkeypatch.setattr("dstack._internal.server.settings.SSHPROXY_ENFORCED", False)
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, name="exporter", owner=user)
+        importer_project = await create_project(session=session, name="importer", owner=user)
+        fleet = await create_fleet(session=session, project=exporter_project)
+        instance = await create_instance(
+            session=session, project=exporter_project, status=InstanceStatus.BUSY, fleet=fleet
+        )
+        await create_export(
+            session=session,
+            exporter_project=exporter_project,
+            importer_projects=[importer_project],
+            exported_fleets=[fleet],
+            marketplace=marketplace,
+        )
+        backend = await create_backend(session=session, project_id=importer_project.id)
+        gateway = await create_gateway(
+            session=session,
+            project_id=importer_project.id,
+            backend_id=backend.id,
+            status=GatewayStatus.RUNNING,
+        )
+        repo = await create_repo(session=session, project_id=importer_project.id)
+        run_spec = get_run_spec(
+            run_name="test-run",
+            repo_id=repo.name,
+            configuration=ServiceConfiguration(port=80, image="ubuntu", model="my-model"),
+        )
+        run_spec.ssh_key_pub = USER_SSH_PUBLIC_KEY
+        run = await create_run(
+            session=session,
+            project=importer_project,
+            repo=repo,
+            user=user,
+            gateway=gateway,
+            run_spec=run_spec,
+        )
+        job = await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.PROVISIONING,
+            job_provisioning_data=get_job_provisioning_data(dockerized=True),
+            instance=instance,
+            instance_assigned=True,
+        )
+
+        await _process_job(session, worker, job)
+
+        await session.refresh(job)
+        assert job.status == JobStatus.PULLING
+        task = shim_client_mock.submit_task.call_args.kwargs
+        assert task["host_ssh_keys"] == ([] if marketplace else [USER_SSH_PUBLIC_KEY])
+
     @pytest.mark.parametrize("privileged", [False, True])
     async def test_provisioning_shim_with_volumes(
         self,

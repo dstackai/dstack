@@ -22,6 +22,11 @@ pytestmark = [
 MARKETPLACE_POLICY = ExportedFleetPolicy(marketplace=True)
 
 
+@pytest.fixture(autouse=True)
+def sshproxy_enabled(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("dstack._internal.server.settings.SSHPROXY_ENABLED", True)
+
+
 class TestSetExportedFleetPolicy:
     async def test_sets_and_removes_policy(self, session: AsyncSession):
         project = await create_project(session)
@@ -48,6 +53,19 @@ class TestSetExportedFleetPolicy:
         await create_export(session, project, [], [fleet], name="export")
 
         with pytest.raises(ServerClientError, match="Only SSH fleets"):
+            await set_exported_fleet_policy(
+                session, project, "export", "fleet", MARKETPLACE_POLICY
+            )
+
+    async def test_requires_sshproxy(self, session: AsyncSession, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr("dstack._internal.server.settings.SSHPROXY_ENABLED", False)
+        project = await create_project(session)
+        fleet = await create_fleet(
+            session, project, spec=get_fleet_spec(get_ssh_fleet_configuration()), name="fleet"
+        )
+        await create_export(session, project, [], [fleet], name="export")
+
+        with pytest.raises(ServerClientError, match="only if the server uses the SSH proxy"):
             await set_exported_fleet_policy(
                 session, project, "export", "fleet", MARKETPLACE_POLICY
             )

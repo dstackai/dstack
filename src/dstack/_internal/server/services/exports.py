@@ -23,6 +23,7 @@ from dstack._internal.core.models.exports import (
 )
 from dstack._internal.core.models.users import GlobalRole
 from dstack._internal.core.services import validate_dstack_resource_name
+from dstack._internal.server import settings
 from dstack._internal.server.const import GLOBAL_EXPORTS_LOCK_NAMESPACE
 from dstack._internal.server.db import get_db, is_db_postgres, is_db_sqlite
 from dstack._internal.server.models import (
@@ -367,6 +368,12 @@ async def set_exported_fleet_policy(
             and get_fleet_spec(exported_fleet.fleet).configuration.ssh_config is None
         ):
             raise ServerClientError("Only SSH fleets can be exported with a 'marketplace' policy")
+        if policy.marketplace and not settings.SSHPROXY_ENABLED:
+            # Without the SSH proxy, users can attach to their runs only through the host.
+            raise ServerClientError(
+                "Fleets can be exported with a 'marketplace' policy only if the server uses"
+                " the SSH proxy"
+            )
         if export.is_global or export.imports:
             raise ServerClientError(
                 "Cannot change the policy of a fleet that is already imported."
