@@ -8,7 +8,12 @@ from typing import Any, Dict, List, Optional
 import httpx2
 
 from dstack._internal.core.backends.crusoe.models import CrusoeAccessKeyCreds
-from dstack._internal.core.errors import BackendError, NoCapacityError, ProvisioningError
+from dstack._internal.core.errors import (
+    BackendError,
+    ComputeResourceNotFoundError,
+    NoCapacityError,
+    ProvisioningError,
+)
 from dstack._internal.utils.http import HTTPClient
 from dstack._internal.utils.logging import get_logger
 
@@ -197,5 +202,5 @@ def _raise_api_error(resp: httpx2.Response) -> None:
     except Exception:
         message = resp.text[:500]
     if resp.status_code == 404:
-        raise BackendError(f"Resource not found: {message}")
+        raise ComputeResourceNotFoundError(f"Resource not found: {message}")
     raise BackendError(f"Crusoe API error ({resp.status_code}): {message}")
