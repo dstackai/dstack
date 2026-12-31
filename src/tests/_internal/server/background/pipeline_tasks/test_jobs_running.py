@@ -58,6 +58,7 @@ from dstack._internal.server.background.pipeline_tasks.jobs_running import (
     JobRunningWorker,
     _build_nodes_ip_view,
     _build_replica_groups_ip_view,
+    _can_user_access_host,
     _fetch_run_model,
     _get_cluster_info,
     _prepare_runner_submission,
@@ -823,6 +824,21 @@ class TestJobRunningWorker:
         assert job.status == JobStatus.PULLING
         task = shim_client_mock.submit_task.call_args.kwargs
         assert task["host_ssh_keys"] == ([] if marketplace else [USER_SSH_PUBLIC_KEY])
+
+    async def test_user_cannot_access_host_that_is_no_longer_imported(
+        self, monkeypatch: pytest.MonkeyPatch, test_db, session: AsyncSession
+    ):
+        monkeypatch.setattr("dstack._internal.server.settings.SSHPROXY_ENFORCED", False)
+        user = await create_user(session=session)
+        exporter_project = await create_project(session=session, name="exporter", owner=user)
+        importer_project = await create_project(session=session, name="importer", owner=user)
+        fleet = await create_fleet(session=session, project=exporter_project)
+        instance = await create_instance(session=session, project=exporter_project, fleet=fleet)
+        repo = await create_repo(session=session, project_id=importer_project.id)
+        run = await create_run(session=session, project=importer_project, repo=repo, user=user)
+        job = await create_job(session=session, run=run, instance=instance)
+
+        assert not await _can_user_access_host(session, job)
 
     @pytest.mark.parametrize("privileged", [False, True])
     async def test_provisioning_shim_with_volumes(

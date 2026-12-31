@@ -664,7 +664,8 @@ async def _can_user_access_host(session: AsyncSession, job_model: JobModel) -> b
     if job_model.instance is None or job_model.instance.project_id == job_model.project_id:
         return True
     marketplace_policies = await _list_marketplace_policies(session, job_model, job_model.instance)
-    return not any(marketplace_policies)
+    # No policies if the instance is no longer imported.
+    return bool(marketplace_policies) and not any(marketplace_policies)
 
 
 async def _list_marketplace_policies(
