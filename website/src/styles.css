@@ -385,6 +385,12 @@ body {
   cursor: pointer;
 }
 
+/* Keeps the space while the picture loads. */
+.hero-visual dstack-hero {
+  display: block;
+  aspect-ratio: 1000 / 682;
+}
+
 @media (min-width: 1025px) {
   .home-hero {
     display: grid;

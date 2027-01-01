@@ -2,8 +2,8 @@ import { useEffect } from 'react';
 import Button from '@cloudscape-design/components/button';
 import { track } from '../../analytics';
 import { heroButtonStyle } from '../../cloudscape-theme';
+import { HeroVisual } from '../../components/HeroVisual';
 import { highlightTerms } from '../../components/highlightTerms';
-import { DataCenterDiagram } from '../../components/visuals';
 import { DOCS_URL } from '../../routes';
 import { ExploreSection } from './ExploreSection';
 import { GetStartedSection } from './GetStartedSection';
@@ -36,7 +36,7 @@ export function HomePage() {
               className="hero-visual"
               onClick={() => document.getElementById('resources')?.scrollIntoView({ behavior: 'smooth' })}
             >
-              <DataCenterDiagram />
+              <HeroVisual />
             </div>
           </div>
         </div>
