@@ -378,19 +378,18 @@ body {
 }
 
 /* The animated stack beside the intro. It is larger than its column: it reaches into the gap and towards
-   the edge of the window, as far as there is room. Its height makes the height of the hero, with --hero-room
-   above and below, and the intro stands a little above its middle. The background of the picture is
-   transparent in both themes. */
+   the edge of the window, as far as there is room. Its height makes the height of the hero, and the intro
+   stands a little above its middle. There is room only above it: below, the empty edge of the picture and the
+   padding of the next section already look the same. The background is transparent in both themes. */
 .hero-visual {
   cursor: pointer;
 }
 
 @media (min-width: 1025px) {
   .home-hero {
-    --hero-room: clamp(40px, 3.5vw, 50px);
     display: grid;
     align-items: center;
-    padding-block: var(--hero-room);
+    padding-top: clamp(40px, 3.5vw, 50px);
   }
 
   .home-hero > * {
@@ -2924,7 +2923,7 @@ body {
   .hero-visual {
     --hero-visual-width: min(100% + 44px, 780px);
     width: var(--hero-visual-width);
-    margin: 28px calc((100% - var(--hero-visual-width)) / 2) 44px;
+    margin: 28px calc((100% - var(--hero-visual-width)) / 2) 0;
   }
 }
 
