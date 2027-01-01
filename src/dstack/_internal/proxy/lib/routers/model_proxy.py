@@ -1,10 +1,12 @@
 import asyncio
 import math
-from typing import Annotated, AsyncIterator, Callable, Optional
+from typing import Annotated, Any, AsyncIterator, Callable, Coroutine, Mapping, Optional
 
 from fastapi import APIRouter, Depends, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
 from dstack._internal.proxy.lib.auth import ProxyCaller
@@ -37,7 +39,53 @@ from dstack._internal.proxy.lib.services.service_connection import (
     get_service_replica_client,
 )
 
-router = APIRouter(dependencies=[Depends(get_proxy_caller)])
+
+class _OpenAIErrorRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        route_handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await route_handler(request)
+            except ProxyError as e:
+                return _openai_error_response(
+                    message=str(e.detail),
+                    detail=e.detail,
+                    status_code=e.status_code,
+                    headers=e.headers,
+                )
+            except RequestValidationError as e:
+                details = e.errors()
+                message = "; ".join(
+                    f"{'.'.join(map(str, error['loc']))}: {error['msg']}" for error in details
+                )
+                return _openai_error_response(
+                    message=message,
+                    detail=jsonable_encoder(details),
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                )
+
+        return handle
+
+
+def _openai_error_response(
+    message: str,
+    detail: object,
+    status_code: int,
+    headers: Optional[Mapping[str, str]] = None,
+) -> JSONResponse:
+    # Keep the existing detail field for clients that already read it.
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "detail": detail,
+            "error": {"message": message, "type": None, "param": None, "code": None},
+        },
+        headers=headers,
+    )
+
+
+router = APIRouter(dependencies=[Depends(get_proxy_caller)], route_class=_OpenAIErrorRoute)
 
 LARGE_REQUEST_SIZE = 2**20
 # Nginx has the whole request before it sends it to the app, so a longer pause means that it gave

@@ -18,6 +18,7 @@ from dstack._internal.proxy.gateway.repo.repo import GatewayProxyRepo
 from dstack._internal.proxy.gateway.schemas.registry import ImportQuotas
 from dstack._internal.proxy.gateway.services.quotas import GatewayProxyQuotas
 from dstack._internal.proxy.lib.auth import BaseProxyAuthProvider
+from dstack._internal.proxy.lib.errors import ProxyError
 from dstack._internal.proxy.lib.models import (
     AnyModelFormat,
     ChatModel,
@@ -268,11 +269,19 @@ async def test_chat_completions_model_not_found() -> None:
     repo = GatewayProxyRepo()
     await repo.set_project(make_project("test-proj"))
     client = make_openai_client(repo, auth, "test-proj", auth_token="token")
-    with pytest.raises(openai.NotFoundError):
+    with pytest.raises(openai.NotFoundError) as exc_info:
         await client.chat.completions.create(
             model="unknown-model",
             messages=[{"role": "user", "content": "Hi"}],
         )
+    message = "Model unknown-model not found in project test-proj"
+    assert exc_info.value.body == {
+        "message": message,
+        "type": None,
+        "param": None,
+        "code": None,
+    }
+    assert exc_info.value.response.json()["detail"] == message
 
 
 @pytest.mark.asyncio
@@ -282,13 +291,18 @@ async def test_unauthorized_openai_sdk() -> None:
     await repo.set_project(make_project("test-proj"))
     client = make_openai_client(repo, auth, "test-proj", auth_token="invalid-token")
 
-    with pytest.raises(openai.PermissionDeniedError):
+    message = "Unauthenticated or unauthorized to access project test-proj"
+    with pytest.raises(openai.PermissionDeniedError) as list_error:
         await client.models.list()
-    with pytest.raises(openai.PermissionDeniedError):
+    assert isinstance(list_error.value.body, dict)
+    assert list_error.value.body["message"] == message
+    with pytest.raises(openai.PermissionDeniedError) as completion_error:
         await client.chat.completions.create(
             model="test-model",
             messages=[{"role": "user", "content": "Hi"}],
         )
+    assert isinstance(completion_error.value.body, dict)
+    assert completion_error.value.body["message"] == message
 
 
 @pytest.mark.asyncio
@@ -321,6 +335,49 @@ async def test_unauthorized_http(headers) -> None:
 
 CHAT_COMPLETIONS_URL = "http://test-host/proxy/models/test-proj/chat/completions"
 AUTH_HEADERS = {"Authorization": "Bearer token"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("request_body", "location", "message"),
+    [
+        (b'{"messages":[]}', ["body", "model"], "body.model: Field required"),
+        (b"{", ["body"], "body: Invalid JSON"),
+    ],
+)
+async def test_invalid_chat_completions_body(request_body, location, message) -> None:
+    auth = ProxyTestAuthProvider({"test-proj": {"token"}})
+    repo = GatewayProxyRepo()
+    await repo.set_project(make_project("test-proj"))
+    client = make_http_client(repo, auth)
+
+    resp = await client.post(
+        CHAT_COMPLETIONS_URL,
+        content=request_body,
+        headers={**AUTH_HEADERS, "Content-Type": "application/json"},
+    )
+
+    assert resp.status_code == 422
+    data = resp.json()
+    assert data["error"]["message"].startswith(message)
+    assert data["detail"][0]["loc"] == location
+    assert "input" not in data["detail"][0]
+
+
+@pytest.mark.asyncio
+async def test_model_error_format_does_not_affect_other_routes() -> None:
+    app = make_app(GatewayProxyRepo(), ProxyTestAuthProvider())
+
+    @app.get("/other")
+    async def other() -> None:
+        raise ProxyError("ordinary dstack error", 403)
+
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)) as client:
+        resp = await client.get("http://test-host/other")
+    assert resp.status_code == 403
+    assert resp.json() == {"detail": "ordinary dstack error"}
+
+
 ServiceHandler = Callable[[httpx2.Request], Any]
 
 
@@ -955,11 +1012,13 @@ class TestImportedModelQuotas:
                 headers=AUTH_HEADERS,
             )
             assert resp.status_code == 429
+            message = (
+                "The project's hourly token quota for this model is used up."
+                " It resets at 11:00 UTC."
+            )
             assert resp.json() == {
-                "detail": (
-                    "The project's hourly token quota for this model is used up."
-                    " It resets at 11:00 UTC."
-                )
+                "detail": message,
+                "error": {"message": message, "type": None, "param": None, "code": None},
             }
             assert resp.headers["Retry-After"] == "3600"
 
