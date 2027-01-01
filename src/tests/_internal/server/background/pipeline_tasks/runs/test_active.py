@@ -852,6 +852,126 @@ class TestRunActiveWorker:
         assert run.termination_reason == RunTerminationReason.RETRY_LIMIT_EXCEEDED
         assert run.lock_token is None
 
+    async def test_retries_replica_submitted_after_run_submission_on_no_capacity(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            profile=Profile(
+                name="default",
+                retry=ProfileRetry(duration=Duration(120), on_events=[RetryEvent.NO_CAPACITY]),
+            ),
+            configuration=ServiceConfiguration(
+                port=8080,
+                commands=["echo Hi!"],
+                replicas=Range[int](min=2, max=2),
+            ),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=run_spec,
+            status=RunStatus.RUNNING,
+            submitted_at=get_current_datetime() - timedelta(minutes=10),
+        )
+        # The first replica has been up since the run was submitted.
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.RUNNING,
+            submitted_at=run.submitted_at,
+            last_processed_at=run.submitted_at,
+            replica_num=0,
+            job_provisioning_data=get_job_provisioning_data(),
+        )
+        # The second replica was added two minutes later and got no capacity right away.
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            submitted_at=run.submitted_at + timedelta(minutes=2),
+            last_processed_at=run.submitted_at + timedelta(minutes=2),
+            replica_num=1,
+        )
+        lock_run(run)
+        await session.commit()
+
+        # Only 30 seconds have passed since the second replica was submitted, but the run
+        # itself is already older than the 2-minute retry duration.
+        with patch(
+            "dstack._internal.server.background.pipeline_tasks.runs.active.get_current_datetime",
+            return_value=run.submitted_at + timedelta(minutes=2, seconds=30),
+        ):
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.RUNNING
+        assert run.termination_reason is None
+
+        jobs = list(
+            (
+                await session.execute(
+                    select(JobModel)
+                    .where(JobModel.run_id == run.id, JobModel.replica_num == 1)
+                    .order_by(JobModel.submission_num)
+                )
+            ).scalars()
+        )
+        # The replica is retried instead of exceeding the retry limit on its first failure.
+        assert any(j.submission_num == 1 and j.status == JobStatus.SUBMITTED for j in jobs)
+
+    async def test_terminates_when_no_capacity_retry_exceeded_since_first_submission(
+        self, test_db, session: AsyncSession, worker: RunWorker
+    ) -> None:
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        run_spec = get_run_spec(
+            repo_id=repo.name,
+            profile=Profile(
+                name="default",
+                retry=ProfileRetry(duration=Duration(120), on_events=[RetryEvent.NO_CAPACITY]),
+            ),
+            configuration=TaskConfiguration(commands=["echo hello"]),
+        )
+        run = await create_run(
+            session=session,
+            project=project,
+            repo=repo,
+            user=user,
+            run_spec=run_spec,
+            status=RunStatus.SUBMITTED,
+            submitted_at=get_current_datetime() - timedelta(minutes=10),
+        )
+        await create_job(
+            session=session,
+            run=run,
+            status=JobStatus.FAILED,
+            termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            submitted_at=run.submitted_at,
+            last_processed_at=run.submitted_at,
+        )
+        lock_run(run)
+        await session.commit()
+
+        # The job has been waiting for capacity for 5 minutes, twice the retry duration.
+        with patch(
+            "dstack._internal.server.background.pipeline_tasks.runs.active.get_current_datetime",
+            return_value=run.submitted_at + timedelta(minutes=5),
+        ):
+            await worker.process(run_to_pipeline_item(run))
+
+        await session.refresh(run)
+        assert run.status == RunStatus.TERMINATING
+        assert run.termination_reason == RunTerminationReason.RETRY_LIMIT_EXCEEDED
+        assert run.lock_token is None
+
     async def test_retrying_multinode_replica_terminates_active_sibling_jobs(
         self, test_db, session: AsyncSession, worker: RunWorker
     ) -> None:

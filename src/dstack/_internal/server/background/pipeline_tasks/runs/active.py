@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Awaitable, Callable, Dict, List, Optional, Set, Tuple, TypeVar
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import load_only
 
 from dstack._internal.core.errors import (
@@ -394,9 +394,11 @@ async def _should_retry_job(
     """
     Checks if the job should be retried and returns the elapsed retry duration.
 
-    For `no-capacity`, retry is limited by the age of the current run. Once the
-    job has already provisioned, retry is limited by the time since the latest
-    provisioned submission for that job.
+    For `no-capacity`, retry is limited by the time the job has been waiting for
+    capacity: since the current execution started (the run submission time, or
+    the trigger time for scheduled runs) or since the job was first submitted,
+    whichever is later. Once the job has already provisioned, retry is limited by
+    the time since the latest provisioned submission for that job.
     """
     job_spec = get_job_spec(job_model)
     if job_spec.retry is None:
@@ -420,6 +422,18 @@ async def _should_retry_job(
             # retrying. Retryable failures go back to PENDING directly, and the terminating worker
             # advances `next_triggered_at` only when the current execution is over.
             retry_started_at = run_model.next_triggered_at
+        # A job can be submitted long after the execution starts, for example when a service
+        # scales up. Such a job has only been waiting for capacity since its first submission,
+        # so counting from the execution start would already exceed `retry.duration` by the
+        # time of its first `no-capacity` failure and terminate the whole run. Earlier
+        # submissions of the same job still count, so the retry limit cannot be reset.
+        first_submitted_at = await _load_first_submitted_at(
+            run_id=job_model.run_id,
+            replica_num=job_model.replica_num,
+            job_num=job_model.job_num,
+        )
+        if first_submitted_at is not None:
+            retry_started_at = max(retry_started_at, first_submitted_at)
         return get_current_datetime() - retry_started_at
 
     if (
@@ -454,6 +468,23 @@ async def _load_last_provisioned_job(
             .order_by(JobModel.submission_num.desc())
             .limit(1)
             .options(load_only(JobModel.last_processed_at))
+        )
+        return res.scalar_one_or_none()
+
+
+async def _load_first_submitted_at(
+    run_id: uuid.UUID,
+    replica_num: int,
+    job_num: int,
+) -> Optional[datetime]:
+    """Load when the job first started waiting for capacity for a single (replica_num, job_num)."""
+    async with get_session_ctx() as session:
+        res = await session.execute(
+            select(func.min(JobModel.submitted_at)).where(
+                JobModel.run_id == run_id,
+                JobModel.replica_num == replica_num,
+                JobModel.job_num == job_num,
+            )
         )
         return res.scalar_one_or_none()
 
