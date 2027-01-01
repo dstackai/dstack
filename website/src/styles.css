@@ -364,11 +364,6 @@ p {
   position: absolute;
   inset: 0;
   z-index: 0;
-  opacity: 1;
-}
-
-:root[data-theme='dark'] .home-hero__art {
-  opacity: 0.92;
 }
 
 /* Centered content frame for the art, so it aligns with the columns of the blocks below. */
@@ -377,14 +372,50 @@ p {
   height: 100%;
 }
 
-/* Live squircle hero scene occupies the second content column: right edge at the frame
-   edge, width of one column, so it lines up with the second column of the blocks below.
-   The SVG inside is width:100%, so it scales to this box. */
-.hero-squircle {
-  position: absolute;
-  top: 40px;
-  right: 0;
-  width: calc((100% - var(--doc-gap)) / 2);
+/* Leave the page background to the browser (see color-scheme above) instead of the one of Cloudscape. */
+body {
+  background: transparent;
+}
+
+/* The animated stack beside the intro. It is larger than its column: it reaches into the gap and towards
+   the edge of the window, as far as there is room. Its height makes the height of the hero, with --hero-room
+   above and below, and the intro stands a little above its middle. The background of the picture is
+   transparent in both themes. */
+.hero-visual {
+  cursor: pointer;
+}
+
+@media (min-width: 1025px) {
+  .home-hero {
+    --hero-room: clamp(40px, 3.5vw, 50px);
+    display: grid;
+    align-items: center;
+    padding-block: var(--hero-room);
+  }
+
+  .home-hero > * {
+    grid-area: 1 / 1;
+  }
+
+  .home-hero .home-hero__content {
+    padding: 0 0 72px;
+  }
+
+  /* The intro keeps to its own column on narrower desktops, so it never runs over the picture. */
+  .home-hero p {
+    max-width: min(600px, calc((100% - var(--doc-gap)) / 2 - 16px));
+  }
+
+  .home-hero__art {
+    position: relative;
+  }
+
+  .hero-visual {
+    --hero-left: clamp(22px, calc(7.6vw - 50px), 60px);
+    --hero-right: clamp(22px, calc(max(var(--page-gutter), (100vw - var(--frame)) / 2) - 24px), 96px);
+    width: calc((100% - var(--doc-gap)) / 2 + var(--hero-left) + var(--hero-right));
+    margin: 0 calc(-1 * var(--hero-right)) 0 auto;
+  }
 }
 
 /* Lifted above the footer gradient so the content/cards stay clean while the gradient
@@ -2788,12 +2819,8 @@ p {
     padding: 64px 0;
   }
 
-  .home-hero__art {
-    opacity: 0.85;
-  }
-
-  .hero-squircle {
-    top: 12px;
+  .hero-visual {
+    --hero-right: 22px;
   }
 
   .doc-card-grid,
@@ -2871,7 +2898,7 @@ p {
   }
 
   /* Below 1024 (where the nav also collapses to a hamburger) the side-by-side hero would
-     overlap the headline, so stack it: headline + CTAs first, then the squircle below them
+     overlap the headline, so stack it: headline + CTAs first, then the animated stack below them
      in normal flow, centered — on tablet and phone alike. */
   .home-hero {
     display: flex;
@@ -2887,7 +2914,6 @@ p {
     order: 2;
     position: static;
     height: auto;
-    opacity: 1;
     padding-bottom: 8px;
   }
 
@@ -2895,10 +2921,10 @@ p {
     height: auto;
   }
 
-  .hero-squircle {
-    position: static;
-    width: min(100%, 460px);
-    margin: 8px auto 0;
+  .hero-visual {
+    --hero-visual-width: min(100% + 44px, 780px);
+    width: var(--hero-visual-width);
+    margin: 28px calc((100% - var(--hero-visual-width)) / 2) 44px;
   }
 }
 

@@ -12,6 +12,7 @@ import { docsUrl } from '../routes';
 // served via https://dstack.ai/static-assets/static-assets/images/) and embedded by the docs
 // index ("How does it work?") and the README. If you change this component (markup, logos, or
 // sizing), regenerate the SVGs from it as the next -vN pair and point the docs index and the README at it.
+// The landing page itself no longer shows it.
 
 type Logo = { key: string; label: string; src?: string; initials?: string };
 
