@@ -1,18 +1,15 @@
 import { useEffect } from 'react';
 import Button from '@cloudscape-design/components/button';
 import { track } from '../../analytics';
-import { useLayoutContext } from '../../App';
 import { heroButtonStyle } from '../../cloudscape-theme';
-import { HeroSquircle } from '../../components/HeroSquircle';
 import { highlightTerms } from '../../components/highlightTerms';
+import { HostedVisual } from '../../components/HostedVisual';
 import { DOCS_URL } from '../../routes';
 import { ExploreSection } from './ExploreSection';
 import { GetStartedSection } from './GetStartedSection';
 import { TrustedBySection } from './TrustedBySection';
 
 export function HomePage() {
-  const { theme } = useLayoutContext();
-
   // section_view, once per section, when its heading first comes into view.
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -34,16 +31,22 @@ export function HomePage() {
       <section className="home-hero">
         <div className="home-hero__art" aria-hidden="true">
           <div className="site-frame home-hero__art-frame">
-            <HeroSquircle theme={theme} />
+            {/* Follows the theme of the page. Clicking it scrolls to the Get-started section, like the CTA. */}
+            <div
+              className="hero-visual"
+              onClick={() => document.getElementById('resources')?.scrollIntoView({ behavior: 'smooth' })}
+            >
+              <HostedVisual name="dstack-hero" />
+            </div>
           </div>
         </div>
         <div className="site-frame home-hero__content">
           <h2>The open AI factory stack</h2>
           <p>
             {highlightTerms(
-              'dstack is an open-source orchestration layer for AI workloads on heterogeneous accelerators. ' +
-              'It standardizes how data-center operators and cloud tenants manage compute, run training, and deploy ' +
-              'serverless inference on GPU clouds, Kubernetes, VMs or bare-metal clusters.',
+              'dstack is an open-source orchestration layer that unifies how data-center operators and cloud tenants ' +
+              'manage compute, run training, and deploy inference on clouds, Kubernetes, VMs or bare-metal clusters ' +
+              'while supporting any NVIDIA, AMD, Tenstorrent, or other silicon.',
             )}
           </p>
           <div className="home-hero__actions cta-pair">
@@ -71,7 +74,7 @@ export function HomePage() {
           <article className="docs-article">
             <ExploreSection />
             {/* TODO: The FAQ is hidden until it's reworked for the AI factory stack. To show it again, import
-                FaqSection from './FaqSection' and render <FaqSection imageFirst /> here. */}
+                FaqSection from './FaqSection' and render <FaqSection /> here. */}
             <TrustedBySection />
             <GetStartedSection />
           </article>

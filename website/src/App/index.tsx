@@ -18,7 +18,7 @@ export function useLayoutContext() {
 const pageMetadata: Record<string, { title: string; description: string; url: string; image: string }> = {
   [ROUTES.HOME]: {
     title: 'dstack — The open AI factory stack',
-    description: 'dstack is an open-source orchestration layer for AI workloads on heterogeneous accelerators. It standardizes how data-center operators and cloud tenants manage compute, run training, and deploy serverless inference on GPU clouds, Kubernetes, VMs or bare-metal clusters.',
+    description: 'dstack is an open-source orchestration layer that unifies how data-center operators and cloud tenants manage compute, run training, and deploy inference on clouds, Kubernetes, VMs or bare-metal clusters while supporting any NVIDIA, AMD, Tenstorrent, or other silicon.',
     url: 'https://dstack.ai/',
     image: 'https://dstack.ai/static-assets/static-assets/images/dstack-social.png',
   },

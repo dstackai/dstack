@@ -1,7 +1,5 @@
 import { AlternatingDocBlock } from '../../components/AlternatingDocBlock';
-import { ArchitectureDiagram } from '../../components/ArchitectureDiagram';
-import { CapacityDiagram } from '../../components/CapacityDiagram';
-import { TokenFactoryDiagram } from '../../components/TokenFactoryDiagram';
+import { HostedVisual } from '../../components/HostedVisual';
 import { InferenceDiagram } from '../../components/InferenceDiagram';
 import { TrainingDiagram } from '../../components/TrainingDiagram';
 import { MeteringDiagram } from '../../components/MeteringDiagram';
@@ -10,25 +8,7 @@ import { MeteringDiagram } from '../../components/MeteringDiagram';
 export function ExploreSection() {
   return (
     <section className="docs-section explore-section" id="explore">
-      <AlternatingDocBlock
-        visual={<ArchitectureDiagram />}
-        title={
-          <>
-            The orchestration stack
-            <br />
-            for heterogeneous AI compute
-          </>
-        }
-        imageFirst
-        paragraphs={[
-          'dstack supports any silicon, including NVIDIA, AMD, Tenstorrent and Google TPU, behind the same interface.',
-          'It manages capacity on owned and rented GPUs alike, whether over Kubernetes, on bare-metal servers or on VMs.',
-        ]}
-      />
-
-      <TokenFactoryBlock />
-
-      <ControlPlaneBlock />
+      <CapacityBlock />
 
       <InferenceBlock />
 
@@ -36,6 +16,21 @@ export function ExploreSection() {
 
       <MeteringBlock />
     </section>
+  );
+}
+
+// One control plane for every data center: scheduling, and GPU and network health.
+function CapacityBlock() {
+  return (
+    <AlternatingDocBlock
+      visual={<HostedVisual name="dstack-capacity" />}
+      title="Capacity management across data centers and clouds"
+      imageFirst
+      paragraphs={[
+        'dstack manages any number of data centers and clouds from a single control plane, scaling out to hundreds of thousands of GPUs. It schedules workloads directly on bare metal and VMs, or on top of existing Kubernetes clusters.',
+        'Built-in observability covers GPU health, cluster interconnectivity, utilization, and events, helping operators find faulty hardware and slow links. Hosts with failing GPUs are automatically excluded from scheduling.',
+      ]}
+    />
   );
 }
 
@@ -77,34 +72,6 @@ function MeteringBlock() {
       paragraphs={[
         "dstack Factory serves the operator's models and fleets to many tenants, meters each tenant's tokens and GPU-hours, enforces its quotas and automates billing.",
         'Each tenant gets its own project, members, endpoint and keys. Models are serverless for tenants, and the operator deploys each model once for all of them.',
-      ]}
-    />
-  );
-}
-
-function ControlPlaneBlock() {
-  return (
-    <AlternatingDocBlock
-      visual={<CapacityDiagram />}
-      title="One control plane across data centers and GPU clouds"
-      imageFirst
-      paragraphs={[
-        'dstack supports any type of cluster, bare metal, VMs or Kubernetes, owned or rented, with one control plane and observability across any number of data centers.',
-        'It scales out to hundreds of thousands of GPUs and also provisions cloud GPUs.',
-      ]}
-    />
-  );
-}
-
-// From raw capacity to billable tokens: the token factory diagram.
-function TokenFactoryBlock() {
-  return (
-    <AlternatingDocBlock
-      visual={<TokenFactoryDiagram />}
-      title="From raw GPU capacity to billable tokens"
-      paragraphs={[
-        'dstack offers the open inference stack for operators of GPU data centers and inference providers to go from raw capacity to billable tokens, maximizing tokens per megawatt.',
-        'Serve tokens internally, metered per team, or sell them as serverless endpoints, billed per customer.',
       ]}
     />
   );

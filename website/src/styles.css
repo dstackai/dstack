@@ -364,11 +364,6 @@ p {
   position: absolute;
   inset: 0;
   z-index: 0;
-  opacity: 1;
-}
-
-:root[data-theme='dark'] .home-hero__art {
-  opacity: 0.92;
 }
 
 /* Centered content frame for the art, so it aligns with the columns of the blocks below. */
@@ -377,14 +372,55 @@ p {
   height: 100%;
 }
 
-/* Live squircle hero scene occupies the second content column: right edge at the frame
-   edge, width of one column, so it lines up with the second column of the blocks below.
-   The SVG inside is width:100%, so it scales to this box. */
-.hero-squircle {
-  position: absolute;
-  top: 40px;
-  right: 0;
-  width: calc((100% - var(--doc-gap)) / 2);
+/* Leave the page background to the browser (see color-scheme above) instead of the one of Cloudscape. */
+body {
+  background: transparent;
+}
+
+/* The animated stack beside the intro. It is larger than its column: it reaches into the gap and towards
+   the edge of the window, as far as there is room. Its height makes the height of the hero, and the intro
+   stands a little above its middle. There is room only above it: below, the empty edge of the picture and the
+   padding of the next section already look the same. The background is transparent in both themes. */
+.hero-visual {
+  cursor: pointer;
+}
+
+/* Keeps the space while the picture loads. */
+.hero-visual dstack-hero {
+  display: block;
+  aspect-ratio: 1000 / 682;
+}
+
+@media (min-width: 1025px) {
+  .home-hero {
+    display: grid;
+    align-items: center;
+    padding-top: clamp(40px, 3.5vw, 50px);
+  }
+
+  .home-hero > * {
+    grid-area: 1 / 1;
+  }
+
+  .home-hero .home-hero__content {
+    padding: 0 0 72px;
+  }
+
+  /* The intro keeps to its own column on narrower desktops, so it never runs over the picture. */
+  .home-hero p {
+    max-width: min(600px, calc((100% - var(--doc-gap)) / 2 - 16px));
+  }
+
+  .home-hero__art {
+    position: relative;
+  }
+
+  .hero-visual {
+    --hero-left: clamp(22px, calc(7.6vw - 50px), 60px);
+    --hero-right: clamp(22px, calc(max(var(--page-gutter), (100vw - var(--frame)) / 2) - 24px), 96px);
+    width: calc((100% - var(--doc-gap)) / 2 + var(--hero-left) + var(--hero-right));
+    margin: 0 calc(-1 * var(--hero-right)) 0 auto;
+  }
 }
 
 /* Lifted above the footer gradient so the content/cards stay clean while the gradient
@@ -523,6 +559,26 @@ p {
 
 .doc-visual {
   min-width: 0;
+}
+
+/* Keeps the space while the picture loads. Like the one of the hero, this picture is larger than its column:
+   it reaches towards the edge of the window and a little into the gap, because its own edges are empty. */
+.doc-visual dstack-capacity {
+  display: block;
+  aspect-ratio: 1000 / 626;
+}
+
+@media (min-width: 1101px) {
+  .doc-visual dstack-capacity {
+    --outer: clamp(22px, calc(max(var(--page-gutter), (100vw - var(--frame)) / 2) - 24px), 96px);
+    margin: 0 -24px 0 calc(-1 * var(--outer));
+  }
+}
+
+@media (max-width: 800px) {
+  .doc-visual dstack-capacity {
+    margin: 0 calc(-1 * min(5.5vw, 22px));
+  }
 }
 
 /* CodeView has no prop to disable its built-in fill; let the Container surface show through. */
@@ -800,9 +856,8 @@ p {
   color: var(--cs-muted);
 }
 
-/* Capacity management diagram (components/CapacityDiagram.tsx): the architecture diagram's frame,
-   top bar and body around data-center cells, each with a stack of rack-scale domains of 18
-   four-GPU nodes, and a bottom bar of three parts. Sizes in cqw of .cap-diagram-wrap. */
+/* Parts that the diagrams below share (components/CapacityDiagram.tsx): data-center cells, each with a stack of
+   rack-scale domains of 18 four-GPU nodes, and a bottom bar. Sizes in cqw of .cap-diagram-wrap. */
 .cap-diagram-wrap {
   container-type: inline-size;
   width: 100%;
@@ -811,12 +866,6 @@ p {
 .cap-muted {
   color: var(--cs-muted);
   font-weight: 400;
-}
-
-.cap-dcs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 0.55fr);
-  gap: 1.26cqw;
 }
 
 .cap-dc {
@@ -964,21 +1013,6 @@ p {
   box-shadow: inset 0 0 0 1px var(--cs-text);
 }
 
-.cap-more {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.6cqw;
-  padding: 1cqw;
-  border: 1px dashed color-mix(in srgb, var(--cs-text) 45%, transparent);
-  border-radius: 10px;
-  text-align: center;
-}
-.cap-more .arch-cell__label {
-  white-space: normal;
-}
-
 /* Bottom bar: the three things one control plane gives, as the architecture diagram's bar. */
 .cap-base {
   display: grid;
@@ -1011,17 +1045,6 @@ p {
   line-height: 1.25;
   opacity: 0.7;
 }
-.cap-replicas {
-  display: inline-flex;
-  gap: 0.4cqw;
-}
-.cap-replicas i {
-  width: 1.4cqw;
-  aspect-ratio: 1;
-  border: 1px solid color-mix(in srgb, var(--cs-bg) 60%, transparent);
-  border-radius: 2px;
-}
-
 /* Domains switch between NVIDIA and AMD every few seconds (useVendorSwap): each switch fades in. */
 .cap-domain,
 .tf-swap {
@@ -1573,7 +1596,6 @@ p {
 }
 
 @container (max-width: 480px) {
-  .cap-dcs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .cap-dc { gap: 12px; padding: 12px; border-radius: 8px; }
   .cap-note { font-size: 12px; }
   .cap-deck { margin: 6px 6px 0 0; }
@@ -1588,15 +1610,12 @@ p {
   .cap-domain__body { margin-top: 6px; }
   .cap-nodes { gap: 2px; }
   .cap-node { gap: 2px; padding: 2px; }
-  .cap-more { gap: 4px; padding: 12px; border-radius: 8px; }
   .cap-base { grid-template-columns: 1fr; }
   .cap-base > div,
   .cap-base > div:first-child { gap: 3px; padding: 12px 26px; }
   .cap-base > div + div { border-left: 0; border-top: 1px solid color-mix(in srgb, var(--cs-bg) 18%, transparent); }
   .cap-base__title { gap: 8px; font-size: 15px; }
   .cap-base__note { font-size: 12px; }
-  .cap-replicas { gap: 3px; }
-  .cap-replicas i { width: 9px; }
   .cap-logo--tenstorrent { height: 10px; }
   .cap-logo--glm { height: 8px; }
   .cap-logo--deepseek { height: 12px; }
@@ -2788,12 +2807,8 @@ p {
     padding: 64px 0;
   }
 
-  .home-hero__art {
-    opacity: 0.85;
-  }
-
-  .hero-squircle {
-    top: 12px;
+  .hero-visual {
+    --hero-right: 22px;
   }
 
   .doc-card-grid,
@@ -2871,7 +2886,7 @@ p {
   }
 
   /* Below 1024 (where the nav also collapses to a hamburger) the side-by-side hero would
-     overlap the headline, so stack it: headline + CTAs first, then the squircle below them
+     overlap the headline, so stack it: headline + CTAs first, then the animated stack below them
      in normal flow, centered — on tablet and phone alike. */
   .home-hero {
     display: flex;
@@ -2887,7 +2902,6 @@ p {
     order: 2;
     position: static;
     height: auto;
-    opacity: 1;
     padding-bottom: 8px;
   }
 
@@ -2895,10 +2909,10 @@ p {
     height: auto;
   }
 
-  .hero-squircle {
-    position: static;
-    width: min(100%, 460px);
-    margin: 8px auto 0;
+  .hero-visual {
+    --hero-visual-width: min(100% + 44px, 780px);
+    width: var(--hero-visual-width);
+    margin: 28px calc((100% - var(--hero-visual-width)) / 2) 0;
   }
 }
 
