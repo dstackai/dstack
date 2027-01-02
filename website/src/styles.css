@@ -561,6 +561,12 @@ body {
   min-width: 0;
 }
 
+/* Keeps the space while the picture loads. */
+.doc-visual dstack-capacity {
+  display: block;
+  aspect-ratio: 1000 / 626;
+}
+
 /* CodeView has no prop to disable its built-in fill; let the Container surface show through. */
 .code-snippet > div {
   background-color: transparent !important;
@@ -836,9 +842,8 @@ body {
   color: var(--cs-muted);
 }
 
-/* Capacity management diagram (components/CapacityDiagram.tsx): the architecture diagram's frame,
-   top bar and body around data-center cells, each with a stack of rack-scale domains of 18
-   four-GPU nodes, and a bottom bar of three parts. Sizes in cqw of .cap-diagram-wrap. */
+/* Parts that the diagrams below share (components/CapacityDiagram.tsx): data-center cells, each with a stack of
+   rack-scale domains of 18 four-GPU nodes, and a bottom bar. Sizes in cqw of .cap-diagram-wrap. */
 .cap-diagram-wrap {
   container-type: inline-size;
   width: 100%;
@@ -847,12 +852,6 @@ body {
 .cap-muted {
   color: var(--cs-muted);
   font-weight: 400;
-}
-
-.cap-dcs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 0.55fr);
-  gap: 1.26cqw;
 }
 
 .cap-dc {
@@ -1000,21 +999,6 @@ body {
   box-shadow: inset 0 0 0 1px var(--cs-text);
 }
 
-.cap-more {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.6cqw;
-  padding: 1cqw;
-  border: 1px dashed color-mix(in srgb, var(--cs-text) 45%, transparent);
-  border-radius: 10px;
-  text-align: center;
-}
-.cap-more .arch-cell__label {
-  white-space: normal;
-}
-
 /* Bottom bar: the three things one control plane gives, as the architecture diagram's bar. */
 .cap-base {
   display: grid;
@@ -1047,17 +1031,6 @@ body {
   line-height: 1.25;
   opacity: 0.7;
 }
-.cap-replicas {
-  display: inline-flex;
-  gap: 0.4cqw;
-}
-.cap-replicas i {
-  width: 1.4cqw;
-  aspect-ratio: 1;
-  border: 1px solid color-mix(in srgb, var(--cs-bg) 60%, transparent);
-  border-radius: 2px;
-}
-
 /* Domains switch between NVIDIA and AMD every few seconds (useVendorSwap): each switch fades in. */
 .cap-domain,
 .tf-swap {
@@ -1609,7 +1582,6 @@ body {
 }
 
 @container (max-width: 480px) {
-  .cap-dcs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .cap-dc { gap: 12px; padding: 12px; border-radius: 8px; }
   .cap-note { font-size: 12px; }
   .cap-deck { margin: 6px 6px 0 0; }
@@ -1624,15 +1596,12 @@ body {
   .cap-domain__body { margin-top: 6px; }
   .cap-nodes { gap: 2px; }
   .cap-node { gap: 2px; padding: 2px; }
-  .cap-more { gap: 4px; padding: 12px; border-radius: 8px; }
   .cap-base { grid-template-columns: 1fr; }
   .cap-base > div,
   .cap-base > div:first-child { gap: 3px; padding: 12px 26px; }
   .cap-base > div + div { border-left: 0; border-top: 1px solid color-mix(in srgb, var(--cs-bg) 18%, transparent); }
   .cap-base__title { gap: 8px; font-size: 15px; }
   .cap-base__note { font-size: 12px; }
-  .cap-replicas { gap: 3px; }
-  .cap-replicas i { width: 9px; }
   .cap-logo--tenstorrent { height: 10px; }
   .cap-logo--glm { height: 8px; }
   .cap-logo--deepseek { height: 12px; }

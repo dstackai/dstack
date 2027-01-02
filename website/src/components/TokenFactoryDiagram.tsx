@@ -7,6 +7,7 @@ import { Domain, Logo, VENDOR_LABELS, VENDORS, useVendorRotation } from './Capac
 // every few seconds; the marks below it name the other silicon. Hovering the capacity cell lights its
 // GPUs up in the vendor's colour and its marks in theirs; hovering the tokens cell does the same for
 // DeepSeek's tokens, one by one.
+// The landing page itself no longer shows it. The dstack Factory docs have it as an SVG.
 
 const LAYERS = [
   { title: 'Multi-tenancy and billing', note: 'Serverless endpoints · metering · quotas · billing' },
