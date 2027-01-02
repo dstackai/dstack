@@ -561,10 +561,24 @@ body {
   min-width: 0;
 }
 
-/* Keeps the space while the picture loads. */
+/* Keeps the space while the picture loads. Like the one of the hero, this picture is larger than its column:
+   it reaches towards the edge of the window and a little into the gap, because its own edges are empty. */
 .doc-visual dstack-capacity {
   display: block;
   aspect-ratio: 1000 / 626;
+}
+
+@media (min-width: 1101px) {
+  .doc-visual dstack-capacity {
+    --outer: clamp(22px, calc(max(var(--page-gutter), (100vw - var(--frame)) / 2) - 24px), 96px);
+    margin: 0 -24px 0 calc(-1 * var(--outer));
+  }
+}
+
+@media (max-width: 800px) {
+  .doc-visual dstack-capacity {
+    margin: 0 calc(-1 * min(5.5vw, 22px));
+  }
 }
 
 /* CodeView has no prop to disable its built-in fill; let the Container surface show through. */

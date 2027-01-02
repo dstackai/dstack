@@ -27,8 +27,8 @@ function CapacityBlock() {
       title="Capacity management across data centers and clouds"
       imageFirst
       paragraphs={[
-        "From one control plane, dstack manages capacity on any silicon across data centers, up to hundreds of thousands of GPUs, and provisions cloud GPUs on demand. On bare metal and VMs, it schedules runs itself, with no Kubernetes to install. On existing Kubernetes clusters, it runs on top, and the cluster's scheduler places the pods.",
-        'Training and inference share the same fleet: queued runs start as capacity frees up, and dstack keeps new work off hosts with failing GPUs. GPU and network health are tracked alongside utilization, so operators can find a faulty GPU or a slow link and repair it while the rest of the fleet keeps working.',
+        'dstack manages any number of data centers and clouds from a single control plane, scaling out to hundreds of thousands of GPUs. It schedules workloads directly on bare metal and VMs, or on top of existing Kubernetes clusters.',
+        'Built-in observability covers GPU health, cluster interconnectivity, utilization, and events, helping operators find faulty hardware and slow links. Hosts with failing GPUs are automatically excluded from scheduling.',
       ]}
     />
   );
